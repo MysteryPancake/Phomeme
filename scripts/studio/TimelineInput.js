@@ -1,6 +1,6 @@
 // Editing the timeline with the mouse
 
-import { clipEnd, findById, findSnap, moveClips, trimEnd, trimStart, yToRow } from "./Clips.js";
+import { clipEnd, detachRange, findById, findSnap, MIN_DURATION, moveClips, trimEnd, trimStart, yToRow } from "./Clips.js";
 
 const SNAP_REACH = 8; // Pixels
 const DRAG_START = 3; // Pixels before a click becomes a drag
@@ -54,10 +54,12 @@ export class TimelineInput {
 			this.view.isCentring = false;
 			this.view.setView(this.view.scroll + (e.deltaX || e.deltaY) * this.view.zoom, this.view.zoom);
 		} else {
-			const x = element === this.view.overview.canvas ? this.view.width / 2 : e.clientX - element.getBoundingClientRect().left;
+			const x = e.clientX - element.getBoundingClientRect().left;
 			// Pinching a trackpad counts as Ctrl and scrolling, in much smaller steps
 			const amount = Math.exp(e.deltaY * (e.ctrlKey && Math.abs(e.deltaY) < 50 ? 0.01 : 0.002));
-			if (this.view.isCentring && !this.isDragging) {
+			if (element === this.view.overview.canvas) {
+				this.view.glideTo(this.view.overview.toFraction(x), amount);
+			} else if (this.view.isCentring && !this.isDragging) {
 				this.view.zoomBy(amount);
 			} else {
 				this.view.zoomAt(x, amount);
@@ -118,20 +120,26 @@ export class TimelineInput {
 	showCursor({ x, y }) {
 		const hit = this.view.findClip(x, y);
 		const part = this.getRangeEnd(x, y) || (hit && hit.part);
-		this.view.lanes.style.cursor = part === "bar" ? "grab" : !part || part === "body" ? "text" : "ew-resize";
+		const isEdge = part === "start" || part === "end";
+		this.view.lanes.style.cursor = isEdge ? "ew-resize" : part === "bar" || this.view.findLabel(x, y) ? "grab" : "text";
 	}
 
 	// Which end of the range is at a point, or null if it's neither
 	getRangeEnd(x, y) {
 		const range = this.view.range;
 		if (!range || !this.view.isBesideRange(x, y)) return null;
-		const toStart = Math.abs(x - this.view.toX(range.start));
-		const toEnd = Math.abs(x - this.view.toX(range.end));
-		if (Math.min(toStart, toEnd) > RANGE_REACH) return null;
+		const start = this.view.toX(range.start);
+		const end = this.view.toX(range.end);
+		const toStart = Math.abs(x - start);
+		const toEnd = Math.abs(x - end);
+		// Leaves the middle of small ranges free, to drag the phoneme inside
+		const reach = x > start && x < end ? Math.min(RANGE_REACH, (end - start) / 4) : RANGE_REACH;
+		if (Math.min(toStart, toEnd) > reach) return null;
 		return toStart < toEnd ? "start" : "end";
 	}
 
-	// The bar along the top of a clip moves it, its edges trim it, and anywhere else selects a range of time.
+	// The bar along the top of a clip moves it, its edges trim it, labels move that part of it, and anywhere else selects
+	// a range of time.
 	// The ends of the range come before the edges of clips, which can still be trimmed from the bar
 	press(e) {
 		if (e.button !== 0 || this.isDragging) return;
@@ -158,7 +166,9 @@ export class TimelineInput {
 			moved: false,
 			point: point
 		};
-		if (this.drag.type === "bar") this.view.lanes.style.cursor = "grabbing";
+		// Clicking a label selects a range too, so it only becomes a clip being moved once it's dragged
+		this.drag.isLabel = this.drag.type === "range" && !rangeEnd && this.view.findLabel(point.x, point.y) !== null;
+		if (this.drag.type === "bar" || this.drag.isLabel) this.view.lanes.style.cursor = "grabbing";
 		if (hit && this.drag.type !== "range" && !this.drag.wasSelected) {
 			this.actions.select(new Set([...this.drag.kept, hit.clip.id]));
 		}
@@ -183,15 +193,41 @@ export class TimelineInput {
 		drag.moved = true;
 		// Adding tracks makes more room to scroll, so without a limit holding a clip at the bottom would add them forever
 		drag.lastRow = yToRow(this.project.state.tracks, this.view.scroller.scrollHeight - 1);
+		if (drag.isLabel) this.pickUpLabel();
 		this.prepare();
 		if (drag.type === "range" && !drag.rangeEnd) drag.fixed = Math.max(0, drag.startTime + this.snap([drag.startTime]));
 		this.scrollNearEdges();
+	}
+
+	// Drags a word or phoneme out of its clip, or everything in the range if it's part of that. From then on it's the
+	// same as dragging a clip by its bar
+	pickUpLabel() {
+		const drag = this.drag;
+		// The view or clips might have changed since it was pressed
+		const label = this.view.findLabel(this.view.toX(drag.startTime), drag.startY);
+		if (!label) return;
+		const { range, isRangeActive } = drag.before;
+		const isInside = isRangeActive && label.row >= range.top && label.row <= range.bottom && label.start > range.start - MIN_DURATION && label.end < range.end + MIN_DURATION;
+		drag.piece = isInside ? { ids: new Set(this.project.state.clips.map((clip) => clip.id)), range: range } :
+			{ ids: new Set([label.clip.id]), range: { top: label.row, bottom: label.row, start: label.start, end: label.end } };
+		drag.type = "bar";
+		// It would stay behind around the gap
+		this.actions.clearRange();
 	}
 
 	prepare() {
 		const drag = this.drag;
 		if (drag.type !== "range") {
 			this.project.begin();
+			if (drag.piece) {
+				let pieces = [];
+				this.project.update((state) => {
+					pieces = detachRange(state, drag.piece.ids, drag.piece.range);
+				});
+				const track = this.project.state.tracks[drag.startRow];
+				drag.clip = pieces.find((clip) => clip.track === track.id && clip.start <= drag.startTime && clipEnd(clip) >= drag.startTime) || pieces[0];
+				this.actions.select(new Set(pieces.map((clip) => clip.id)));
+			}
 			// The clips might have been selected by a range, but now it's them which are being edited
 			this.actions.select(this.view.selection);
 		}
@@ -216,6 +252,7 @@ export class TimelineInput {
 		const getEdge = (clip) => drag.type === "end" ? clipEnd(clip) : clip.start;
 		const getRow = (clip) => this.project.state.tracks.findIndex((track) => track.id === clip.track);
 		if (drag.moved) this.project.commit();
+		drag.piece = null; // It's been cut out now
 		const moved = find(drag.clip.id);
 		// Keep hold of the same place, even if snapping put the clip somewhere else
 		drag.startTime += getEdge(moved) - getEdge(drag.clip);
@@ -271,7 +308,7 @@ export class TimelineInput {
 	}
 
 	apply() {
-		const { type, clip, point, startTime, startRow, moved } = this.drag;
+		const { type, clip, point, startTime, startRow, moved, piece } = this.drag;
 		if (!moved) return;
 		const moveBy = this.view.toTime(point.x) - startTime;
 		if (type === "range") {
@@ -284,7 +321,10 @@ export class TimelineInput {
 		} else if (type === "bar") {
 			const time = moveBy + this.snap([clip.start + moveBy, clipEnd(clip) + moveBy]);
 			const rows = Math.min(this.drag.lastRow, this.view.toRow(point.y)) - startRow;
-			this.project.update((state) => moveClips(state, this.view.selection, time, rows, SMALLEST_VISIBLE * this.view.zoom));
+			this.project.update((state) => {
+				if (piece) detachRange(state, piece.ids, piece.range); // Every update starts again, but gives the same IDs
+				moveClips(state, this.view.selection, time, rows, SMALLEST_VISIBLE * this.view.zoom);
+			});
 		} else {
 			const edge = (type === "start" ? clip.start : clipEnd(clip)) + moveBy;
 			const time = edge + this.snap([edge]);
@@ -294,10 +334,28 @@ export class TimelineInput {
 		}
 	}
 
+	// Clicking a word or phoneme selects its time. Holding Shift or Ctrl extends the range to reach it
+	selectLabel({ row, start, end }) {
+		const { isAdding, before } = this.drag;
+		const range = { top: row, bottom: row, start: start, end: end };
+		if (isAdding && before.isRangeActive) {
+			range.top = Math.min(row, before.range.top);
+			range.bottom = Math.max(row, before.range.bottom);
+			range.start = Math.min(start, before.range.start);
+			range.end = Math.max(end, before.range.end);
+		}
+		this.actions.selectRange(range);
+		this.actions.finishRange();
+	}
+
 	release() {
 		if (!this.drag) return;
-		const { type, clip, moved, wasSelected, isAdding, kept, startTime, startRow, rangeEnd } = this.drag;
-		if (type === "range") {
+		const { type, clip, moved, wasSelected, isAdding, kept, startTime, startRow, rangeEnd, point } = this.drag;
+		// Even at the edge of a range or clip, or there would be little of a short phoneme left to click
+		const label = moved ? null : this.view.findLabel(point.x, point.y);
+		if (label) {
+			this.selectLabel(label);
+		} else if (type === "range") {
 			if (moved) {
 				this.actions.finishRange();
 			} else if (!rangeEnd) {
@@ -319,11 +377,11 @@ export class TimelineInput {
 		this.finish();
 	}
 
-	// Double clicking below a clip's name selects all of its time
+	// Double clicking below a clip's name selects all of its time, except on a label, which is already selected
 	selectWholeClip(e) {
 		const { x, y } = this.getPoint(e);
 		const hit = this.view.findClip(x, y);
-		if (!hit || hit.part !== "body" || this.isDragging) return;
+		if (!hit || hit.part !== "body" || this.isDragging || this.view.findLabel(x, y)) return;
 		const row = this.view.toRow(y);
 		this.actions.selectRange({ top: row, bottom: row, start: Math.max(0, hit.clip.start), end: clipEnd(hit.clip) });
 		this.actions.finishRange();
@@ -335,8 +393,9 @@ export class TimelineInput {
 			this.actions.endSeek();
 		}
 		if (!this.drag) return;
-		const { type, moved, before } = this.drag;
-		if (type === "range" && moved) {
+		const { type, moved, before, piece } = this.drag;
+		this.project.cancel();
+		if ((type === "range" || piece) && moved) {
 			if (before.isRangeActive) {
 				this.actions.selectRange(before.range);
 			} else {
@@ -344,7 +403,6 @@ export class TimelineInput {
 				this.actions.select(before.selection);
 			}
 		}
-		this.project.cancel();
 		this.finish();
 	}
 

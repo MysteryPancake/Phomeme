@@ -3,7 +3,8 @@
 //
 // groups: { id, name, audio, duration }, a recording and everything attached to it
 // tracks: { id, name, color, volume, pan, muted, solo, height }, from top to bottom. Those which were never resized have no height
-// clips: { id, group, track, start, offset, duration, volume, pan }, where the offset is how far into the recording it begins
+// clips: { id, group, track, start, offset, duration, volume, pan }, where the offset is how far into the recording it begins.
+// Reversed clips also have "reversed", and play the same part of the recording backwards
 
 const UNDO_LIMIT = 200;
 

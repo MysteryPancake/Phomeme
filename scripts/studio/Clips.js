@@ -6,6 +6,21 @@ export function clipEnd(clip) {
 	return clip.start + clip.duration;
 }
 
+// Which time in the recording is heard at a time in the project. Reversed clips play the same part of it, backwards
+export function toRecordingTime(clip, time) {
+	return clip.offset + (clip.reversed ? clipEnd(clip) - time : time - clip.start);
+}
+
+// The opposite
+export function fromRecordingTime(clip, time) {
+	return clip.reversed ? clipEnd(clip) - (time - clip.offset) : clip.start + (time - clip.offset);
+}
+
+// The part of a clip between two times, without moving its sound
+function getPart(clip, start, end) {
+	return { start: start, offset: Math.max(0, toRecordingTime(clip, clip.reversed ? end : start)), duration: end - start };
+}
+
 // Where the last clip ends
 export function getEnd(state) {
 	return state.clips.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
@@ -147,17 +162,34 @@ export function moveClips(state, ids, seconds, rows, visible = 0.1) {
 	state.clips = state.clips.filter((clip) => !ids.has(clip.id)).concat(moving);
 }
 
+// How much of the recording comes after the part a clip uses
+function getHiddenEnd(state, clip) {
+	return Math.max(0, findById(state.groups, clip.group).duration - clip.offset - clip.duration);
+}
+
 // Trimming reveals or hides more of the recording, without moving its sound
 export function trimStart(state, clip, time) {
-	const start = clamp(time, Math.max(Math.min(0, clip.start), clip.start - clip.offset), clipEnd(clip) - MIN_DURATION);
-	clip.offset = Math.max(0, clip.offset + start - clip.start);
-	clip.duration = clipEnd(clip) - start;
-	clip.start = start;
+	const hidden = clip.reversed ? getHiddenEnd(state, clip) : clip.offset;
+	const start = clamp(time, Math.max(Math.min(0, clip.start), clip.start - hidden), clipEnd(clip) - MIN_DURATION);
+	Object.assign(clip, getPart(clip, start, clipEnd(clip)));
 }
 
 export function trimEnd(state, clip, time) {
-	const longest = findById(state.groups, clip.group).duration - clip.offset;
-	clip.duration = clamp(Math.max(0, time) - clip.start, MIN_DURATION, longest);
+	const longest = clip.duration + (clip.reversed ? clip.offset : getHiddenEnd(state, clip));
+	const duration = clamp(Math.max(0, time) - clip.start, MIN_DURATION, longest);
+	Object.assign(clip, getPart(clip, clip.start, clip.start + duration));
+}
+
+// Clips which were never reversed don't have the property
+export function reverseClips(state, ids, isReversed) {
+	for (const clip of state.clips) {
+		if (!ids.has(clip.id)) continue;
+		if (isReversed) {
+			clip.reversed = true;
+		} else {
+			delete clip.reversed;
+		}
+	}
 }
 
 // Returns the new right halves
@@ -165,12 +197,22 @@ export function splitClips(state, ids, time) {
 	const halves = [];
 	for (const clip of state.clips) {
 		if (!ids.has(clip.id) || time - clip.start < MIN_DURATION || clipEnd(clip) - time < MIN_DURATION) continue;
-		const left = time - clip.start;
-		halves.push(Object.assign({}, clip, { id: state.nextId++, start: time, offset: clip.offset + left, duration: clip.duration - left }));
-		clip.duration = left;
+		halves.push(Object.assign({}, clip, { id: state.nextId++ }, getPart(clip, time, clipEnd(clip))));
+		Object.assign(clip, getPart(clip, clip.start, time));
 	}
 	state.clips.push(...halves);
 	return halves;
+}
+
+// Splits clips at both ends of a range, so the parts inside can be moved by themselves. Returns those parts
+export function detachRange(state, ids, range) {
+	const tracks = getRangeTracks(state, range);
+	const inside = new Set(state.clips.filter((clip) => ids.has(clip.id) && tracks.includes(clip.track)).map((clip) => clip.id));
+	for (const time of [range.start, range.end]) {
+		for (const half of splitClips(state, inside, time)) inside.add(half.id);
+	}
+	// Splitting doesn't leave pieces which are too short, so the ends can be off by that much
+	return state.clips.filter((clip) => inside.has(clip.id) && clip.start > range.start - MIN_DURATION && clipEnd(clip) < range.end + MIN_DURATION);
 }
 
 // Puts copies in at a time, on the tracks they came from if those still exist. Returns the new clips
@@ -244,8 +286,7 @@ export function getRangeClips(state, range) {
 	const { start, end } = range;
 	const tracks = getRangeTracks(state, range);
 	return state.clips.filter((clip) => tracks.includes(clip.track)).map(function(clip) {
-		const from = Math.max(start, clip.start);
-		return Object.assign({}, clip, { start: from, offset: clip.offset + from - clip.start, duration: Math.min(end, clipEnd(clip)) - from });
+		return Object.assign({}, clip, getPart(clip, Math.max(start, clip.start), Math.min(end, clipEnd(clip))));
 	}).filter((clip) => clip.duration >= MIN_DURATION);
 }
 
@@ -265,14 +306,91 @@ export function cutRange(state, range) {
 		// Anything left entirely before 0 couldn't be reached again
 		const keepsLeft = before >= MIN_DURATION && start > 0;
 		if (after >= MIN_DURATION) {
-			clips.push(Object.assign({}, clip, { id: keepsLeft ? state.nextId++ : clip.id, start: end, offset: clip.offset + end - clip.start, duration: after }));
+			clips.push(Object.assign({}, clip, { id: keepsLeft ? state.nextId++ : clip.id }, getPart(clip, end, clipEnd(clip))));
 		}
 		if (keepsLeft) {
-			clip.duration = before;
-			clips.push(clip);
+			clips.push(Object.assign(clip, getPart(clip, clip.start, start)));
 		}
 	}
 	state.clips = clips;
+}
+
+/* Ripple edits also move later clips on the same tracks, to fill the space which was left or make room for more */
+
+// Moves clips back to fill spans of time, which are { start, end }. Anything still there keeps its part of the time,
+// so this never makes clips overlap
+function closeSpans(state, trackId, spans) {
+	const clips = state.clips.filter((clip) => clip.track === trackId);
+	const edges = [...spans.map(({ start, end }) => [Math.max(0, start), end]), ...clips.map((clip) => [clip.start, clipEnd(clip)])].flat().sort((a, b) => a - b);
+	const empty = [];
+	for (let i = 1; i < edges.length; i++) {
+		const [start, end] = [edges[i - 1], edges[i]];
+		const middle = (start + end) / 2;
+		const isInside = (from, to) => from <= middle && to >= middle;
+		// Rounding can leave a tiny space between clips which touch
+		if (end - start > 1e-6 && middle > 0 && spans.some((span) => isInside(span.start, span.end)) && !clips.some((clip) => isInside(clip.start, clipEnd(clip)))) empty.push({ start: start, end: end });
+	}
+	for (const clip of clips) {
+		clip.start -= empty.reduce((total, { start, end }) => end <= clip.start + 1e-6 ? total + end - start : total, 0);
+	}
+}
+
+// Takes clips and the parts of them which were removed
+function closeRemoved(state, removed) {
+	for (const track of new Set(removed.map(({ clip }) => clip.track))) {
+		closeSpans(state, track, removed.filter(({ clip }) => clip.track === track));
+	}
+}
+
+export function rippleRemoveClips(state, ids) {
+	const removed = state.clips.filter((clip) => ids.has(clip.id)).map((clip) => ({ clip: clip, start: clip.start, end: clipEnd(clip) }));
+	removeClips(state, ids);
+	closeRemoved(state, removed);
+}
+
+// Every track in the range loses the same amount of time, so they stay lined up
+export function rippleCutRange(state, range) {
+	cutRange(state, range);
+	for (const track of getRangeTracks(state, range)) {
+		closeSpans(state, track, [range]);
+	}
+}
+
+// Trims the start or end of clips to a time inside them. Others are left alone
+export function rippleTrim(state, ids, time, isStart) {
+	const removed = [];
+	for (const clip of state.clips) {
+		if (!ids.has(clip.id) || time <= clip.start || time >= clipEnd(clip)) continue;
+		removed.push({ clip: clip, start: isStart ? clip.start : time, end: isStart ? time : clipEnd(clip) });
+		(isStart ? trimStart : trimEnd)(state, clip, time);
+	}
+	closeRemoved(state, removed);
+}
+
+// Makes room at a time by moving everything after it later, splitting any clips which are in the way
+function insertTime(state, tracks, time, duration) {
+	const ids = new Set(state.clips.filter((clip) => tracks.has(clip.track)).map((clip) => clip.id));
+	splitClips(state, ids, time);
+	for (const clip of state.clips) {
+		if (tracks.has(clip.track) && clip.start > time - MIN_DURATION) clip.start += duration;
+	}
+}
+
+function getSpan(clips) {
+	return Math.max(...clips.map(clipEnd)) - Math.min(...clips.map((clip) => clip.start));
+}
+
+// The same as pasteOnRow and pasteClips otherwise. Both return the new clips
+export function ripplePasteOnRow(state, copied, time, row) {
+	if (copied.clips.length === 0) return [];
+	const tracks = state.tracks.slice(row, row + Math.max(...copied.rows) + 1);
+	insertTime(state, new Set(tracks.map((track) => track.id)), time, getSpan(copied.clips));
+	return pasteOnRow(state, copied, time, row);
+}
+
+export function ripplePasteClips(state, copies, time) {
+	insertTime(state, new Set(copies.map((copy) => copy.track)), time, getSpan(copies));
+	return pasteClips(state, copies, time);
 }
 
 // Finds the smallest move which lines up any edge with any target, or 0 if nothing is close

@@ -59,7 +59,23 @@ function setClip(nodes, clip) {
 
 // Everything about the clips which can't be changed without starting them again
 function getTiming(clips) {
-	return JSON.stringify(clips.map((clip) => [clip.id, clip.group, clip.track, clip.start, clip.offset, clip.duration]));
+	return JSON.stringify(clips.map((clip) => [clip.id, clip.group, clip.track, clip.start, clip.offset, clip.duration, clip.reversed]));
+}
+
+// Browsers can't play backwards, so reversed clips need a reversed copy of the whole recording.
+// Each is made once, and forgotten along with the original
+const reversedBuffers = new WeakMap();
+
+function getReversed(buffer) {
+	if (!reversedBuffers.has(buffer)) {
+		const { numberOfChannels, length, sampleRate } = buffer;
+		const reversed = new AudioBuffer({ numberOfChannels, length, sampleRate });
+		for (let i = 0; i < numberOfChannels; i++) {
+			reversed.copyToChannel(buffer.getChannelData(i).slice().reverse(), i);
+		}
+		reversedBuffers.set(buffer, reversed);
+	}
+	return reversedBuffers.get(buffer);
 }
 
 function createTracks(context, state, output = context.destination) {
@@ -90,19 +106,22 @@ export function scheduleClips(context, state, library, from, when, until = Infin
 		if (!buffer) continue; // The file is missing
 		const start = Math.round(clip.start * rate);
 		const end = Math.min(untilSample, Math.round((clip.start + clip.duration) * rate));
-		const skip = Math.max(0, fromSample - start);
+		// Rounding the difference means both halves of a split clip round the same way, so they join perfectly.
+		// Reversed clips count from the end of the recording instead, and theirs is the sum which splitting doesn't change
+		const position = clip.reversed ? start + Math.round(buffer.duration * rate) - Math.round((clip.offset + clip.start + clip.duration) * rate) :
+			Math.max(0, start + Math.round((clip.offset - clip.start) * rate));
+		// A located file can be shorter than the original, so a reversed clip might begin before there's any sound
+		const skip = Math.max(0, fromSample - start, -position);
 		if (start + skip >= end) continue;
-		// Rounding the difference means both halves of a split clip round the same way, so they join perfectly
-		const offset = Math.max(0, start + Math.round((clip.offset - clip.start) * rate));
 		const source = context.createBufferSource();
-		source.buffer = buffer;
+		source.buffer = clip.reversed ? getReversed(buffer) : buffer;
 		const nodes = { gain: context.createGain(), panner: null, output: tracks.get(clip.track).input };
 		source.connect(nodes.gain).connect(nodes.output);
 		setClip(nodes, clip);
 		clips.set(clip.id, nodes);
 		// Dividing isn't exact, and playing even slightly too long adds a whole sample, which doubles up where clips touch.
 		// Asking for a quarter of a sample less still plays every sample
-		source.start((whenSample + start + skip - fromSample) / rate, (offset + skip) / rate, (end - start - skip - 0.25) / rate);
+		source.start((whenSample + start + skip - fromSample) / rate, (position + skip) / rate, (end - start - skip - 0.25) / rate);
 		sources.push(source);
 	}
 	return { sources: sources, clips: clips, startTime: whenSample / rate };

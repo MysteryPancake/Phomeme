@@ -1166,3 +1166,8 @@ dialog::backdrop {
 	bottom: auto;
 	top: calc(100% + 1px);
 }
+
+/* Leaves room for those values */
+#clipSettings .mixControls {
+	margin-bottom: 16px;
+}

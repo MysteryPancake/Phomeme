@@ -33,7 +33,7 @@ function check(state, audio) {
 		state.tracks.every((track) => typeof track.name === "string" && Boolean(TRACK_COLORS[track.color]) && isNumber(track.volume) && isNumber(track.pan, -100, 100) && (track.height === undefined || isNumber(track.height, SMALLEST_TRACK, TALLEST_TRACK))) &&
 		state.clips.every(function(clip) {
 			const group = groups.get(clip.group);
-			return group && tracks.has(clip.track) && isNumber(clip.start) && isNumber(clip.offset, 0) && isNumber(clip.volume) && isNumber(clip.pan, -100, 100) &&
+			return group && tracks.has(clip.track) && isNumber(clip.start) && isNumber(clip.offset, 0) && isNumber(clip.volume) && isNumber(clip.pan, -100, 100) && [undefined, true].includes(clip.reversed) &&
 				isNumber(clip.duration, MIN_DURATION / 2, group.duration - clip.offset + 1e-6);
 		});
 }

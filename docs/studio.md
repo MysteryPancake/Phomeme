@@ -6,8 +6,10 @@ Notes on `studio.html` and `scripts/studio/`. It was written from scratch to rep
 - Importing audio, from the File menu, by right clicking or by dropping files. Anything the browser can decode works
 - Moving, trimming, splitting, copying and deleting clips, on any number of tracks
 - Recording from a chosen microphone, while hearing the other tracks
+- Reversing clips, from the Clip panel, the menus or a shortcut. It has no keys by default
 - Selecting a range of time on one or more tracks, to cut, copy, delete or loop it. The whole project can loop too
 - Selecting the gap between two clips, and closing it
+- Ripple versions of delete, cut, paste, duplicate and trim, which move later clips to fill the space or make room
 - A level meter on each track, and one for everything together. While recording, the track being recorded on and the main one show the microphone
 - Holding Ctrl for fine changes to any slider, dial or time
 - Reordering, renaming and resizing tracks. Dragging one below the last adds more tracks above it. Volume, panning, mute and solo
@@ -19,6 +21,7 @@ Notes on `studio.html` and `scripts/studio/`. It was written from scratch to rep
 - Undo for everything which changes the project
 - Saving and opening sessions as `.phomeme` files, and locating audio which is missing
 - Importing Gentle and TextGrid transcripts, and showing their labels on clips
+- Clicking a word or phoneme to select its time, or dragging it out of its clip
 - Downloading preset voices, including ones people host themselves
 - Several sessions open at once, in tabs inside the timeline. They share one list of files, and clips can be copied between them
 
@@ -65,10 +68,11 @@ Not built yet: editing labels, sentence mixing, crossfades (overlapping clips pl
         nextId,
         groups: [{ id, name, audio, duration }],
         tracks: [{ id, name, color, volume, pan, muted, solo, height }],
-        clips: [{ id, group, track, start, offset, duration, volume, pan }]
+        clips: [{ id, group, track, start, offset, duration, volume, pan, reversed }]
     }
 
 - Times are in seconds, volumes in decibels, and `pan` is from -100 (left) to 100 (right). `offset` is where the clip begins in its recording. A clip's `start` can be negative
+- `reversed` is left out unless it's true. A reversed clip plays the same part of its recording backwards, so `offset` is still the earliest time it uses, which is heard at the clip's end. Use `toRecordingTime` and `fromRecordingTime` in `Clips.js` to convert times instead of adding `offset`
 - `height` is in pixels, and is left out until a track is resized by dragging its bottom edge. Rows can all be different, so use `getHeight`, `rowToY` and `yToRow` in `Clips.js` instead of multiplying. Short tracks hide their meter, then their volume and panning, and clips on them hide their labels
 - `color` is an index into `TRACK_COLORS`. The order of `tracks` is the order on screen
 - `audio` is an ID in the library. Audio isn't part of the state, so undo doesn't copy it
@@ -194,7 +198,7 @@ Dragging along the ruler only moves the playhead. Ranges are selected on the tra
 
 If there's a range, only the range plays: it starts at the beginning of it, or at the playhead if that's inside, and stops at the end. With looping on the range repeats, or everything up to the last clip if there's no range.
 
-While playing, the view turns a page at a time. With View > Centred playhead on, it scrolls to keep the playhead in the middle instead, except near the ends of the timeline, where the view stops and the playhead moves. `view.centresPlayhead` is the option, and `view.isCentring` is whether it's happening now. Scrolling sideways pauses it, so the user can look elsewhere, until the playhead reaches the middle or leaves the view. Anything new which scrolls sideways for the user should set `isCentring` to false.
+While playing, the view turns a page at a time. With View > Centred playhead on, it scrolls to keep the playhead in the middle instead, except near the ends of the timeline, where the view stops and the playhead moves. `view.centresPlayhead` is the option, and `view.isCentring` is whether it's happening now. Scrolling sideways pauses it, so the user can look elsewhere, until the playhead reaches the middle or leaves the view. Scrolling over the overview zooms to the mouse's place in the bar, which also pauses it. `glideTo` moves there smoothly, and any other call to `setView` stops it. Anything new which scrolls sideways for the user should set `isCentring` to false.
 
 ## Recording
 Recording starts at the playhead on the selected track, or on the blank row which was clicked, adding tracks to reach it like pasting does. If there's a range it only fills the range, like playback. Pressing record again leaves the playhead at the end of the new clip, and stopping returns it to where recording started.
@@ -214,11 +218,19 @@ Nothing has a delete button beside it, because those are too easy to click by ac
 
 Clicking the space before a clip selects the gap, and Delete closes it by moving every later clip on that track back. Other tracks don't move. There's no gap after the last clip. `view.gap` and selected clips are never set together.
 
-`findClip` says which part of a clip the mouse is over. Dragging the bar with its name (`"bar"`) moves it, dragging its edges trims it, and dragging anywhere else (`"body"`, or empty space) selects a range. It covers every row between where the drag began and the mouse, including empty ones below the tracks. Its ends can be dragged afterwards, which keeps the same rows. A range can be any length, but one with no length is cleared when the mouse is released. Loops last at least 0.01 seconds, however short the range is. There's no separate box selection. Double clicking the body of a clip selects a range over all of it. Clicking only selects a clip on its bar. Clicking the rest of it is the same as clicking empty space: it moves the playhead, and clears the range and selection. Escape clears the range too.
+`findClip` says which part of a clip the mouse is over. Dragging the bar with its name (`"bar"`) moves it, dragging its edges trims it, and dragging anywhere else (`"body"`, or empty space) selects a range. It covers every row between where the drag began and the mouse, including empty ones below the tracks. Its ends can be dragged afterwards, which keeps the same rows. A range can be any length, but one with no length is cleared when the mouse is released. Loops last at least 0.01 seconds, however short the range is. There's no separate box selection. Clicking a word or phoneme selects its time as a range, and holding Shift or Ctrl extends the range to reach it. `findLabel` in `TimelineView.js` finds it, and ignores labels which are too small to have lines around them. Dragging a label cuts that part out of its clip and moves it, leaving a gap, as one undo. If the label is inside the active range, everything in the range moves. `pickUpLabel` in `TimelineInput.js` turns it into the same kind of drag as moving a clip by its bar. Double clicking the body of a clip selects a range over all of it, except on a label. Clicking only selects a clip on its bar. Clicking the rest of it is the same as clicking empty space: it moves the playhead, and clears the range and selection. Escape clears the range too.
 
 `view.range` is `{ top, bottom, start, end }`, where the top and bottom are rows. Those can be below the last track, and the range stays where it is if tracks are added, deleted or reordered. `cutRange` removes that part of the clips on those tracks and leaves a gap, so nothing else moves. Selecting a range with `selectRange` also selects the clips it covers, so they can be moved or changed together, but Delete, Cut and Copy only affect the range. Selecting or moving clips afterwards, or selecting a gap, keeps the range so it can still loop, but those commands affect the clips or gap instead and the range is drawn dimmer. `view.isRangeActive` is whether they would use the range. `getRangeClips` gives the parts of clips inside a range, which is what Cut and Copy take.
 
 Pasting begins on the selected track, or on a blank row below the tracks if one was clicked since (`view.blankRow`), which adds tracks to reach it. The highest copied clip goes there, or the top of the copied range, and the rest keep their arrangement below it, adding tracks if needed. Finishing a range selects its top track, so cutting and pasting puts it back.
+
+### Ripple edits
+Normal edits never move other clips. The ripple versions have their own commands, which are the usual keys with Ctrl or Shift added, and their own functions in `Clips.js`.
+- Only tracks which are part of the edit move, like closing a gap. A range moves every track it covers by its whole length, so they stay lined up
+- `closeSpans` fills time which was removed, but only where nothing else is using it, so clips never end up overlapping
+- `insertTime` makes room for pasting and duplicating. A clip in the way is split, and its second half moves
+- Ripple trimming the start moves the playhead back to where the clip begins, so it stays on the same sound
+- Ripple delete does nothing if files or tracks were clicked last
 
 ## Shortcuts
 To add a command, add it to `COMMANDS` in `Shortcuts.js` and to the actions in `addShortcuts` in `Studio.js`. It then appears in Preferences. Menus and tooltips should use `shortcuts.getFirst(id)` instead of writing the keys out, as the user can change them.
@@ -226,6 +238,8 @@ To add a command, add it to `COMMANDS` in `Shortcuts.js` and to the actions in `
 Most commands work while something is being dragged, see `runWhileDragging`. A command which edits the project has to be listed in `edits`, or the drag would undo it. `interrupt` in `TimelineInput.js` finishes the drag so far, runs the command, then carries on from the result, so each part is its own undo. Undo itself waits until clips are released, and commands which open windows, switch sessions or record don't work during any drag. Splitting while dragging keeps every piece selected, so it can be repeated.
 
 The browser remembers only the shortcuts which were changed. Keys never belong to two commands: choosing keys which are in use takes them from the other command. Escape, Tab and the keys inside the file list can't be changed. The browser keeps a few for itself, such as Ctrl+W.
+
+Clicking a button, slider or tick box never leaves it focused, or it would take keys such as Space from the shortcuts. `releaseFocusAfterMouse` in `Controls.js` does this for the whole page, so new controls don't need anything. Those reached with Tab keep the focus until the mouse is used, or Escape or Space is pressed. Enter presses them. Space never does unless the user removes its shortcut, so it always plays or stops. Text boxes, the file list, menus and windows keep it as usual.
 
 ## Panels
 To add a panel, put its element in `#parked` in `studio.html`, then list it where `Studio.js` creates `Docking`. Its side is where it opens after being closed. Add it to `DEFAULT_LAYOUT` if it should be open at first. If the default changes, use "Reset layout" in a panel tab's right click menu to see it. The Window menu lists it automatically.
@@ -248,6 +262,8 @@ One canvas covers the visible part of the timeline, and only the clips in view a
 A clip with no volume changes plays the original samples exactly, and splitting it can't be heard. This only holds because `scheduleClips` rounds to whole samples, and ends each clip a quarter of a sample early: without that, rounding errors occasionally made a clip one sample too long, which doubled up with the next clip. The checks cover this.
 
 The browser converts recordings to the sample rate of the user's audio device when importing, so "exactly" means after that conversion.
+
+Browsers can't play backwards, so `Engine.js` makes a reversed copy of the whole recording the first time a reversed clip uses it. This doubles the memory for that recording, but every clip shares the copy, and trimming or splitting doesn't need another.
 
 Panning turns down the opposite side, which keeps the centre exact. `StereoPannerNode` isn't used because it makes mono recordings 3 dB quieter in the centre. Clips and tracks use the same method, but a clip only gets the extra nodes once it's panned.
 

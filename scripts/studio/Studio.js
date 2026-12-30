@@ -1,7 +1,7 @@
 // Connects the page to the project
 
-import { addTrack, clipEnd, closeGap, copyClips, cutRange, findById, findGap, findSnap, getEnd, getRangeClips, MIN_DURATION, moveClips, pasteClips, pasteOnRow, placeFiles, moveTrack, removeClips, removeGroup, removeTrack, splitClips, trimEnd, trimStart } from "./Clips.js";
-import { getDragSpeed } from "./Controls.js";
+import { addTrack, clipEnd, closeGap, copyClips, cutRange, findById, findGap, findSnap, getEnd, getRangeClips, MIN_DURATION, moveClips, pasteClips, pasteOnRow, placeFiles, moveTrack, removeClips, removeGroup, removeTrack, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart } from "./Clips.js";
+import { getDragSpeed, releaseFocus, releaseFocusAfterMouse } from "./Controls.js";
 import { Docking } from "./Docking.js";
 import { Engine, MASTER } from "./Engine.js";
 import { getFileName, isSameLength, isSameName, rankMatches, readFolder } from "./FileFinder.js";
@@ -290,6 +290,7 @@ class Studio {
 		this.addButtons();
 		this.addClipSettings();
 		this.addShortcuts();
+		releaseFocusAfterMouse();
 		this.updateTooltips();
 		this.addDropping();
 		this.addMenus();
@@ -352,6 +353,8 @@ class Studio {
 			const value = shared(values);
 			if (document.activeElement !== getElement(id)) getElement(id).value = value === null ? "" : formatTime(value);
 		}
+		getElement("clipReversed").checked = this.isReversed;
+		getElement("clipReversed").indeterminate = !this.isReversed && clips.some((clip) => clip.reversed);
 		this.clipMix.show(shared(clips.map((clip) => clip.volume)), shared(clips.map((clip) => clip.pan)));
 	}
 
@@ -765,6 +768,18 @@ class Studio {
 		}
 	}
 
+	// If everything selected is reversed
+	get isReversed() {
+		return this.selected.length > 0 && this.selected.every((clip) => clip.reversed);
+	}
+
+	// Clips which are different all become reversed first
+	toggleReverse() {
+		if (this.selected.length === 0) return;
+		const isReversed = !this.isReversed;
+		this.project.change((state) => reverseClips(state, this.view.selection, isReversed));
+	}
+
 	delete() {
 		if (this.area === "files") {
 			this.deleteEntries();
@@ -776,6 +791,20 @@ class Studio {
 			this.deleteRange();
 		} else {
 			this.deleteClips();
+		}
+	}
+
+	// Deletes from the timeline and closes the gap it leaves. Files and tracks have nothing to close
+	rippleDelete() {
+		if (this.area !== "clips") return;
+		const { range, gap, selection } = this.view;
+		if (gap) {
+			this.deleteGap();
+		} else if (this.view.isRangeActive) {
+			this.clearRange();
+			this.project.change((state) => rippleCutRange(state, range));
+		} else {
+			this.project.change((state) => rippleRemoveClips(state, selection));
 		}
 	}
 
@@ -894,17 +923,24 @@ class Studio {
 		}
 	}
 
-	paste() {
+	rippleCut() {
+		if (this.copyable.length === 0) return;
+		this.copy();
+		this.setArea("clips");
+		this.rippleDelete();
+	}
+
+	paste(isRipple = false) {
 		const time = this.view.playhead;
 		const row = this.activeRow;
-		this.changeAndSelect((state) => pasteOnRow(state, this.copied, time, row));
+		this.changeAndSelect((state) => (isRipple ? ripplePasteOnRow : pasteOnRow)(state, this.copied, time, row));
 		// It might have been blank until now
 		this.activateRow(row);
 	}
 
-	duplicate() {
+	duplicate(isRipple = false) {
 		const clips = this.selected;
-		if (clips.length > 0) this.changeAndSelect((state) => pasteClips(state, clips, Math.max(...clips.map(clipEnd))));
+		if (clips.length > 0) this.changeAndSelect((state) => (isRipple ? ripplePasteClips : pasteClips)(state, clips, Math.max(...clips.map(clipEnd))));
 	}
 
 	moveToPlayhead(isStart) {
@@ -916,6 +952,16 @@ class Studio {
 			// Trimming can also reveal more, but not if the playhead is past the other end
 			if (isStart ? this.view.playhead < clipEnd(clip) : this.view.playhead > clip.start) (isStart ? trimStart : trimEnd)(state, clip, this.view.playhead);
 		});
+	}
+
+	rippleTrimToPlayhead(isStart) {
+		const time = this.view.playhead;
+		const { selection } = this.view;
+		const trimmed = this.selected.filter((clip) => time > clip.start && time < clipEnd(clip));
+		if (trimmed.length === 0) return;
+		this.project.change((state) => rippleTrim(state, selection, time, isStart));
+		// Whatever was at the playhead has moved back to where the clip begins
+		if (isStart) this.seek(Math.min(...trimmed.map((clip) => clip.start)));
 	}
 
 	changeSelected(edit) {
@@ -1834,7 +1880,8 @@ class Studio {
 				if (this.view.selection.has(clip.id)) clip[name] = value;
 			}
 		});
-		getElement("clipSettings").append(this.clipMix.element);
+		getElement("clipReversed").parentElement.before(this.clipMix.element);
+		getElement("clipReversed").addEventListener("change", () => this.toggleReverse());
 	}
 
 	addShortcuts() {
@@ -1859,6 +1906,13 @@ class Studio {
 			moveEnd: () => this.moveToPlayhead(false),
 			trimStart: () => this.trimToPlayhead(true),
 			trimEnd: () => this.trimToPlayhead(false),
+			rippleDelete: () => this.rippleDelete(),
+			rippleCut: () => this.rippleCut(),
+			ripplePaste: () => this.paste(true),
+			rippleDuplicate: () => this.duplicate(true),
+			rippleTrimStart: () => this.rippleTrimToPlayhead(true),
+			rippleTrimEnd: () => this.rippleTrimToPlayhead(false),
+			reverse: () => this.toggleReverse(),
 			zoomIn: () => this.view.zoomBy(1 / ZOOM_STEP),
 			zoomOut: () => this.view.zoomBy(ZOOM_STEP),
 			fit: () => this.view.showAll(),
@@ -1874,10 +1928,11 @@ class Studio {
 			preferences: () => this.preferences.open()
 		};
 		// Holding these down shouldn't do them over and over
-		const once = ["playStop", "playPause", "record", "loop", "snap", "centrePlayhead", "new", "open", "save", "close", "import", "preferences", "addTrack"];
+		const once = ["playStop", "playPause", "record", "loop", "snap", "centrePlayhead", "new", "open", "save", "close", "import", "preferences", "addTrack", "reverse"];
 		const withoutSession = ["new", "open", "import", "preferences", "delete", "selectAll", "snap", "centrePlayhead"];
 		// These edit the project, so a drag has to make way for them
-		const edits = ["cut", "paste", "duplicate", "delete", "selectAll", "addTrack", "split", "moveStart", "moveEnd", "trimStart", "trimEnd"];
+		const edits = ["cut", "paste", "duplicate", "delete", "selectAll", "addTrack", "split", "moveStart", "moveEnd", "trimStart", "trimEnd", "reverse",
+			"rippleDelete", "rippleCut", "ripplePaste", "rippleDuplicate", "rippleTrimStart", "rippleTrimEnd"];
 		// These can't happen while dragging, as they open windows, switch sessions or wait for something
 		const notDragging = ["record", "new", "open", "save", "close", "nextProject", "previousProject", "import", "preferences"];
 		const runWhileDragging = (command) => {
@@ -1912,17 +1967,22 @@ class Studio {
 				this.headers.cancel();
 				this.projectTabs.cancel();
 				this.files.cancel();
+				releaseFocus();
 				return;
 			}
 			const keys = readKeys(e);
+			// Enter presses whatever was reached with Tab, so Space is always free to play. Browsers don't do this for tick boxes
+			if (keys === "Enter" && e.target.matches("button:focus-visible, input[type=checkbox]:focus-visible")) {
+				if (e.target.matches("input") && !e.repeat) e.target.click();
+				return;
+			}
 			const command = keys && this.shortcuts.find(keys);
 			if (!command) return;
 			// Text boxes need most keys for themselves
 			if (isTyping(e.target) && !(["open", "save"].includes(command) && (e.ctrlKey || e.metaKey))) return;
-			// Controls reached with the keyboard still need these to use them
-			if ((keys === "Space" || keys === "Enter") && e.target.matches("button:focus-visible")) return;
 			if (e.target.matches("input[type=range]") && ["Home", "End", "Up", "Down", "Left", "Right", "PageUp", "PageDown"].includes(keys)) return;
 			e.preventDefault();
+			if (keys === "Space") releaseFocus(); // Or some browsers would press the button when the key is let go
 			if (!this.hasSession && !withoutSession.includes(command)) return;
 			if (e.repeat && once.includes(command)) return;
 			if (this.input.isDragging || this.project.isChanging) {
@@ -2019,7 +2079,13 @@ class Studio {
 			{ label: "Delete", shortcut: this.shortcuts.getFirst("delete"), disabled: !canDelete, action: () => this.delete() },
 			{ label: "Select all", shortcut: this.shortcuts.getFirst("selectAll"), action: () => this.selectAll() },
 			null,
+			{ label: "Ripple cut", shortcut: this.shortcuts.getFirst("rippleCut"), disabled: !canCopy, action: () => this.rippleCut() },
+			{ label: "Ripple paste at playhead", shortcut: this.shortcuts.getFirst("ripplePaste"), disabled: !this.hasSession || this.copied.clips.length === 0, action: () => this.paste(true) },
+			{ label: "Ripple duplicate", shortcut: this.shortcuts.getFirst("rippleDuplicate"), disabled: noClips, action: () => this.duplicate(true) },
+			{ label: "Ripple delete", shortcut: this.shortcuts.getFirst("rippleDelete"), disabled: this.area !== "clips" || !canDelete, action: () => this.rippleDelete() },
+			null,
 			{ label: "Split at playhead", shortcut: this.shortcuts.getFirst("split"), disabled: this.project.state.clips.length === 0, action: () => this.split() },
+			{ label: "Reverse", shortcut: this.shortcuts.getFirst("reverse"), checked: this.isReversed, disabled: noClips, action: () => this.toggleReverse() },
 			{ label: "Add track", shortcut: this.shortcuts.getFirst("addTrack"), disabled: !this.hasSession, action: () => this.addTrack() },
 			null,
 			{ label: "Preferences...", shortcut: this.shortcuts.getFirst("preferences"), action: () => this.preferences.open() }
@@ -2043,6 +2109,7 @@ class Studio {
 		const track = this.project.state.tracks[this.view.toRow(e.clientY - box.top)];
 		this.activateRow(this.view.toRow(e.clientY - box.top));
 		const paste = { label: "Paste at playhead", shortcut: this.shortcuts.getFirst("paste"), disabled: this.copied.clips.length === 0, action: () => this.paste() };
+		const ripplePaste = { label: "Ripple paste at playhead", shortcut: this.shortcuts.getFirst("ripplePaste"), disabled: this.copied.clips.length === 0, action: () => this.paste(true) };
 		if (this.view.isInRange(e.clientX - box.left, e.clientY - box.top)) {
 			this.selectRange(this.view.range);
 			this.setArea("clips");
@@ -2051,10 +2118,12 @@ class Studio {
 				{ label: "Cut", shortcut: this.shortcuts.getFirst("cut"), disabled: isEmpty, action: () => this.cut() },
 				{ label: "Copy", shortcut: this.shortcuts.getFirst("copy"), disabled: isEmpty, action: () => this.copy() },
 				paste,
+				ripplePaste,
 				null,
 				{ label: "Loop", shortcut: this.shortcuts.getFirst("loop"), checked: this.view.isLooping, action: () => this.toggleLoop() },
 				{ label: "Clear range", action: () => this.clearRange() },
-				{ label: "Delete range", shortcut: this.shortcuts.getFirst("delete"), action: () => this.deleteRange() }
+				{ label: "Delete range", shortcut: this.shortcuts.getFirst("delete"), action: () => this.deleteRange() },
+				{ label: "Ripple delete range", shortcut: this.shortcuts.getFirst("rippleDelete"), action: () => this.rippleDelete() }
 			];
 		}
 		if (!hit) {
@@ -2064,6 +2133,7 @@ class Studio {
 			return [
 				...(this.view.gap ? [{ label: "Delete gap", shortcut: this.shortcuts.getFirst("delete"), action: () => this.deleteGap() }, null] : []),
 				paste,
+				ripplePaste,
 				{ label: "Select all", shortcut: this.shortcuts.getFirst("selectAll"), disabled: this.project.state.clips.length === 0, action: () => {
 					this.setArea("clips");
 					this.selectAll();
@@ -2085,16 +2155,19 @@ class Studio {
 			{ label: "Cut", shortcut: this.shortcuts.getFirst("cut"), action: () => this.cut() },
 			{ label: "Copy", shortcut: this.shortcuts.getFirst("copy"), action: () => this.copy() },
 			paste,
+			ripplePaste,
 			{ label: "Duplicate", shortcut: this.shortcuts.getFirst("duplicate"), action: () => this.duplicate() },
 			null,
 			{ label: "Split at playhead", shortcut: this.shortcuts.getFirst("split"), disabled: !isInside, action: () => this.split() },
 			{ label: "Trim start to playhead", shortcut: this.shortcuts.getFirst("trimStart"), disabled: !isInside, action: () => this.trimToPlayhead(true) },
 			{ label: "Trim end to playhead", shortcut: this.shortcuts.getFirst("trimEnd"), disabled: !isInside, action: () => this.trimToPlayhead(false) },
+			{ label: "Reverse", shortcut: this.shortcuts.getFirst("reverse"), checked: this.isReversed, action: () => this.toggleReverse() },
 			null,
 			...this.getTranscriptItems(audio),
 			null,
 			{ label: "Show clip settings", disabled: this.docking.isVisible("clip"), action: () => this.docking.open("clip") },
-			{ label: "Delete", shortcut: this.shortcuts.getFirst("delete"), action: () => this.deleteClips() }
+			{ label: "Delete", shortcut: this.shortcuts.getFirst("delete"), action: () => this.deleteClips() },
+			{ label: "Ripple delete", shortcut: this.shortcuts.getFirst("rippleDelete"), action: () => this.rippleDelete() }
 		];
 	}
 

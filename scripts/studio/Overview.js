@@ -32,6 +32,11 @@ export class Overview {
 		return (this.width - this.margin) / this.total;
 	}
 
+	// How far along the bar x is, from 0 to 1
+	toFraction(x) {
+		return Math.max(0, Math.min(1, (x - this.margin) / (this.width - this.margin)));
+	}
+
 	getBox() {
 		const start = this.margin + this.start * this.scale;
 		const length = this.length * this.scale;

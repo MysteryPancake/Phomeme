@@ -1,11 +1,11 @@
 // Automatic checks for the parts of the new editor which work without a screen
 
-import { addClip, addGroup, addTrack, clipEnd, findSnap, moveClips, moveTrack, copyClips, pasteClips, pasteOnRow, placeFiles, removeGroup, splitClips, trimEnd, trimStart, closeGap, cutRange, findGap, getRangeClips, rowToY, setHeight, yToRow } from "../../scripts/studio/Clips.js";
+import { addClip, addGroup, addTrack, clipEnd, findSnap, moveClips, moveTrack, copyClips, detachRange, pasteClips, pasteOnRow, placeFiles, removeGroup, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart, closeGap, cutRange, findGap, getRangeClips, rowToY, setHeight, yToRow } from "../../scripts/studio/Clips.js";
 import { Engine, MASTER, scheduleClips } from "../../scripts/studio/Engine.js";
 import { GrowingPeaks, Peaks } from "../../scripts/studio/Peaks.js";
 import { createSession, createState, isUnsaved, Project } from "../../scripts/studio/Project.js";
 import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
-import { readKeys, Shortcuts } from "../../scripts/studio/Shortcuts.js";
+import { COMMANDS, readKeys, Shortcuts } from "../../scripts/studio/Shortcuts.js";
 import { formatTime, parseTime } from "../../scripts/studio/Time.js";
 import { formatPeak, toDecibels } from "../../scripts/studio/Meter.js";
 import { parsePan, parseVolume } from "../../scripts/studio/MixControls.js";
@@ -101,6 +101,36 @@ function checkEditing() {
 	check("Moving a track past the last one adds more above it", names() === "Track 1,Track 3,Track 4,Track 5,Track 2" && state.clips.length === 1, names());
 
 	check("Snapping picks the closest edge", isClose(findSnap([1, 5], [1.3, 5.1, 9], 0.5), 0.1) && findSnap([1], [3], 0.5) === 0);
+}
+
+// Reversed clips have to be edited from the other end of the recording
+function checkReversing() {
+	const state = createExample();
+	const [clip] = state.clips;
+	const describe = (clip) => [clip.start, clip.offset, clip.duration].map((value) => Number(value.toFixed(6))).join(" ");
+	const reverse = (isReversed) => reverseClips(state, idsOf(state.clips), isReversed);
+	const original = JSON.stringify(state);
+	reverse(true);
+	reverse(false);
+	check("Reversing twice changes nothing", JSON.stringify(state) === original);
+
+	reverse(true);
+	trimStart(state, clip, 3);
+	const start = describe(clip);
+	trimEnd(state, clip, 7);
+	check("Trimming a reversed clip keeps the sound in place", start === "3 0 8" && describe(clip) === "3 4 4", `${start}, ${describe(clip)}`);
+	const [right] = splitClips(state, idsOf([clip]), 4);
+	check("Splitting a reversed clip joins up", describe(clip) === "3 7 1" && describe(right) === "4 4 3", `${describe(clip)}, ${describe(right)}`);
+	trimStart(state, clip, -99);
+	trimEnd(state, right, 99);
+	check("Reversed clips can't be trimmed past the recording", describe(clip) === "1 7 3" && describe(right) === "4 0 7", `${describe(clip)}, ${describe(right)}`);
+
+	state.clips = [right];
+	const range = { top: 0, bottom: 0, start: 5, end: 6 };
+	const copied = getRangeClips(state, range).map(describe).join();
+	cutRange(state, range);
+	const left = state.clips.map(describe).sort().join(", ");
+	check("Ranges take the right part of reversed clips", copied === "5 5 1" && left === "4 6 1, 6 0 5" && state.clips.every((clip) => clip.reversed), `${copied}, leaving ${left}`);
 }
 
 function checkUndo() {
@@ -226,6 +256,25 @@ async function checkPlayback() {
 	difference = largestDifference(await render(state, samples, 2), samples, -Math.round(state.clips[0].start * RATE));
 	check("A clip which begins before 0 plays the rest", state.clips[0].start < -0.4 && difference === 0, `Largest difference ${difference}`);
 
+	const backwards = samples.slice().reverse();
+	state = createTimeline();
+	reverseClips(state, idsOf(state.clips), true);
+	difference = largestDifference(await render(state, samples, 2.5), backwards, shift);
+	check("A reversed clip plays every sample backwards", difference === 0, `Largest difference ${difference}`);
+	for (const time of [0.4, 0.71234567, 1.1, 1.2345678, 1.9]) {
+		splitClips(state, idsOf(state.clips), time);
+	}
+	trimStart(state, state.clips[0], 0.2);
+	trimStart(state, state.clips[0], 0);
+	difference = largestDifference(await render(state, samples, 2.5), backwards, shift);
+	const later = largestDifference(await render(state, samples, 1, 0.98765432), backwards, shift + Math.round(0.98765432 * RATE));
+	check("Splitting and trimming a reversed clip can't be heard", state.clips.length === 6 && difference === 0 && later === 0, `Largest difference ${Math.max(difference, later)}`);
+	state = createTimeline();
+	reverseClips(state, idsOf(state.clips), true);
+	const short = samples.slice(0, RATE);
+	difference = largestDifference(await render(state, short, 2.5), short.slice().reverse(), shift - RATE);
+	check("A reversed clip stays in place if its file is shorter", difference === 0, `Largest difference ${difference}`);
+
 	// The real engine, with a loop shorter than the clip and starting partway through it
 	const project = new Project();
 	project.open(createTimeline());
@@ -343,6 +392,7 @@ async function checkFolders() {
 async function checkSaving() {
 	const state = createExample();
 	state.clips[0].start = -1;
+	reverseClips(state, idsOf(state.clips), true);
 	const tiers = [{ name: "words", labels: [{ start: 1, end: 2, label: "hello" }, { start: 2, end: 2.5, label: "you" }] }];
 	const library = { get: () => ({ path: "voices/Voice 1.wav", duration: 10, tiers: tiers }) };
 	const file = createProjectFile(state, library);
@@ -364,6 +414,7 @@ async function checkSaving() {
 		(state) => { state.tracks[0].pan = 200; },
 		(state) => { state.tracks[0].height = 1e9; },
 		(state) => { state.clips[0].pan = "L"; },
+		(state) => { state.clips[0].reversed = "yes"; },
 		(state) => { delete state.tracks; }
 	];
 	let caught = 0;
@@ -532,6 +583,63 @@ function checkCutting() {
 	check("Cutting from 0 leaves nothing out of reach", hidden.text === hidden.expect([0, 2, 4, 6], [0, 12, 0, 10], other), hidden.text);
 }
 
+function checkDetaching() {
+	const describe = (clips) => clips.map((clip) => [clip.start, clip.offset, clip.duration].map((value) => Number(value.toFixed(6))).join(" ")).join(", ");
+	const range = { top: 0, bottom: 0, start: 3, end: 5 };
+	let state = createExample();
+	let pieces = detachRange(state, idsOf(state.clips), range);
+	check("Detaching a word leaves the rest of its clip", describe(pieces) === "3 2 2" && describe(state.clips) === "1 0 2, 3 2 2, 5 4 6", describe(state.clips));
+	pieces = detachRange(state, idsOf(state.clips), range);
+	check("Detaching it again changes nothing", describe(pieces) === "3 2 2" && state.clips.length === 3);
+	state = createExample();
+	addClip(state, state.groups[0], state.tracks[0].id, 2);
+	addClip(state, state.groups[0], state.tracks[1].id, 2);
+	pieces = detachRange(state, idsOf(state.clips.slice(0, 1)), range);
+	check("Detaching leaves other clips alone", describe(pieces) === "3 2 2" && state.clips.length === 5);
+	state = createExample();
+	pieces = detachRange(state, idsOf(state.clips), { top: 0, bottom: 0, start: 1, end: 11 });
+	check("Detaching a whole clip doesn't split it", describe(pieces) === "1 0 10" && state.clips.length === 1);
+}
+
+function checkRipples() {
+	// Clips which touch, then a gap, and another track which has one clip
+	const create = function() {
+		const state = createState();
+		const group = addGroup(state, "Noise", "audio1", 2);
+		const [top, bottom] = [addTrack(state).id, addTrack(state).id];
+		for (const [track, start] of [[top, 0], [top, 2], [top, 4], [top, 8], [bottom, 5]]) {
+			addClip(state, group, track, start);
+		}
+		return state;
+	};
+	const describe = (state) => state.tracks.map((track) => state.clips.filter((clip) => clip.track === track.id).sort((a, b) => a.start - b.start).map((clip) => `${Number(clip.start.toFixed(6))}-${Number(clipEnd(clip).toFixed(6))}`).join(" ")).join(" / ");
+	const test = function(name, edit, expected) {
+		const state = create();
+		edit(state, state.clips);
+		check(name, describe(state) === expected, describe(state));
+	};
+	test("Ripple delete closes the gap, on that track only", (state, clips) => rippleRemoveClips(state, idsOf([clips[1]])), "0-2 2-4 6-8 / 5-7");
+	test("Ripple delete closes several gaps", (state, clips) => rippleRemoveClips(state, idsOf([clips[0], clips[2]])), "0-2 4-6 / 5-7");
+	test("Ripple delete keeps time which other clips use", function(state, clips) {
+		clips[2].start = 3;
+		rippleRemoveClips(state, idsOf([clips[1]]));
+	}, "0-2 2-4 7-9 / 5-7");
+	test("Ripple deleting a range moves all of its tracks", (state) => rippleCutRange(state, { top: 0, bottom: 1, start: 1, end: 4.5 }), "0-1 1-2.5 4.5-6.5 / 1.5-3.5");
+	test("Ripple trimming the start", (state, clips) => rippleTrim(state, idsOf([clips[1]]), 2.5, true), "0-2 2-3.5 3.5-5.5 7.5-9.5 / 5-7");
+	test("Ripple trimming the end", (state, clips) => rippleTrim(state, idsOf([clips[1]]), 2.5, false), "0-2 2-2.5 2.5-4.5 6.5-8.5 / 5-7");
+	test("Ripple trimming outside a clip does nothing", (state, clips) => rippleTrim(state, idsOf([clips[1]]), 5, true), "0-2 2-4 4-6 8-10 / 5-7");
+	test("Ripple paste makes room, splitting what's in the way", (state, clips) => ripplePasteOnRow(state, copyClips(state, [clips[3]]), 3, 0), "0-2 2-3 3-5 5-6 6-8 10-12 / 5-7");
+	test("Ripple paste can add tracks", (state, clips) => ripplePasteOnRow(state, copyClips(state, [clips[3]]), 3, 2), "0-2 2-4 4-6 8-10 / 5-7 / 3-5");
+	test("Ripple duplicate makes room", (state, clips) => ripplePasteClips(state, clips.slice(0, 2), 4), "0-2 2-4 4-6 6-8 8-10 12-14 / 5-7");
+	test("Ripple cut and paste puts everything back", function(state, clips) {
+		const copied = copyClips(state, [clips[1]]);
+		rippleRemoveClips(state, idsOf([clips[1]]));
+		ripplePasteOnRow(state, copied, 2, 0);
+	}, "0-2 2-4 4-6 8-10 / 5-7");
+	const usual = COMMANDS.flatMap((command) => command.keys);
+	check("No two commands have the same keys", new Set(usual).size === usual.length);
+}
+
 function checkGaps() {
 	const state = createState();
 	const group = addGroup(state, "Noise", "audio1", 2);
@@ -672,7 +780,10 @@ async function checkPresets() {
 }
 
 checkEditing();
+checkReversing();
 checkCutting();
+checkDetaching();
+checkRipples();
 checkGaps();
 checkMeter();
 await checkMeasuring();

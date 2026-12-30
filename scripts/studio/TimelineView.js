@@ -1,7 +1,7 @@
 // Draws the ruler, tracks and clips, and converts between the screen and the project.
 // There's one canvas the size of what's visible, and only the clips in view are drawn, so long projects stay fast
 
-import { clipEnd, findById, getEnd, getHeight, removeExtension, rowToY, TRACK_COLORS, yToRow } from "./Clips.js";
+import { clipEnd, findById, fromRecordingTime, getEnd, getHeight, removeExtension, rowToY, toRecordingTime, TRACK_COLORS, yToRow } from "./Clips.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { Overview } from "./Overview.js";
 import { findFirstLabel } from "./Transcripts.js";
@@ -11,6 +11,7 @@ const NAME_HEIGHT = 17;
 const TIER_HEIGHT = 16;
 const SMALLEST_LABEL = 9; // Pixels before a label gets lines and text
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
+const GLIDE_TIME = 60; // Milliseconds to cover most of the distance
 const EMPTY_LENGTH = 30; // Seconds shown before there are any clips
 const SMALLEST_ZOOM = 0.1 / 44100; // Seconds per pixel
 const FONT = "11px \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif";
@@ -60,6 +61,7 @@ export class TimelineView {
 		}
 		this.centresPlayhead = false; // The option, which only matters while playing or recording
 		this.isCentring = false; // If it's happening now. Scrolling away pauses it
+		this.glide = null; // Where the view is moving to: { fraction, zoom, time }, see glideTo
 		this.preview = []; // Where dragged files would land: { row, start, duration }
 		this.snapLine = null;
 		this.textWidths = new Map(); // Measuring text is slow, and labels repeat
@@ -87,6 +89,7 @@ export class TimelineView {
 
 	setState(state) {
 		Object.assign(this, state);
+		this.glide = null;
 		this.preview = [];
 		this.snapLine = null;
 	}
@@ -176,12 +179,33 @@ export class TimelineView {
 		return null;
 	}
 
+	// The label at a point, as { clip, row, start, end } in the project's time, or null. Only the part inside its clip counts.
+	// Labels too small to have lines around them are left out, as the user couldn't tell them apart
+	findLabel(x, y) {
+		const hit = this.findClip(x, y);
+		if (!hit || this.isInBar(y)) return null;
+		const { clip } = hit;
+		const { tracks } = this.project.state;
+		const row = this.toRow(y);
+		const { tiers = [] } = this.getAudio(clip);
+		const tier = this.getTierRows(tiers, rowToY(tracks, row) - this.scroller.scrollTop, getHeight(tracks[row]) - LANE_GAP).find((tier) => y >= tier.y && y < tier.y + TIER_HEIGHT);
+		if (!tier) return null;
+		const time = toRecordingTime(clip, this.toTime(x));
+		const label = tier.labels[findFirstLabel(tier.labels, time)];
+		if (!label || time < label.start || time > label.end) return null;
+		const [first, last] = [label.start, label.end].map((time) => fromRecordingTime(clip, time)).sort((a, b) => a - b);
+		const start = Math.max(0, clip.start, first);
+		const end = Math.min(clipEnd(clip), last);
+		return (end - start) / this.zoom >= SMALLEST_LABEL ? { clip: clip, row: row, start: start, end: end } : null;
+	}
+
 	limitZoom(zoom) {
 		return Math.min(this.length / this.width, Math.max(SMALLEST_ZOOM, zoom));
 	}
 
 	// The view can't go outside the timeline, so zooming out stops once everything is visible
 	setView(scroll, zoom) {
+		this.glide = null;
 		this.zoom = this.limitZoom(zoom);
 		this.scroll = Math.max(0, Math.min(this.length - this.width * this.zoom, scroll));
 		this.queueDraw();
@@ -192,6 +216,37 @@ export class TimelineView {
 		const time = this.toTime(x);
 		const zoom = this.limitZoom(this.zoom * amount);
 		this.setView(time - x * zoom, zoom);
+	}
+
+	// For zooming on the overview. The mouse ends up as far along the visible part as it is along the whole bar, so the
+	// box is always under it and follows it evenly. It moves there smoothly, as the mouse can start far from the box
+	glideTo(fraction, amount) {
+		this.isCentring = false;
+		const isGliding = this.glide !== null;
+		const zoom = this.limitZoom((isGliding ? this.glide.zoom : this.zoom) * amount);
+		this.glide = { fraction: fraction, zoom: zoom, time: isGliding ? this.glide.time : performance.now() };
+		if (!isGliding) requestAnimationFrame((now) => this.stepGlide(now));
+	}
+
+	stepGlide(now) {
+		const glide = this.glide;
+		if (!glide) return; // Something else moved the view
+		const progress = 1 - Math.exp(-Math.max(0, now - glide.time) / GLIDE_TIME);
+		glide.time = now;
+		const hidden = this.length - this.width * this.zoom;
+		// When nearly everything is visible, where it is makes no difference
+		const from = hidden > this.length * 1e-3 ? this.scroll / hidden : glide.fraction;
+		let fraction = from + (glide.fraction - from) * progress;
+		let zoom = this.zoom * Math.pow(glide.zoom / this.zoom, progress);
+		const isFinished = Math.abs(Math.log(glide.zoom / zoom)) < 1e-3 && Math.abs(glide.fraction - fraction) * hidden < zoom / 2;
+		if (isFinished) {
+			fraction = glide.fraction;
+			zoom = glide.zoom;
+		}
+		this.setView(fraction * (this.length - this.width * zoom), zoom);
+		if (isFinished) return;
+		this.glide = glide; // Setting the view stops it
+		requestAnimationFrame((now) => this.stepGlide(now));
 	}
 
 	// Near the ends of the timeline the view stops, and the playhead moves instead
@@ -352,6 +407,16 @@ export class TimelineView {
 		}
 	}
 
+	// Which tiers are shown on a clip, and how far down. The first goes above the waveform and the last below, which are
+	// words and phonemes in every format so far
+	getTierRows(tiers, laneTop, laneHeight) {
+		const top = laneTop + NAME_HEIGHT;
+		const height = laneHeight - NAME_HEIGHT;
+		// Small tracks only have room for the waveform
+		const shown = height < TIER_HEIGHT * 3 ? [] : tiers.length > 1 ? [tiers[0], tiers[tiers.length - 1]] : tiers;
+		return shown.map(({ labels }, i) => ({ labels: labels, y: i === 0 ? top : top + height - TIER_HEIGHT }));
+	}
+
 	drawClip(context, clip, { track, y, height: laneHeight }) {
 		const start = this.toX(clip.start);
 		const end = this.toX(clipEnd(clip));
@@ -367,14 +432,11 @@ export class TimelineView {
 		context.fillRect(left, y, width, laneHeight);
 		context.fillStyle = isSelected ? "#ffffff" : colors.color;
 		context.fillRect(left, y, width, NAME_HEIGHT);
-		// The first tier goes above the waveform and the last below, which are words and phonemes in every format so far
 		const top = y + NAME_HEIGHT;
 		const height = laneHeight - NAME_HEIGHT;
-		// Small tracks only have room for the waveform
-		const shown = height < TIER_HEIGHT * 3 ? [] : tiers.length > 1 ? [tiers[0], tiers[tiers.length - 1]] : tiers;
-		const rows = shown.map(({ labels }, i) => ({ labels: this.getLabels(clip, labels, left, right), y: i === 0 ? top : top + height - TIER_HEIGHT }));
+		const rows = this.getTierRows(tiers, y, laneHeight).map((row) => ({ labels: this.getLabels(clip, row.labels, left, right), y: row.y }));
 		this.drawLabelBoxes(context, rows, top, height);
-		const margin = shown.length > 0 ? TIER_HEIGHT : 0; // On both sides, to keep it in the middle
+		const margin = rows.length > 0 ? TIER_HEIGHT : 0; // On both sides, to keep it in the middle
 		if (!isMissing) this.drawWave(context, clip, colors.color, left, right, top + margin, height - margin * 2);
 		this.drawLabels(context, rows, top, height);
 		if (width > 14) {
@@ -396,17 +458,18 @@ export class TimelineView {
 	// The labels in view, as { from, to, label } in pixels. When zoomed out, those which would share a pixel are skipped.
 	// "startsHere" and "endsHere" are false where the clip or the window cuts one off
 	getLabels(clip, labels, left, right) {
-		const shift = clip.start - clip.offset;
-		const last = this.toTime(right) - shift;
+		const toX = (time) => this.toX(fromRecordingTime(clip, time));
+		// Reversed clips go through their labels from right to left
+		const [first, last] = (clip.reversed ? [right, left] : [left, right]).map((x) => toRecordingTime(clip, this.toTime(x)));
 		const visible = [];
-		let drawnTo = -Infinity;
-		for (let i = findFirstLabel(labels, this.toTime(left) - shift); i < labels.length && labels[i].start < last; i++) {
-			const start = this.toX(labels[i].start + shift);
-			const end = this.toX(labels[i].end + shift);
+		let drawnTo = null;
+		for (let i = findFirstLabel(labels, first); i < labels.length && labels[i].start < last; i++) {
+			const [start, end] = [toX(labels[i].start), toX(labels[i].end)].sort((a, b) => a - b);
 			const from = Math.max(left, start);
 			const to = Math.min(right, end);
-			if (to <= from || to - drawnTo < 1) continue;
-			drawnTo = to;
+			const edge = clip.reversed ? from : to;
+			if (to <= from || (drawnTo !== null && Math.abs(edge - drawnTo) < 1)) continue;
+			drawnTo = edge;
 			visible.push({ from: from, to: to, label: labels[i].label, startsHere: start >= left, endsHere: end <= right });
 		}
 		return visible;
@@ -459,13 +522,15 @@ export class TimelineView {
 		const perPixel = this.zoom * sampleRate;
 		const limit = (value) => Math.max(-height / 2, Math.min(height / 2, value * size));
 		// Which sample is at x
-		const toSample = (x) => (this.toTime(x) - clip.start + clip.offset) * sampleRate;
+		const toSample = (x) => toRecordingTime(clip, this.toTime(x)) * sampleRate;
+		const [from, to] = clip.reversed ? [right, left] : [left, right];
 		if (perPixel < 2 && buffer) {
 			const samples = buffer.getChannelData(0);
 			context.strokeStyle = color;
 			context.beginPath();
-			for (let i = Math.max(0, Math.floor(toSample(left))); i <= Math.min(samples.length - 1, Math.ceil(toSample(right))); i++) {
-				const x = this.toX(i / sampleRate - clip.offset + clip.start);
+			const shift = clip.reversed ? 1 : 0; // Played backwards, a sample starts where it used to end
+			for (let i = Math.max(0, Math.floor(toSample(from)) - shift); i <= Math.min(samples.length - 1, Math.ceil(toSample(to))); i++) {
+				const x = this.toX(fromRecordingTime(clip, (i + shift) / sampleRate));
 				context.lineTo(Math.max(left, Math.min(right, x)), middle - limit(samples[i]));
 			}
 			context.stroke();
@@ -474,7 +539,7 @@ export class TimelineView {
 		context.fillStyle = color;
 		const first = Math.floor(left);
 		for (let x = first; x < right; x++) {
-			peaks.read(toSample(x), toSample(x + 1));
+			peaks.read(toSample(clip.reversed ? x + 1 : x), toSample(clip.reversed ? x : x + 1));
 			const high = limit(peaks.high);
 			context.fillRect(x, middle - high - 0.5, 1, high - limit(peaks.low) + 1);
 		}
@@ -488,7 +553,8 @@ export class TimelineView {
 			const { sampleRate, peaks } = this.getAudio(clip);
 			const volume = gainFromDecibels(clip.volume);
 			return Object.assign({ start: clip.start, length: clip.duration, row: rows.get(clip.track), getPeak: function(from, to) {
-				peaks.read((clip.offset + from * clip.duration) * sampleRate, (clip.offset + to * clip.duration) * sampleRate);
+				const [first, last] = clip.reversed ? [1 - to, 1 - from] : [from, to];
+				peaks.read((clip.offset + first * clip.duration) * sampleRate, (clip.offset + last * clip.duration) * sampleRate);
 				return Math.max(peaks.high, -peaks.low) * volume;
 			} }, { color: TRACK_COLORS[track.color].color, background: TRACK_COLORS[track.color].background });
 		}), state.tracks.length);
