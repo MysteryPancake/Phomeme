@@ -1,0 +1,450 @@
+/* Greys are for the interface, colour is for what matters: each track has its own,
+and orange means active or changed from the default. Areas are separated by tone and space, not borders */
+:root {
+	--back: #15181b;
+	--panel: #24292d;
+	--raised: #343b41;
+	--hover: #414a51;
+	--sunken: #0f1113;
+	--text: #dde2e5;
+	--dim: #98a3aa;
+	--accent: #ff9a3c;
+	--source: #45c9b4;
+	--result: #f277a8;
+	--noise: #3b3a2b;
+	--silence: #111315;
+	--burst: #8a3a3a;
+	color-scheme: dark;
+}
+
+* {
+	box-sizing: border-box;
+	min-width: 0;
+}
+
+html, body {
+	height: 100%;
+}
+
+body {
+	background-color: var(--back);
+	color: var(--text);
+	display: flex;
+	flex-direction: column;
+	font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+	margin: 0;
+}
+
+h1, h2, p, ul {
+	margin: 0;
+}
+
+h1 {
+	font-size: 15px;
+	font-weight: 600;
+}
+
+h2 {
+	align-items: center;
+	display: flex;
+	font-size: 13px;
+	font-weight: 600;
+	justify-content: space-between;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+/* Controls */
+button, .button, select, input[type="number"] {
+	background-color: var(--raised);
+	border: 0;
+	border-radius: 3px;
+	color: inherit;
+	font: inherit;
+	height: 28px;
+	padding: 0 10px;
+}
+
+button, .button {
+	align-items: center;
+	cursor: pointer;
+	display: inline-flex;
+	gap: 7px;
+	white-space: nowrap;
+}
+
+button:hover, .button:hover, select:hover {
+	background-color: var(--hover);
+}
+
+:focus-visible, .button:focus-within {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+button svg {
+	fill: currentColor;
+	height: 10px;
+	width: 10px;
+}
+
+.primary {
+	background-color: var(--accent);
+	color: #1c1206;
+	font-weight: 600;
+}
+
+.primary:hover {
+	background-color: #ffb066;
+}
+
+.quiet {
+	background: none;
+	color: var(--dim);
+	font-weight: 400;
+	height: 22px;
+	padding: 0 6px;
+}
+
+.quiet:hover {
+	color: var(--text);
+}
+
+input[type="file"] {
+	height: 1px;
+	opacity: 0;
+	position: absolute;
+	width: 1px;
+}
+
+input[type="number"] {
+	padding-right: 4px;
+	width: 72px;
+}
+
+input[type="checkbox"] {
+	accent-color: var(--accent);
+	height: 16px;
+	margin: 0;
+	width: 16px;
+}
+
+/* The script sets where the filled part starts and ends */
+input[type="range"] {
+	appearance: none;
+	background: linear-gradient(to right, var(--sunken) var(--from), var(--fill, var(--dim)) var(--from) var(--to), var(--sunken) var(--to)) center / 100% 4px no-repeat;
+	cursor: pointer;
+	grid-column: 1 / -1;
+	height: 20px;
+	margin: 0;
+	width: 100%;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+	appearance: none;
+	background-color: var(--text);
+	border-radius: 2px;
+	height: 16px;
+	width: 9px;
+}
+
+input[type="range"]::-moz-range-thumb {
+	background-color: var(--text);
+	border: 0;
+	border-radius: 2px;
+	height: 16px;
+	width: 9px;
+}
+
+output {
+	font-variant-numeric: tabular-nums;
+}
+
+/* Top bar */
+header {
+	align-items: center;
+	background-color: var(--panel);
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 20px;
+	padding: 10px 14px;
+}
+
+.group {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.end {
+	margin-left: auto;
+}
+
+.transport .source svg {
+	color: var(--source);
+}
+
+.transport .result svg {
+	color: var(--result);
+}
+
+.transport .playing, .transport .playing svg {
+	color: #101214;
+}
+
+.source.playing {
+	background-color: var(--source);
+}
+
+.result.playing {
+	background-color: var(--result);
+}
+
+#time {
+	background-color: var(--sunken);
+	border: 0;
+	border-radius: 3px;
+	color: var(--result);
+	font: inherit;
+	font-size: 18px;
+	font-variant-numeric: tabular-nums;
+	height: 28px;
+	margin-left: 6px;
+	text-align: center;
+	width: 110px;
+}
+
+#time.source {
+	color: var(--source);
+}
+
+/* Settings */
+main {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+
+aside {
+	background-color: var(--panel);
+	flex: 0 0 272px;
+	overflow-y: auto;
+	scrollbar-color: var(--hover) transparent;
+	scrollbar-width: thin;
+}
+
+aside section {
+	display: grid;
+	gap: 8px;
+	padding: 10px 14px 12px;
+}
+
+.slider {
+	display: grid;
+	grid-template-columns: 1fr auto;
+}
+
+.slider output {
+	color: var(--dim);
+}
+
+.slider.changed {
+	--fill: var(--accent);
+}
+
+.slider.changed output {
+	color: var(--accent);
+	font-weight: 600;
+}
+
+.field {
+	align-items: center;
+	display: grid;
+	grid-template-columns: 82px 1fr;
+}
+
+.wide {
+	gap: 4px;
+	grid-template-columns: 1fr;
+}
+
+.scope, .help {
+	color: var(--dim);
+}
+
+.scope strong {
+	color: var(--text);
+}
+
+.scope .selected {
+	color: var(--accent);
+}
+
+.help {
+	gap: 5px;
+}
+
+kbd {
+	background-color: var(--back);
+	border-radius: 3px;
+	color: var(--text);
+	font: inherit;
+	font-size: 12px;
+	padding: 1px 5px;
+}
+
+/* Tracks */
+#tracks {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 4px;
+}
+
+#overview {
+	display: block;
+	flex: none;
+	height: 44px;
+	touch-action: none;
+	width: 100%;
+}
+
+.track {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 180px;
+}
+
+.track h2 {
+	color: #101214;
+	padding: 2px 10px;
+}
+
+.track.source h2 {
+	background-color: var(--source);
+}
+
+.track.result h2 {
+	background-color: var(--result);
+}
+
+.lane {
+	flex: 1;
+	position: relative;
+}
+
+.lane canvas {
+	height: 100%;
+	left: 0;
+	position: absolute;
+	top: 0;
+	touch-action: none;
+	width: 100%;
+}
+
+#source {
+	cursor: text;
+}
+
+#empty {
+	left: 60px;
+	pointer-events: none;
+	position: absolute;
+	right: 12px;
+	text-align: center;
+	top: 25%;
+}
+
+#checksPanel {
+	background-color: var(--panel);
+	max-height: 35%;
+	overflow-y: auto;
+	padding: 8px 12px;
+}
+
+#checks {
+	color: var(--dim);
+	list-style: none;
+	padding: 0;
+}
+
+#checks b {
+	color: #6fd68b;
+	display: inline-block;
+	width: 36px;
+}
+
+#checks .failed, #checks .failed b, #status.error {
+	color: #ff7b7b;
+}
+
+/* Status bar */
+footer {
+	align-items: center;
+	background-color: var(--panel);
+	color: var(--dim);
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	padding: 5px 6px 5px 14px;
+}
+
+#status {
+	color: var(--text);
+	flex: 1 1 280px;
+}
+
+.key::before {
+	border-radius: 2px;
+	content: "";
+	display: inline-block;
+	height: 10px;
+	margin-right: 6px;
+	width: 10px;
+}
+
+.noise::before {
+	background-color: var(--noise);
+}
+
+.silence::before {
+	background-color: var(--silence);
+}
+
+.burst::before {
+	background-color: var(--burst);
+}
+
+.peak::before {
+	background-color: white;
+	border-radius: 50%;
+	height: 7px;
+	width: 7px;
+}
+
+@media (max-width: 760px) {
+	html, body {
+		height: auto;
+	}
+
+	main {
+		flex-direction: column-reverse;
+	}
+
+	aside {
+		flex: none;
+	}
+
+	.track {
+		flex: none;
+		height: 280px;
+	}
+
+	#checksPanel {
+		max-height: none;
+	}
+}

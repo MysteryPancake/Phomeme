@@ -1,4 +1,26 @@
+# Installed packages and desktop builds
 node_modules/
 dist/
+*.log
+
+# Personal settings for editors and AI tools
+.claude/
+CLAUDE.local.md
+.vscode/
+.idea/
+
+# Passwords and keys
+.env
+.env.*
+
+# Voices are too large, they have their own repos
+/PRESETS/
+
+# Temporary test files
+/tests/tmpref/
+__pycache__/
+
+# Made by the operating system
 .DS_Store
 Thumbs.db
+desktop.ini

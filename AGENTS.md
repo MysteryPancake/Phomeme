@@ -22,17 +22,19 @@ They share no scripts, only `data/presets.json` and `icons/`.
 - `index.html`, `editor.html`: must stay in the root, GitHub Pages serves them at `https://mysterypancake.github.io/Phomeme`
 - `electron/main.js`: desktop entry point. `loadFile` paths are relative to the root, not to `electron/`
 - `scripts/lib/`: vendored libraries, don't edit. `midi.js` and `tonal.js` aren't loaded by any page
+- `scripts/psola/`: pitch, stretch and formant shifting library, not used by either page yet. Read `docs/psola.md` before changing it
 - `data/lookup.json`: maps aligner-specific phoneme symbols to general ones. Generated from `tools/lookup/*.txt`
 - `data/phone-dictionary.txt`: 3.4 MB, one `word PHONE PHONE...` per line. Search it, don't read it whole
 - `data/presets.json`: list of hosted voices, see below
 - `adobe/`: ExtendScript (ES3) run inside After Effects. `convert-audition.jsx` is also a download on `index.html`
+- `tests/psola/`: test page for the PSOLA library, with automatic checks
 - `tests/formats/`: example alignment files. Read `docs/test-files.md` before relying on them
 - `tools/`: standalone development scripts, not used by the apps
 
 ## Running
 - Web: serve the root over HTTP, for example `python -m http.server`. Opening the files directly breaks loading from `data/`
 - Desktop: `npm install`, then `npm start`
-- There is no build step, linter or test suite. Check changes by using the page in a browser
+- There is no build step or linter. Check changes by using the page in a browser. Only the PSOLA library has automatic checks
 
 `package.json` in the root is the only one. Don't add others in subfolders. The pages use plain script tags, not npm packages.
 

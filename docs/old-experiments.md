@@ -32,7 +32,7 @@ The author ran `speechToSpeech` from Node on MIDI files and on drum recordings w
 
 Both were within about half a cent when right. On a 6 second real voice recording they agreed on 156 of the 161 frames where both found a pitch, and were an octave apart on the other 5. Which one was right wasn't checked.
 
-This supports YIN as the default. The autocorrelation has a fixed loudness cutoff, so quiet recordings need normalizing first.
+YIN was used at first because of this, but it is now one of several methods, compared in `docs/psola.md`. The autocorrelation has a fixed loudness cutoff, so quiet recordings need normalizing first.
 
 ## Pitch shifting
 - **`notmelodyne`** isolates notes with band-pass and notch filters. **`notmelodyne_fft`** does it with an FFT. Both are for separating notes in music, which is a harder problem than Phomeme's single voices

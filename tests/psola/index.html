@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<title>PSOLA Test</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<link rel="icon" href="data:,">
+		<link rel="stylesheet" href="style.css">
+		<script type="module" src="PsolaPage.js"></script>
+	</head>
+	<body>
+		<header>
+			<h1>PSOLA Test</h1>
+			<div class="group">
+				<label class="button">Open audio<input type="file" id="file" accept="audio/*,video/*"></label>
+				<button id="example">Load Rosen example</button>
+			</div>
+			<div class="group transport">
+				<button id="playSource" class="source"><svg viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z"/></svg>Original</button>
+				<button id="playResult" class="result"><svg viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z"/></svg>Result</button>
+				<button id="stop"><svg viewBox="0 0 10 10"><path d="M1.5 1.5h7v7h-7z"/></svg>Stop</button>
+				<input type="text" id="time" value="0:00.000" aria-label="Playhead time" title="Playhead time in the track last played. Click to type a new one" autocomplete="off" spellcheck="false">
+			</div>
+			<div class="group end">
+				<button id="fit">Fit to window</button>
+				<button id="save" class="primary">Save WAV</button>
+			</div>
+		</header>
+		<main>
+			<aside>
+				<section>
+					<h2>Voice <button id="reset" class="quiet">Reset</button></h2>
+					<label class="slider">Pitch <output id="pitchValue"></output><input type="range" id="pitch" min="-12" max="12" step="0.5" value="0"></label>
+					<label class="slider">Formants <output id="formantsValue"></output><input type="range" id="formants" min="-12" max="12" step="0.5" value="0"></label>
+					<label class="slider">Stretch <output id="stretchValue"></output><input type="range" id="stretch" min="25" max="400" step="5" value="100"></label>
+				</section>
+				<section>
+					<h2>Pitch detection <button id="resetDetection" class="quiet">Reset everywhere</button></h2>
+					<p class="scope">Applies to <strong id="detectionLabel"></strong></p>
+					<label class="field wide">Method <select id="method"></select></label>
+					<label class="field">Lowest <span><input type="number" id="minPitch" min="30" max="1000"> Hz</span></label>
+					<label class="field">Highest <span><input type="number" id="maxPitch" min="50" max="1500"> Hz</span></label>
+				</section>
+				<section>
+					<h2>Quality</h2>
+					<label class="field">Preview <select id="preview" title="Interpolation used while listening"></select></label>
+					<label class="field">Export <select id="export" title="Interpolation used for saved files"></select></label>
+					<label class="field">Window <select id="window"></select></label>
+					<label class="field" title="Fades the sound and pitch from each peak to the next, instead of repeating the nearest one">Blend peaks <input type="checkbox" id="blend" checked></label>
+				</section>
+				<section class="help">
+					<p><kbd>Click</kbd> move the playhead</p>
+					<p><kbd>Drag</kbd> choose a part of the original</p>
+					<p><kbd>Click ruler</kbd> move it, keep the part</p>
+					<p><kbd>Scroll</kbd> zoom</p>
+					<p><kbd>Shift</kbd> + <kbd>Scroll</kbd> move</p>
+					<p><kbd>Drag top bar</kbd> move or zoom</p>
+					<p><kbd>Space</kbd> play or stop</p>
+				</section>
+			</aside>
+			<div id="tracks">
+				<canvas id="overview" aria-label="Overview of the whole timeline"></canvas>
+				<section class="track source">
+					<h2>Original</h2>
+					<div class="lane"><canvas id="source"></canvas><p id="empty">Open a recording to begin. Speech with no music works best.</p></div>
+				</section>
+				<section class="track result">
+					<h2>Result</h2>
+					<div class="lane"><canvas id="result"></canvas></div>
+				</section>
+				<section id="checksPanel" hidden>
+					<h2><span id="checksSummary"></span> <button id="closeChecks" class="quiet">Close</button></h2>
+					<ul id="checks"></ul>
+				</section>
+			</div>
+		</main>
+		<footer>
+			<p id="status" role="status">Ready</p>
+			<span class="key noise">Noise</span>
+			<span class="key silence">Silence</span>
+			<span class="key burst">Burst</span>
+			<span class="key peak" title="Shown when zoomed in">Pitch peak</span>
+			<button id="check" class="quiet">Run checks</button>
+		</footer>
+	</body>
+</html>
