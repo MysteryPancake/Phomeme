@@ -84,7 +84,7 @@ code:empty:before {
 	color: gray;
 }
 
-#destination, #disillusion, #inputPlayer, #options, #outputPlayer, #result, #rosen, #source {
+#destination, #disillusion, #hosted, #inputPlayer, #options, #outputPlayer, #presetAudio, #result, #source {
 	display: none;
 }
 

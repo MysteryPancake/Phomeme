@@ -11,13 +11,13 @@
 		<meta property="og:site_name" content="Phomeme">
 		<meta property="og:description" content="Simple sentence mixing tool.">
 		<meta name="viewport" content="width=device-width, initial-scale=1">
-		<link rel="stylesheet" type="text/css" href="style.css">
-		<script src="scripts/AuditionSession.js"></script>
-		<script src="scripts/SpeechToSpeech.js"></script>
-		<script src="scripts/TextToSpeech.js"></script>
-		<script src="scripts/Triphone.js"></script>
-		<script src="scripts/Convert.js"></script>
-		<script src="scripts/Main.js"></script>
+		<link rel="stylesheet" type="text/css" href="styles/index.css">
+		<script src="scripts/index/AuditionSession.js"></script>
+		<script src="scripts/index/SpeechToSpeech.js"></script>
+		<script src="scripts/index/TextToSpeech.js"></script>
+		<script src="scripts/index/Triphone.js"></script>
+		<script src="scripts/index/Convert.js"></script>
+		<script src="scripts/index/Main.js"></script>
 	</head>
 	<body>
 		<h1>Phomeme</h1>
@@ -25,8 +25,6 @@
 			<h3>Source</h3>
 			<select id="preset" onchange="updatePresets(this);">
 				<option selected value="custom">Custom</option>
-				<option value="rosen">Michael Rosen</option>
-				<option value="donkeykong">Donkey Kong</option>
 				<option disabled value="disillusion">Captain Disillusion - COMING SOON</option>
 				<option disabled value="kaplan">Jeff Kaplan - COMING SOON</option>
 			</select>
@@ -36,23 +34,8 @@
 				<audio controls id="inputPlayer"></audio>
 				<code contenteditable="true" id="inputScript" data-placeholder="Type the transcript of the input here"></code>
 			</div>
-			<div id="rosen" class="preset">
-				<div>
-					<input checked type="checkbox" id="rosen1">
-					<label for="rosen1">Series 1 (2008)</label>
-				</div>
-				<div>
-					<input disabled type="checkbox" id="rosen2">
-					<label for="rosen2">Series 2 (2011) - COMING SOON</label>
-				</div>
-				<div>
-					<input disabled type="checkbox" id="rosen3">
-					<label for="rosen3">Series 3 (2016) - COMING SOON</label>
-				</div>
-				<div>
-					<input disabled type="checkbox" id="rosen4">
-					<label for="rosen4">Series 4 (2016) - COMING SOON</label>
-				</div>
+			<div id="hosted" class="preset">
+				<p id="presetDescription"></p>
 			</div>
 			<div id="disillusion" class="preset">
 				<div>
@@ -173,7 +156,7 @@
 					</a>
 				</div>
 				<div>
-					<a download href="convertaudition.jsx">
+					<a download href="adobe/convert-audition.jsx">
 						<img src="icons/aftereffects.png" alt="Adobe After Effects Icon" height="64" width="64">
 						<span>Convert for Adobe After Effects</span>
 					</a>
@@ -202,6 +185,11 @@
 						<img src="icons/audio.png" alt="Audio Icon" height="64" width="64">
 						<span>Destination audio</span>
 					</a>
+				</div>
+				<div id="presetAudio">
+					<h3>Preset audio used</h3>
+					<p>Save these in the same folder as the Audition session.</p>
+					<ul id="presetAudioList"></ul>
 				</div>
 			</div>
 		</div>

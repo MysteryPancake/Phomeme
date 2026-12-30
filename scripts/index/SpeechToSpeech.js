@@ -44,7 +44,7 @@ const speechToSpeech = (function() {
 						console.log(`USING PHONES FOR: ${target.label}`);
 						for (let j = 0; j < target.phones.length; j++) {
 							const data = target.phones[j];
-							addClip(data, input.phones[data.label], mix, params, function(phone) {
+							addClip(data, input.phones.get(data.label), mix, params, function(phone) {
 								// Move on if no words or phonemes match
 								console.log(`MISSING PHONE: ${phone.label}`);
 							});
@@ -93,7 +93,7 @@ const speechToSpeech = (function() {
 				}
 			});
 		}
-		return mix.compile();
+		return mix;
 	};
 
 }());

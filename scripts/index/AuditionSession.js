@@ -16,7 +16,7 @@ const AuditionSession = (function() {
 		this.files = [];
 		this.addFile = function(path) {
 			return this.files.push({
-				xml: `\t\t<file id="${this.files.length}" relativePath="${path}"/>\n`,
+				xml: `\t\t<file id="${this.files.length}" relativePath="${xmlSafe(path)}"/>\n`,
 				path: path
 			});
 		};

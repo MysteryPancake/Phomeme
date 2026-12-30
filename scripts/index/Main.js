@@ -4,19 +4,26 @@ let lookup;
 let inputData;
 let outputData;
 let dictionary;
+let presets = [];
+
+function showError(message) {
+	document.getElementById("title").textContent = "Error";
+	document.getElementById("waiting").textContent = message;
+	document.getElementById("spinner").style.display = "none";
+}
 
 function requestFile(method, file, error, func, data) {
 	const request = new XMLHttpRequest();
 	request.open(method, file, true);
-	request.onreadystatechange = function() {
-		if (this.readyState === 4 && this.status === 200) {
+	request.onload = function() {
+		if (this.status === 200) {
 			func(this.responseText);
+		} else {
+			showError(error + " (HTTP error " + this.status + ")");
 		}
 	};
 	request.onerror = function() {
-		document.getElementById("title").textContent = "Error";
-		document.getElementById("waiting").textContent = error + " Try installing a cross-origin extension.";
-		document.getElementById("spinner").style.display = "none";
+		showError(error + " Try installing a cross-origin extension.");
 	};
 	request.send(data);
 }
@@ -65,10 +72,14 @@ function checkJson(element) {
 }
 
 function updatePresets(element) {
-	const presets = document.getElementsByClassName("preset");
-	const div = document.getElementById(element.value);
-	for (let i = 0; i < presets.length; i++) {
-		const preset = presets[i];
+	const panels = document.getElementsByClassName("preset");
+	const hosted = presets[element.value];
+	const div = document.getElementById(hosted ? "hosted" : element.value);
+	if (hosted) {
+		document.getElementById("presetDescription").textContent = hosted.description;
+	}
+	for (let i = 0; i < panels.length; i++) {
+		const preset = panels[i];
 		preset.style.display = div === preset ? "block" : "none";
 		for (let j = 0; j < preset.childNodes.length; j++) {
 			preset.childNodes[j].required = div === preset;
@@ -119,7 +130,56 @@ function updateDownloads() {
 		transferVolume: document.getElementById("transferVolume").checked,
 		transferDuration: document.getElementById("transferDuration").checked
 	});
-	addLink("session", final, "application/xml", "sesx");
+	addLink("session", final.compile(), "application/xml", "sesx");
+	updatePresetAudio(final.files);
+}
+
+function downloadAudio(link, url, name) {
+	if (link.busy) return;
+	link.busy = true;
+	link.textContent = name + " (downloading...)";
+	// Browsers ignore the download attribute for other sites, so fetch the file first
+	window.fetch(url).then(function(response) {
+		if (!response.ok) {
+			throw new Error("HTTP error, status = " + response.status);
+		}
+		return response.blob();
+	}).then(function(blob) {
+		const element = document.createElement("a");
+		element.href = window.URL.createObjectURL(blob);
+		element.download = name;
+		element.click();
+		window.setTimeout(function() {
+			window.URL.revokeObjectURL(element.href);
+		}, 60000);
+		link.textContent = name;
+	}).catch(function(err) {
+		link.textContent = name + " (failed, click to retry)";
+		console.error(err);
+	}).then(function() {
+		link.busy = false;
+	});
+}
+
+function updatePresetAudio(files) {
+	if (!inputData.audio) return;
+	const list = document.getElementById("presetAudioList");
+	list.textContent = "";
+	for (let i = 0; i < files.length; i++) {
+		const name = files[i].path;
+		const url = inputData.audio[name];
+		const item = document.createElement("li");
+		const link = document.createElement("a");
+		link.href = url;
+		link.textContent = name;
+		link.addEventListener("click", function(event) {
+			event.preventDefault();
+			downloadAudio(link, url, name);
+		});
+		item.appendChild(link);
+		list.appendChild(item);
+	}
+	document.getElementById("presetAudio").style.display = files.length ? "block" : "none";
 }
 
 function microphone(element) {
@@ -184,7 +244,7 @@ function microphone(element) {
 }
 
 function complete() {
-	requestFile("GET", "lookup.json", "Couldn't load lookup table!", function(response) {
+	requestFile("GET", "data/lookup.json", "Couldn't load lookup table!", function(response) {
 		lookup = JSON.parse(response);
 		updateDownloads();
 		document.getElementById("spinner").style.display = "none";
@@ -218,9 +278,9 @@ function finalResponse() {
 	} else {
 		document.getElementById("waiting").textContent = "Loading phone dictionary...";
 		document.getElementById("sortMethod").value = "longest";
-		requestFile("GET", "phonedictionary.txt", "Couldn't load phone dictionary!", function(response) {
+		requestFile("GET", "data/phone-dictionary.txt", "Couldn't load phone dictionary!", function(response) {
 			dictionary = {};
-			const lines = response.split("\n");
+			const lines = response.split(/\r?\n/);
 			for (let i = 0; i < lines.length; i++) {
 				const phones = lines[i].split(" ");
 				dictionary[phones[0]] = phones.slice(1);
@@ -241,6 +301,58 @@ function addInput(data, name, type) {
 	}
 	inputData = { data: data, type: extension, file: "input.wav" };
 	finalResponse();
+}
+
+function loadPreset(preset) {
+	const error = "Couldn't load " + preset.name + "!";
+	const waiting = document.getElementById("waiting");
+	waiting.textContent = "Loading " + preset.name + "...";
+	requestFile("GET", preset.url, error, function(response) {
+		const parts = JSON.parse(response);
+		const sources = [];
+		const audio = {};
+		let loaded = 0;
+		for (let i = 0; i < parts.length; i++) {
+			const file = decodeURIComponent(parts[i].audio.split("/").pop());
+			audio[file] = parts[i].audio;
+			requestFile("GET", parts[i].transcript, error, function(transcript) {
+				sources[i] = { data: JSON.parse(transcript), type: "json", file: file };
+				loaded++;
+				if (document.getElementById("title").textContent === "Error") return;
+				waiting.textContent = "Loading " + preset.name + "... (" + loaded + "/" + parts.length + ")";
+				if (loaded === parts.length) {
+					const json = sources.length === 1 ? sources[0].data : sources;
+					addLink("input", JSON.stringify(json, undefined, "\t"), "application/json", "json");
+					inputData = { data: sources, type: "multiple", audio: audio };
+					finalResponse();
+				}
+			});
+		}
+	});
+}
+
+function listPresets() {
+	const select = document.getElementById("preset");
+	const custom = select.options[0];
+	window.fetch("data/presets.json").then(function(response) {
+		if (!response.ok) {
+			throw new Error("HTTP error, status = " + response.status);
+		}
+		return response.json();
+	}).then(function(json) {
+		presets = json;
+		let previous = custom;
+		for (let i = 0; i < presets.length; i++) {
+			const option = new Option(presets[i].name, i);
+			previous.after(option);
+			previous = option;
+		}
+	}).catch(function(err) {
+		const option = new Option("Couldn't load presets", "");
+		option.disabled = true;
+		custom.after(option);
+		console.error(err);
+	});
 }
 
 function crossOrigin(func) {
@@ -277,11 +389,12 @@ function phomeme() {
 				readFile(file, addInput);
 			}
 		} else {
-			document.getElementById("waiting").textContent = "Loading " + preset + "...";
-			requestFile("GET", preset + "/complete.json", "Couldn't load " + preset + "!", addInput);
+			loadPreset(presets[preset]);
 		}
 		document.getElementById("form").style.display = "none";
 		document.getElementById("result").style.display = "block";
 	});
 	return false;
 }
+
+window.addEventListener("DOMContentLoaded", listPresets);

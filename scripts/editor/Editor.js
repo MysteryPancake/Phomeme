@@ -1756,7 +1756,7 @@ function loadPresets() {
 	if (presetsLoaded) {
 		openPopup("preset");
 	} else {
-		window.fetch("presets.json").then(function(response) {
+		window.fetch("data/presets.json").then(function(response) {
 			if (response.ok) {
 				return response.json();
 			} else {

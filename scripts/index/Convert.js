@@ -336,6 +336,12 @@ const convert = (function() {
 			phones: new Map()
 		};
 		switch (dataParts.type.toLowerCase()) {
+		case "multiple":
+			// Combine several transcripts, each phone remembers which file it came from
+			for (let i = 0; i < dataParts.data.length; i++) {
+				convertJson(transcript, dataParts.data[i], params);
+			}
+			return transcript;
 		case "json":
 			return convertJson(transcript, dataParts, params);
 		case "textgrid":

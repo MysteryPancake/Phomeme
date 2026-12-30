@@ -45,7 +45,7 @@ const textToSpeech = (function() {
 				console.log(`MISSING PHONE: ${target.label}`);
 			});
 		}
-		return mix.compile();
+		return mix;
 	};
 
 }());

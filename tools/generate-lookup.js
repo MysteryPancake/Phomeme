@@ -1,7 +1,7 @@
 "use strict";
 
 const fs = require("fs");
-const convert = require("./convert.js");
+const path = require("path");
 
 /*function crossLookup() {
 	const lookup = {};
@@ -58,7 +58,7 @@ function generateLookup() {
 	for (let i = 0; i < categories.length; i++) {
 		const name = categories[i];
 		result[name] = {};
-		const lookup = fs.readFileSync("lookup" + name + ".txt", "utf8");
+		const lookup = fs.readFileSync(path.join(__dirname, "lookup", name + ".txt"), "utf8");
 		const lines = lookup.split("\n");
 		for (let j = 0; j < lines.length; j++) {
 			const delimit = lines[j].split(" ");
@@ -68,5 +68,5 @@ function generateLookup() {
 	return JSON.stringify(result, undefined, "\t");
 }
 
-//fs.writeFileSync("lookup.json", generateLookup());
+//fs.writeFileSync(path.join(__dirname, "../data/lookup.json"), generateLookup());
 console.log(generateLookup());
