@@ -14,8 +14,9 @@ function createPeaks(buffer) {
 export class Library {
 	constructor(context) {
 		this.context = context;
-		// Each is { path, duration, blob, buffer, peaks, isUnsaved }. The path is how sessions refer to it, and the blob is
-		// the original file. Missing files have no blob or buffer until they're found
+		// Each is { path, duration, blob, buffer, peaks, isUnsaved, tiers }. The path is how sessions refer to it, and the blob
+		// is the original file. Missing files have no blob or buffer until they're found. The tiers are its transcript, see
+		// Transcripts.js, or an empty list. Replace the whole list to change it
 		this.items = new Map();
 		this.lastId = 0;
 	}
@@ -27,11 +28,11 @@ export class Library {
 
 	// Returns the ID to find it by. Recordings are unsaved, as they aren't in any file yet
 	add(path, blob, buffer, isUnsaved = false) {
-		return this.addItem({ path: path, duration: buffer.duration, blob: blob, buffer: buffer, peaks: createPeaks(buffer), isUnsaved: isUnsaved });
+		return this.addItem({ path: path, duration: buffer.duration, blob: blob, buffer: buffer, peaks: createPeaks(buffer), isUnsaved: isUnsaved, tiers: [] });
 	}
 
 	addMissing(path, duration) {
-		return this.addItem({ path: path, duration: duration, blob: null, buffer: null, peaks: new GrowingPeaks(), isUnsaved: false });
+		return this.addItem({ path: path, duration: duration, blob: null, buffer: null, peaks: new GrowingPeaks(), isUnsaved: false, tiers: [] });
 	}
 
 	addItem(item) {

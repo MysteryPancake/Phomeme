@@ -1,6 +1,7 @@
 // Plays the project
 
 const LOOK_AHEAD = 3; // Seconds of looping to schedule in advance. Browsers slow timers to one a second in hidden tabs
+const SHORTEST_LOOP = 0.01; // Seconds
 
 export const MASTER = "master"; // The key for the level of everything together
 export const SILENT = -40; // The bottom of the volume sliders, in decibels, means off
@@ -134,6 +135,8 @@ export class Engine {
 		if (part) {
 			// Whole samples, so repeating can't slowly drift
 			part = { start: Math.round(part.start * rate) / rate, end: Math.round(part.end * rate) / rate, repeats: part.repeats };
+			// Otherwise there could be endless repeats to schedule, which would freeze the page
+			if (part.repeats) part.end = Math.max(part.end, part.start + Math.round(SHORTEST_LOOP * rate) / rate);
 			if (from < part.start || from >= part.end) from = part.start;
 		}
 		this.playing = { from: from, part: part, state: state, timing: getTiming(state.clips), tracks: createTracks(this.context, state, this.output), passes: [] };

@@ -1,11 +1,14 @@
 // The names, buttons and dials on the left of the tracks
 
-import { findById, moveTrack, TRACK_COLORS } from "./Clips.js";
+import { findById, getHeight, moveTrack, rowToY, setHeight, TRACK_COLORS, yToRow } from "./Clips.js";
+import { getDragSpeed } from "./Controls.js";
 import { Meter } from "./Meter.js";
 import { MixControls } from "./MixControls.js";
-import { TRACK_HEIGHT } from "./TimelineView.js";
 
 const DRAG_START = 4; // Pixels before a click becomes a drag
+const METER_HEIGHT = 104; // Tracks shorter than these hide some of their controls
+const MIX_HEIGHT = 70;
+const NAME_HEIGHT = 24;
 
 function createToggle(text, label, onClick) {
 	const button = document.createElement("button");
@@ -24,7 +27,9 @@ export class TrackHeaders {
 		this.actions = actions;
 		this.headers = new Map(); // Kept between updates, so typing and dragging aren't interrupted
 		this.drag = null;
+		this.resizing = null; // While dragging a track's bottom edge: { id, y, height }
 		this.addDragging();
+		this.addResizing();
 	}
 
 	changeTrack(id, edit) {
@@ -64,7 +69,7 @@ export class TrackHeaders {
 		buttons.append(header.mute, header.solo);
 
 		header.mix = new MixControls(this.project, (state, name, value) => { findById(state.tracks, id)[name] = value; });
-		header.element.append(header.name, buttons, header.mix.element, this.createMeter(header));
+		header.element.append(header.name, buttons, header.mix.element, this.createMeter(header), this.createEdge());
 		return header;
 	}
 
@@ -75,6 +80,18 @@ export class TrackHeaders {
 		canvas.addEventListener("dblclick", (e) => e.stopPropagation()); // Clicking clears it, so doing it twice shouldn't rename
 		header.meter = new Meter(canvas, true);
 		return canvas;
+	}
+
+	createEdge() {
+		const edge = document.createElement("div");
+		edge.className = "edge";
+		return edge;
+	}
+
+	resetHeight(id) {
+		this.changeTrack(id, function(track) {
+			delete track.height;
+		});
 	}
 
 	// Pairs of a meter and its track's ID
@@ -117,7 +134,8 @@ export class TrackHeaders {
 			if (!isStarting) return this.moveDragged();
 			drag.moved = true;
 			// Adding tracks makes more room to scroll, so without a limit holding it at the bottom would add them forever
-			drag.lastRow = Math.ceil(container.parentElement.scrollHeight / TRACK_HEIGHT) - 1;
+			drag.lastRow = yToRow(this.project.state.tracks, container.parentElement.scrollHeight - 1);
+			drag.tracks = this.project.state.tracks;
 			container.setPointerCapture(e.pointerId);
 			this.project.begin();
 			container.classList.add("dragging");
@@ -135,8 +153,39 @@ export class TrackHeaders {
 		});
 	}
 
+	// These go first, so pressing an edge doesn't also move or rename the track
+	addResizing() {
+		this.container.addEventListener("pointerdown", (e) => {
+			if (e.button !== 0 || !e.target.matches(".edge")) return;
+			e.stopImmediatePropagation();
+			const { id } = this.find(e.target);
+			this.actions.activate(id);
+			e.target.setPointerCapture(e.pointerId);
+			this.resizing = { id: id, y: e.clientY, height: getHeight(findById(this.project.state.tracks, id)) };
+			this.project.begin();
+		}, true);
+		this.container.addEventListener("pointermove", (e) => {
+			const resizing = this.resizing;
+			if (!resizing) return;
+			resizing.height += (e.clientY - resizing.y) * getDragSpeed(e);
+			resizing.y = e.clientY;
+			this.project.update((state) => setHeight(findById(state.tracks, resizing.id), resizing.height));
+		});
+		this.container.addEventListener("pointerup", () => {
+			if (this.resizing) this.project.commit();
+			this.resizing = null;
+		});
+		this.container.addEventListener("dblclick", (e) => {
+			if (!e.target.matches(".edge")) return;
+			e.stopImmediatePropagation();
+			this.resetHeight(this.find(e.target).id);
+		}, true);
+	}
+
 	moveDragged() {
-		const row = Math.floor((this.drag.y - this.container.getBoundingClientRect().top) / TRACK_HEIGHT);
+		// Uses the heights from before it moved. Otherwise swapping with a taller track could put the mouse over that
+		// track again, and they'd keep swapping back
+		const row = yToRow(this.drag.tracks, this.drag.y - this.container.getBoundingClientRect().top);
 		this.project.update((state) => moveTrack(state, this.drag.id, Math.min(this.drag.lastRow, row)));
 	}
 
@@ -160,7 +209,8 @@ export class TrackHeaders {
 	}
 
 	cancel() {
-		if (this.drag && this.drag.moved) this.project.cancel();
+		if (this.resizing || (this.drag && this.drag.moved)) this.project.cancel();
+		this.resizing = null;
 		this.finishDrag();
 	}
 
@@ -177,6 +227,12 @@ export class TrackHeaders {
 			if (this.container.children[i] !== header.element) this.container.insertBefore(header.element, this.container.children[i] || null);
 			header.element.style.setProperty("--color", TRACK_COLORS[track.color].color);
 			header.element.classList.toggle("active", track.id === activeTrack);
+			const height = getHeight(track);
+			header.element.style.height = `${height - 1}px`; // The gap below it is the margin
+			// The controls stay at the top, however tall it is. Only the smallest tracks have less space above them
+			header.element.style.paddingTop = `${Math.min(10, (height - 1 - NAME_HEIGHT) / 2)}px`;
+			header.element.classList.toggle("noMeter", height < METER_HEIGHT);
+			header.element.classList.toggle("noMix", height < MIX_HEIGHT);
 			if (header.name.readOnly) header.name.value = track.name;
 			for (const [button, isOn] of [[header.mute, track.muted], [header.solo, track.solo]]) {
 				button.classList.toggle("on", isOn);
@@ -184,5 +240,7 @@ export class TrackHeaders {
 			}
 			header.mix.show(track.volume, track.pan);
 		});
+		// Lines up the empty rows below the last track
+		this.container.style.backgroundPositionY = `${rowToY(tracks, tracks.length)}px`;
 	}
 }

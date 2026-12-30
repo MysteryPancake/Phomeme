@@ -33,7 +33,7 @@ export const COMMANDS = [
 	{ id: "close", group: "Project", label: "Close", keys: [] },
 	{ id: "nextProject", group: "Project", label: "Next session", keys: [] },
 	{ id: "previousProject", group: "Project", label: "Previous session", keys: [] },
-	{ id: "import", group: "Project", label: "Import audio", keys: [] },
+	{ id: "import", group: "Project", label: "Import", keys: [] },
 	{ id: "preferences", group: "Project", label: "Preferences", keys: ["Ctrl+,"] }
 ];
 

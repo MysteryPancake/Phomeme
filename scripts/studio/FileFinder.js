@@ -3,12 +3,22 @@
 
 const TOLERANCE = 0.1; // Seconds. Browsers can disagree slightly about how long compressed audio is
 
+// Files from presets have links for paths, where characters such as spaces are written as codes
+export function toPath(path) {
+	if (!/^https?:\/\//i.test(path)) return path;
+	try {
+		return decodeURIComponent(new URL(path).pathname);
+	} catch (error) {
+		return path;
+	}
+}
+
 export function getFileName(path) {
-	return path.split("/").pop();
+	return toPath(path).split("/").pop();
 }
 
 function splitPath(path) {
-	return path.normalize().toLowerCase().split("/");
+	return toPath(path).normalize().toLowerCase().split("/");
 }
 
 function removeType(name) {

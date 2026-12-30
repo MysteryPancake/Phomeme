@@ -1,6 +1,6 @@
 // Automatic checks for the parts of the new editor which work without a screen
 
-import { addClip, addGroup, addTrack, clipEnd, findSnap, moveClips, moveTrack, copyClips, pasteClips, pasteFromElsewhere, placeFiles, removeGroup, splitClips, trimEnd, trimStart, closeGap, findGap } from "../../scripts/studio/Clips.js";
+import { addClip, addGroup, addTrack, clipEnd, findSnap, moveClips, moveTrack, copyClips, pasteClips, pasteOnRow, placeFiles, removeGroup, splitClips, trimEnd, trimStart, closeGap, cutRange, findGap, getRangeClips, rowToY, setHeight, yToRow } from "../../scripts/studio/Clips.js";
 import { Engine, MASTER, scheduleClips } from "../../scripts/studio/Engine.js";
 import { GrowingPeaks, Peaks } from "../../scripts/studio/Peaks.js";
 import { createSession, createState, isUnsaved, Project } from "../../scripts/studio/Project.js";
@@ -10,9 +10,11 @@ import { formatTime, parseTime } from "../../scripts/studio/Time.js";
 import { formatPeak, toDecibels } from "../../scripts/studio/Meter.js";
 import { parsePan, parseVolume } from "../../scripts/studio/MixControls.js";
 import { RecordingSettings } from "../../scripts/studio/RecordingSettings.js";
+import { findFirstLabel, findRecording, readTranscript } from "../../scripts/studio/Transcripts.js";
 import { createWav } from "../../scripts/studio/Wav.js";
 import { Folders } from "../../scripts/studio/Folders.js";
-import { isSameLength, rankMatches, readFolder } from "../../scripts/studio/FileFinder.js";
+import { checkLink, describeContents, download, findIndex, isFromPreset, readIndex, readPresets } from "../../scripts/studio/Presets.js";
+import { getFileName, isSameLength, rankMatches, readFolder } from "../../scripts/studio/FileFinder.js";
 
 const RATE = 44100;
 const results = [];
@@ -85,6 +87,16 @@ function checkEditing() {
 	moveTrack(state, state.tracks[0].id, 1);
 	check("Tracks can be reordered", first === "Track 3,Track 1,Track 2" && names() === "Track 2,Track 1,Track 3" && state.clips.length === 1, names());
 
+	setHeight(state.tracks[1], 300);
+	const edges = [0, 1, 2, 3, 5].map((row) => rowToY(state.tracks, row));
+	const rows = [0, 115, 116, 415, 416, 531, 532, 648].map((y) => yToRow(state.tracks, y));
+	check("Tracks can have different heights", edges.join() === "0,116,416,532,764" && rows.join() === "0,0,1,1,2,2,3,4", `${edges}, ${rows}`);
+	setHeight(state.tracks[1], -50);
+	const smallest = state.tracks[1].height;
+	setHeight(state.tracks[1], 99999);
+	check("Track heights have limits", smallest === 34 && state.tracks[1].height === 800);
+	delete state.tracks[1].height;
+
 	moveTrack(state, state.tracks[0].id, 4);
 	check("Moving a track past the last one adds more above it", names() === "Track 1,Track 3,Track 4,Track 5,Track 2" && state.clips.length === 1, names());
 
@@ -145,10 +157,10 @@ function checkSessions() {
 	const copied = copyClips(source, source.clips);
 	const target = createState();
 	addGroup(target, "Other", "audio9", 3);
-	const [pasted] = pasteFromElsewhere(target, copied, 4);
+	const [pasted] = pasteOnRow(target, copied, 4, 0);
 	const group = target.groups.find((other) => other.id === pasted.group);
 	check("Pasting into another project brings the recording", group.audio === "audio1" && group.name === "Voice / 1" && isClose(pasted.start, 4) && target.tracks.length === 1);
-	pasteFromElsewhere(target, copied, 20);
+	pasteOnRow(target, copied, 20, 0);
 	check("Pasting again reuses the recording", target.groups.length === 2 && target.clips.length === 2);
 
 	const file = { name: "New", audio: "audio5", duration: 2 };
@@ -238,6 +250,11 @@ async function checkPlayback() {
 	const moved = engine.play(5);
 	engine.stop();
 	check("Playing outside the loop starts at its beginning", Math.abs(moved - 0.3) < 1 / RATE);
+	engine.getPart = () => ({ start: 0.3, end: 0.3, repeats: true });
+	engine.play(0);
+	const repeats = engine.playing.passes.length;
+	engine.stop();
+	check("Looping a range with no length doesn't repeat forever", repeats > 1 && repeats < 400, repeats);
 
 	const onceContext = new OfflineAudioContext(1, RATE * 2, RATE);
 	onceContext.resume = () => {};
@@ -326,10 +343,12 @@ async function checkFolders() {
 async function checkSaving() {
 	const state = createExample();
 	state.clips[0].start = -1;
-	const library = { get: () => ({ path: "voices/Voice 1.wav", duration: 10 }) };
+	const tiers = [{ name: "words", labels: [{ start: 1, end: 2, label: "hello" }, { start: 2, end: 2.5, label: "you" }] }];
+	const library = { get: () => ({ path: "voices/Voice 1.wav", duration: 10, tiers: tiers }) };
 	const file = createProjectFile(state, library);
 	const opened = await readProjectFile(file);
 	check("Saving and opening gives the same session", JSON.stringify(opened.state) === JSON.stringify(state) && opened.audio.get("audio1").path === "voices/Voice 1.wav" && opened.audio.get("audio1").duration === 10, `${file.size} bytes`);
+	check("Sessions keep their transcripts", JSON.stringify(opened.audio.get("audio1").tiers) === JSON.stringify(tiers));
 	const unused = structuredClone(state);
 	addGroup(unused, "Unused", "audio2", 5);
 	check("Files without clips aren't saved", (await readProjectFile(createProjectFile(unused, library))).audio.size === 1);
@@ -343,6 +362,7 @@ async function checkSaving() {
 		(state) => { state.tracks[0].color = 50; },
 		(state) => { state.nextId = 1; },
 		(state) => { state.tracks[0].pan = 200; },
+		(state) => { state.tracks[0].height = 1e9; },
 		(state) => { state.clips[0].pan = "L"; },
 		(state) => { delete state.tracks; }
 	];
@@ -355,6 +375,52 @@ async function checkSaving() {
 	}
 	check("Damaged projects are refused", caught === damages.length, `${caught} of ${damages.length} caught`);
 
+	const badTiers = [5, [null], [{ name: "words" }], [{ name: "words", labels: [{ start: 2, end: 1, label: "a" }] }], [{ name: "words", labels: [{ start: 2, end: 3, label: "a" }, { start: 1, end: 2, label: "b" }] }]];
+	let refused = 0;
+	for (const bad of badTiers) {
+		const project = JSON.parse(await file.text());
+		project.audio.audio1.tiers = bad;
+		if (await getError(readProjectFile(new Blob([JSON.stringify(project)]))) === "it's damaged") refused++;
+	}
+	check("Damaged transcripts are refused", refused === badTiers.length, `${refused} of ${badTiers.length} caught`);
+}
+
+async function checkTranscripts() {
+	const load = async (path) => readTranscript(path, await (await fetch(`../formats/${path}`)).blob());
+	const gentle = await load("gentle/rosen.json");
+	const [words, phones] = gentle;
+	check("Reads Gentle transcripts", words.labels.length === 93 && phones.labels.length === 270 && words.labels[0].label === "Conversations" && phones.labels[0].label === "k", `${words.labels.length} words, ${phones.labels.length} phonemes`);
+
+	const long = await load("textgrid/rosen-long.TextGrid");
+	const short = await load("textgrid/rosen-short.TextGrid");
+	const sizes = long.map((tier) => `${tier.name} ${tier.labels.length}`).join(", ");
+	check("Reads TextGrids", sizes === "ORT 93, KAN 93, MAU 295" && JSON.stringify(long) === JSON.stringify(short), sizes);
+	check("Both formats give the same words at the same times", words.labels.every((word, i) => {
+		const other = long[0].labels[i];
+		return word.label.toLowerCase() === other.label.toLowerCase() && Math.abs(word.start - other.start) < 0.001 && Math.abs(word.end - other.end) < 0.001;
+	}));
+
+	// The same tier in Praat's other layouts, with the things which are easy to misread
+	const expected = JSON.stringify([{ name: "Mary", labels: [{ start: 0.5, end: 1, label: "say \"5 = 6\"" }, { start: 1, end: 2.3, label: "wow! 7" }] }]);
+	const freeForm = `"ooTextFile"\n"TextGrid"\n0 2.3 ! from 0 to 9\n<exists>\n2 tiers\n"IntervalTier" "Mary" ! tier 1\n0 2.3\n3 intervals coming\n0 0.5 ""\n0.5 1 "say ""5 = 6"""\n1 2.3 "wow! 7"\n"TextTier" "bell"\n0 2.3\n1 point coming\n1.5 "ding"`;
+	const indented = `File type = "ooTextFile"\r\nObject class = "TextGrid"\r\n\r\n\t0\r\n\t2.3\r\n<exists>\r\n1\r\n\r\n\r\n\t"IntervalTier"\r\n\t"Mary"\r\n0\r\n2.3\r\n\t\t2\r\n\r\n0.5\r\n1\r\n"say ""5 = 6"""\r\n1\r\n2.3\r\n"wow! 7"`;
+	const utf16 = new Uint8Array(2 + freeForm.length * 2);
+	utf16.set([0xfe, 0xff]);
+	for (let i = 0; i < freeForm.length; i++) utf16[3 + i * 2] = freeForm.charCodeAt(i);
+	const layouts = [freeForm, indented, utf16];
+	const read = await Promise.all(layouts.map((layout) => readTranscript("a.TextGrid", new Blob([layout]))));
+	check("Reads every TextGrid layout", read.every((tiers) => JSON.stringify(tiers) === expected), read.map((tiers) => tiers[0].labels.length).join(", "));
+
+	const empty = await Promise.all(["free-form", "long", "short", "short-indented"].map((name) => getError(load(`textgrid/empty-${name}.TextGrid`))));
+	check("Transcripts with no labels are refused", empty.every((error) => error === "it has no timed labels"), empty.join(", "));
+	const others = [["a.json", "hello"], ["a.json", "null"], ["a.json", "[]"], ["a.TextGrid", "hello"], ["a.TextGrid", freeForm.slice(0, 140)]];
+	const errors = await Promise.all(others.map(([name, text]) => getError(readTranscript(name, new Blob([text])))));
+	check("Other files aren't read as transcripts", errors.every((error) => typeof error === "string" && error.startsWith("it")), errors.join(", "));
+
+	const files = ["Poem.mp3", "1.wav", "1.mp3"].map((name) => ({ name: name }));
+	check("Transcripts find their recording, but never guess", findRecording("poem.TextGrid", files) === files[0] && findRecording("1.json", files) === null && findRecording("align.json", files) === null);
+	const { labels } = words;
+	check("Finds the first visible label", findFirstLabel(labels, 0) === 0 && findFirstLabel(labels, labels[5].start + 0.001) === 5 && findFirstLabel(labels, 999) === 92);
 }
 
 function checkPeaks() {
@@ -415,6 +481,55 @@ function checkMeter() {
 	check("Levels are in decibels", isClose(toDecibels(1), 0) && Math.abs(toDecibels(0.5) + 6.02) < 0.01 && toDecibels(0) === -Infinity);
 	const peaks = [-3.21, 0, 0.01, -0.04, -Infinity].map(formatPeak);
 	check("Peaks never claim more room than there is", peaks.join() === "-3.2,0.0,+0.1,0.0,-\u221e", peaks.join());
+}
+
+function checkCutting() {
+	const describe = (state) => state.clips.map((clip) => [clip.track, clip.start, clip.offset, clip.duration].map((value) => Number(value.toFixed(6))).join(" ")).sort().join(", ");
+	const cut = function(start, end, prepare = () => {}) {
+		const state = createExample(); // From 1 to 11 seconds
+		const [top, bottom] = state.tracks.map((track) => track.id);
+		addClip(state, state.groups[0], top, 12);
+		addClip(state, state.groups[0], bottom, 5);
+		prepare(state);
+		cutRange(state, { top: 0, bottom: 0, start: start, end: end });
+		return { state: state, text: describe(state), expect: (...clips) => clips.map(([row, ...times]) => [[top, bottom][row], ...times].join(" ")).sort().join(", ") };
+	};
+	const other = [1, 5, 0, 10];
+	const middle = cut(3, 5);
+	check("Cutting the middle of a clip leaves a gap", middle.text === middle.expect([0, 1, 0, 2], [0, 5, 4, 6], [0, 12, 0, 10], other) && idsOf(middle.state.clips).size === 4, middle.text);
+	const first = middle.state.clips.find((clip) => clip.start === 1);
+	trimEnd(middle.state, first, 99);
+	check("What was cut can be brought back", isClose(first.duration, 10));
+	const start = cut(0.5, 3);
+	check("Cutting the start of a clip", start.text === start.expect([0, 3, 2, 8], [0, 12, 0, 10], other), start.text);
+	const across = cut(9, 14);
+	check("Cutting across two clips", across.text === across.expect([0, 1, 0, 8], [0, 14, 2, 8], other), across.text);
+	const whole = cut(1, 11);
+	check("Cutting a whole clip removes it", whole.text === whole.expect([0, 12, 0, 10], other), whole.text);
+	const uncut = cut(50, 60).state;
+	const before = JSON.stringify(uncut);
+	const range = { top: 0, bottom: 0, start: 9, end: 14 };
+	const parts = getRangeClips(uncut, range);
+	const isRight = parts.length === 2 && isClose(parts[0].start, 9) && isClose(parts[0].offset, 8) && isClose(parts[0].duration, 2) && isClose(parts[1].start, 12) && isClose(parts[1].offset, 0) && isClose(parts[1].duration, 2);
+	check("Copying a range only takes the parts inside it", isRight && JSON.stringify(uncut) === before, JSON.stringify(parts));
+	cutRange(uncut, range);
+	pasteClips(uncut, copyClips(uncut, parts).clips, 9);
+	check("Pasting a cut range puts the same sound back", uncut.clips.length === 5 && describe({ clips: getRangeClips(uncut, range) }) === describe({ clips: parts }));
+	const both = cut(50, 60);
+	const wide = { top: 0, bottom: 5, start: 6, end: 8 }; // Past the last track
+	const taken = copyClips(both.state, getRangeClips(both.state, wide));
+	cutRange(both.state, wide);
+	const cutText = describe(both.state);
+	const isCut = cutText === both.expect([0, 1, 0, 5], [0, 8, 7, 3], [0, 12, 0, 10], [1, 5, 0, 1], [1, 8, 3, 7]);
+	const placed = pasteOnRow(both.state, taken, 30, 0);
+	check("A range can cover several tracks", isCut && describe({ clips: placed }) === both.expect([0, 30, 5, 2], [1, 30, 1, 2]), cutText);
+	const lower = pasteOnRow(both.state, taken, 40, 1).map((clip) => both.state.tracks.findIndex((track) => track.id === clip.track));
+	check("Pasting begins on the chosen track, and adds more to keep the arrangement", lower.join() === "1,2" && both.state.tracks.length === 3, lower);
+	const second = both.state.clips.filter((clip) => clip.track === both.state.tracks[1].id).slice(0, 1);
+	const fromBlank = pasteOnRow(both.state, copyClips(both.state, second, 0), 50, 0);
+	check("Copying a range remembers empty tracks above the clips", fromBlank[0].track === both.state.tracks[1].id);
+	const hidden = cut(0, 2, (state) => moveClips(state, idsOf([state.clips[0]]), -3, 0));
+	check("Cutting from 0 leaves nothing out of reach", hidden.text === hidden.expect([0, 2, 4, 6], [0, 12, 0, 10], other), hidden.text);
 }
 
 function checkGaps() {
@@ -500,7 +615,64 @@ async function checkRecording() {
 	check("The input device is remembered, and damage is ignored", isRemembered && new RecordingSettings(storage, "keys").device.id === "");
 }
 
+function getProblem(action) {
+	try {
+		action();
+		return null;
+	} catch (error) {
+		return error.message;
+	}
+}
+
+async function checkPresets() {
+	const base = "https://example.com/voice/index.json";
+	const unsafe = ["javascript:alert(1)", "data:audio/wav;base64,AAAA", "http://example.com/a.mp3", "file:///C:/a.mp3", "blob:https://example.com/1", "https://user:pass@example.com/a.mp3", `https://example.com/${"a".repeat(3000)}`, "//", 5, null, { toString: () => "https://example.com" }];
+	const allowed = unsafe.filter((link) => getProblem(() => checkLink(link, base)) === null);
+	check("Unsafe links are refused", allowed.length === 0, allowed.join(", "));
+	check("Safe links work", checkLink("a b.mp3", base) === "https://example.com/voice/a%20b.mp3" && checkLink("http://localhost:8000/a.mp3") === "http://localhost:8000/a.mp3");
+
+	const raw = "https://raw.githubusercontent.com/me/voice";
+	const typed = [["https://github.com/me/voice", `${raw}/HEAD/index.json`], ["github.com/me/voice.git", `${raw}/HEAD/index.json`], ["https://github.com/me/voice/blob/main/b/list.json", `${raw}/main/b/list.json`], ["example.com/voice/", base], [` ${base} `, base], ["http://localhost:8000/v", "http://localhost:8000/v/index.json"]];
+	const wrong = typed.filter(([text, expected]) => findIndex(text) !== expected).map(([text]) => `${text} gave ${findIndex(text)}`);
+	check("Finds a preset from what was typed", wrong.length === 0, wrong.join(", "));
+
+	const good = { name: "A\u202e<b>\n", audio: "a.mp3", transcript: "a.json", extra: "x" };
+	const index = readIndex(JSON.stringify([good, good, null, 5, {}, { name: "B", audio: "javascript:alert(1)" }, { name: "C", audio: "c.mp3", transcript: "http://example.com/c.json" }, { audio: "d%20d.mp3", video: "d.mp4" }, { name: "E", transcript: "e.json" }]), base);
+	check("Only usable recordings are kept, with only the expected values", index.name === "voice" && index.skipped === 6 && JSON.stringify(index.recordings) === JSON.stringify([
+		{ name: "A <b>", audio: "https://example.com/voice/a.mp3", transcript: "https://example.com/voice/a.json", video: null },
+		{ name: "d d.mp3", audio: "https://example.com/voice/d%20d.mp3", transcript: null, video: "https://example.com/voice/d.mp4" },
+		{ name: "E", audio: null, transcript: "https://example.com/voice/e.json", video: null }
+	]), JSON.stringify(index.recordings));
+	const contents = index.recordings.map(describeContents).join();
+	check("Shows what recordings contain", contents === "Transcript + audio,Audio + video,Transcript", contents);
+	const named = readIndex(JSON.stringify({ name: "Me", author: 5, recordings: [good] }), base);
+	check("Presets can have a name", named.name === "Me" && named.author === "" && named.recordings.length === 1);
+	const damaged = ["<html>", "null", "5", "{}", "[]", "{\"recordings\": 5}", JSON.stringify(new Array(6000).fill(good))].map((text) => getProblem(() => readIndex(text, base)));
+	check("Damaged presets are refused", damaged.every((message) => message && message.startsWith("it")), damaged.join(", "));
+	check("Damaged lists of presets are cleaned", readPresets(null).length === 0 && readPresets([null, { name: "A" }, { name: "A", url: "javascript:1" }, { name: "A", url: base }]).length === 1);
+
+	const presets = [{ url: base }];
+	check("Knows which files are from a preset", isFromPreset("https://example.com/voice/a.mp3", presets) && !isFromPreset("https://example.com/voice2/a.mp3", presets) && !isFromPreset(checkLink("https://example.com/voice/../a.mp3"), presets));
+	check("Links give readable file names", getFileName("https://example.com/my%20voice/a%20b.mp3?x=1/2") === "a b.mp3" && getFileName("c/100%.wav") === "100%.wav");
+
+	// Pretends to be a site, to try things which are hard to host
+	const realFetch = window.fetch;
+	const respond = (body, headers = {}) => { window.fetch = async () => ({ ok: true, url: base, headers: new Headers(headers), body: body }); };
+	const endless = () => new ReadableStream({ pull: (controller) => controller.enqueue(new Uint8Array(500000)) });
+	respond(endless(), { "Content-Length": "10" });
+	const lying = await getError(download(base, "index"));
+	respond(endless(), { "Content-Length": "999999999" });
+	const honest = await getError(download(base, "index"));
+	window.fetch = async () => ({ ok: true, url: "http://example.com/", headers: new Headers(), body: endless() });
+	const redirected = await getError(download(base, "index"));
+	window.fetch = async () => ({ ok: false, status: 404 });
+	const absent = await getError(download(base, "index"));
+	window.fetch = realFetch;
+	check("Downloads which are too big or redirected are stopped", lying === "it's over 2 MB" && honest === lying && redirected.includes("https") && absent === "the file doesn't exist", [lying, honest, redirected, absent].join(", "));
+}
+
 checkEditing();
+checkCutting();
 checkGaps();
 checkMeter();
 await checkMeasuring();
@@ -515,6 +687,8 @@ await checkRecording();
 await checkFinding();
 await checkFolders();
 await checkSaving();
+await checkTranscripts();
+await checkPresets();
 document.getElementById("checksSummary").textContent = `${results.filter((result) => result.passed).length} of ${results.length} checks passed`;
 document.getElementById("checks").append(...results.map(function(result) {
 	const item = document.createElement("li");

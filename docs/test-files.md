@@ -1,6 +1,6 @@
 # Test files
 
-Example alignments in `tests/formats/`. There is no test runner yet. Results are from running them through `scripts/index/Convert.js` in December 2026.
+Example alignments in `tests/formats/`. The results here are from running them through `scripts/index/Convert.js` in December 2026. The new editor has its own reader, `scripts/studio/Transcripts.js`, which `tests/studio/` checks with the Gentle and TextGrid files. It doesn't have the TextGrid problems below, except that it also skips point tiers. It keeps `KAN` as a tier of its own.
 
 | File | What it is | Result |
 |---|---|---|

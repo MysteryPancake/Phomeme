@@ -2,7 +2,7 @@
 // Times are in seconds, volumes are in decibels, and panning is from -100 (left) to 100 (right). The audio itself is in Library.js
 //
 // groups: { id, name, audio, duration }, a recording and everything attached to it
-// tracks: { id, name, color, volume, pan, muted, solo }, from top to bottom
+// tracks: { id, name, color, volume, pan, muted, solo, height }, from top to bottom. Those which were never resized have no height
 // clips: { id, group, track, start, offset, duration, volume, pan }, where the offset is how far into the recording it begins
 
 const UNDO_LIMIT = 200;

@@ -6,11 +6,11 @@ Notes on `studio.html` and `scripts/studio/`. It was written from scratch to rep
 - Importing audio, from the File menu, by right clicking or by dropping files. Anything the browser can decode works
 - Moving, trimming, splitting, copying and deleting clips, on any number of tracks
 - Recording from a chosen microphone, while hearing the other tracks
-- Selecting a range of time, and looping it or the whole project
+- Selecting a range of time on one or more tracks, to cut, copy, delete or loop it. The whole project can loop too
 - Selecting the gap between two clips, and closing it
 - A level meter on each track, and one for everything together. While recording, the track being recorded on and the main one show the microphone
 - Holding Ctrl for fine changes to any slider, dial or time
-- Reordering and renaming tracks. Dragging one below the last adds more tracks above it. Volume, panning, mute and solo
+- Reordering, renaming and resizing tracks. Dragging one below the last adds more tracks above it. Volume, panning, mute and solo
 - Selecting, dragging, reordering and deleting several files at once
 - Right click menus for clips, tracks, files, the ruler, the overview and panel tabs
 - Keeping the playhead centred while playing or recording, under View. The browser remembers it
@@ -18,9 +18,11 @@ Notes on `studio.html` and `scripts/studio/`. It was written from scratch to rep
 - Panels which can be moved, stacked as tabs, resized and closed. The browser remembers the layout
 - Undo for everything which changes the project
 - Saving and opening sessions as `.phomeme` files, and locating audio which is missing
+- Importing Gentle and TextGrid transcripts, and showing their labels on clips
+- Downloading preset voices, including ones people host themselves
 - Several sessions open at once, in tabs inside the timeline. They share one list of files, and clips can be copied between them
 
-Not built yet: transcripts, sentence mixing, crossfades (overlapping clips play on top of each other), pitch and stretching, presets, and exporting. See "Still to bring over from the old editor" in `design.md`.
+Not built yet: editing labels, sentence mixing, crossfades (overlapping clips play on top of each other), pitch and stretching, and exporting.
 
 ## Files
 | File | What it does |
@@ -46,11 +48,15 @@ Not built yet: transcripts, sentence mixing, crossfades (overlapping clips play 
 | `Preferences.js` | The Preferences window |
 | `Overview.js` | The bar along the top. `tests/psola/` uses it too |
 | `ProjectFile.js` | Reading and writing `.phomeme` files |
+| `Presets.js` | Downloading presets, and checking they're safe |
+| `PresetWindow.js` | The window for choosing presets, and adding them by link |
+| `PresetGroups.js` | The presets in the Files panel, and their downloads |
+| `Transcripts.js` | Reads transcripts, and matches them to recordings |
 | `Folders.js` | The folders the user has picked, which the browser remembers |
 | `FileFinder.js`, `MissingFiles.js` | Working out which files are the missing ones, and the window which lists them |
 | `Controls.js`, `Time.js` | Small shared helpers. The first decides how much Ctrl slows dragging |
 
-`Clips.js`, `Project.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js` and `Time.js` never touch the page, so they can be tested alone.
+`Clips.js`, `Project.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js`, `Transcripts.js` and `Time.js` never touch the page, so they can be tested alone.
 
 ## The project
 `project.state` is plain data which can be saved as JSON:
@@ -58,11 +64,12 @@ Not built yet: transcripts, sentence mixing, crossfades (overlapping clips play 
     {
         nextId,
         groups: [{ id, name, audio, duration }],
-        tracks: [{ id, name, color, volume, pan, muted, solo }],
+        tracks: [{ id, name, color, volume, pan, muted, solo, height }],
         clips: [{ id, group, track, start, offset, duration, volume, pan }]
     }
 
 - Times are in seconds, volumes in decibels, and `pan` is from -100 (left) to 100 (right). `offset` is where the clip begins in its recording. A clip's `start` can be negative
+- `height` is in pixels, and is left out until a track is resized by dragging its bottom edge. Rows can all be different, so use `getHeight`, `rowToY` and `yToRow` in `Clips.js` instead of multiplying. Short tracks hide their meter, then their volume and panning, and clips on them hide their labels
 - `color` is an index into `TRACK_COLORS`. The order of `tracks` is the order on screen
 - `audio` is an ID in the library. Audio isn't part of the state, so undo doesn't copy it
 
@@ -100,7 +107,7 @@ The Files panel, copied clips, snapping, the centred playhead and the panels are
 - `tab.view` and `tab.cursor` are out of date for the tab on screen. They're only filled in when switching away
 - Anything which waits, such as importing, has to remember which tab it began in, as the user can switch or delete it meanwhile. `getProject(tab)` edits a session which isn't on screen
 - Switching pauses playback, and finishes a recording or a drag in the session it was started in
-- IDs are only unique inside one session. Audio IDs are unique across all of them, as they share one `Library`. `pasteFromElsewhere` uses this to bring recordings along with pasted clips
+- IDs are only unique inside one session. Audio IDs are unique across all of them, as they share one `Library`. `pasteOnRow` uses this to bring recordings along with pasted clips
 - Audio is only removed from the library once it isn't listed, copied, or in any session's undo
 - Opening a file which is already loaded shows its session, if the browser can tell. Files which were dropped in can't be recognised
 
@@ -110,9 +117,9 @@ Double click a tab to rename it, or right click it. The name is always the file'
 Browsers keep Ctrl+W and Ctrl+Tab for themselves, so closing and switching have no shortcuts until the user chooses some.
 
 ## Session files
-A `.phomeme` file is JSON: `{ format, audio, state }`. It doesn't contain any audio. `audio` gives the path and length of each file, by its ID:
+A `.phomeme` file is JSON: `{ format, audio, state }`. It doesn't contain any audio. `audio` gives the path, length and transcript of each file, by its ID:
 
-    "audio": { "audio1": { "path": "voices/a.wav", "duration": 6 } }
+    "audio": { "audio1": { "path": "voices/a.wav", "duration": 6, "tiers": [] } }
 
 An earlier version was a ZIP with the audio inside. The author chose JSON, as sessions only use files and shouldn't copy them. Opening checks everything first, and refuses damaged files instead of half loading them. The format has no version number, and nothing converts old files. Phomeme hasn't been released, so change the structure freely and don't add code for older ones.
 
@@ -135,17 +142,62 @@ Files are looked for in this order:
 ### Recordings
 A recording isn't in any file at first, so its library item has `isUnsaved`. Saving a session which uses one offers to save the recording too, beside the session. Existing files are never replaced: it's given another name if needed, and the session is saved again to refer to it. Leaving the page with unsaved recordings gives a warning.
 
+## Presets
+File > Add preset lists the voices in `presets.json`, then those the user added by link, which the browser remembers. Ticking a voice picks all of it, and opening it allows picking particular recordings.
+
+What was picked appears in the Files panel straight away, as a folder with only those recordings in it. Adding more from the same preset puts them in the same folder. The author asked for this instead of a separate panel, and for each row to show what it really contains, such as "Transcript + audio".
+
+- `PresetGroups` calls a folder a group and each recording in it a part. Parts aren't in `studio.audioFiles` at first, as only their downloaded files are kept. All 57 minutes of Rosen is 54 MB like that, but over 1 GB once decoded
+- `usePart` decodes a part the first time it goes on the timeline, and adds it to `studio.audioFiles`. `findPartFile` matches the two by link, and the Files panel then shows the file inside the folder
+- Rows in the Files panel have the ID of the part, not of its audio. `getAudioFiles` and `findPlaceable` accept either
+- Failed downloads stay in the list so they can be retried, from the right click menu
+- Folders aren't saved. A session's own recordings are listed by themselves when it's opened, unless their folder is there
+
+A used recording's `path` is its link, so sessions which use it download it again when they're opened.
+
+### Format
+A preset is an `index.json`, either a list of recordings or an object with details:
+
+    { "name": "Voice", "author": "Me", "description": "...", "recordings": [
+        { "name": "Poem", "audio": "audio/poem.mp3", "transcript": "audio/poem.json" }
+    ] }
+
+- Each recording needs `audio`, `transcript` or both. Links can be relative to the index. `video` is listed in the window but not downloaded yet, and anything else is ignored
+- A plain list has no name, so it's named after its folder. `index.html` can only read plain lists with full links
+- A GitHub repository can be added by its link, without GitHub Pages. Its `index.json` is read from the default branch. Other hosts have to allow other sites to use their files (CORS)
+
+### Safety
+Anyone can host a preset or share a session, so neither is trusted.
+- `checkLink` only allows `https`, or `http` on the user's own computer. Use it for every link which comes from a file
+- `download` has a size limit for each kind of file, which it counts itself. Audio over 3 hours is refused before decoding, if the browser can tell how long it is
+- `readIndex` copies only the values it expects. Names lose invisible characters, and must only be shown with `textContent`
+- Opening a session asks before downloading from anywhere which isn't in the folder of a listed preset, or a session could reveal who opened it
+
+## Transcripts
+A transcript is a list of tiers, like in Praat: `{ name, labels }`, where the labels are `{ start, end, label }` in order. Nothing links tiers except their times, and nothing assumes they're words and phonemes. Gentle gives `words` and `phones`, WebMAUS gives `ORT`, `KAN` and `MAU`.
+
+- They're in `tiers` on the audio's library item, not in `project.state`. So every session shares them, and copying the state for undo stays fast. Attaching or removing one can't be undone, but does make the sessions which use the audio unsaved
+- Sessions save them, unlike audio. If a session is opened when its audio already has a different transcript, the one already loaded is kept, and the status bar says so
+- Importing attaches a transcript to the audio with the same name, preferring audio imported along with it. If none or several match, it says so instead of guessing. Dropping one transcript onto a clip or a file, or using their right click menus, works with any name
+- Transcripts which last over a second longer than the audio are refused, as they're probably for something else
+- Labels keep the symbols of the aligner which made them, except that Gentle's position endings are removed (`k_B` becomes `k`). Mixing will need `tools/lookup/lookup.json` to compare aligners
+- Silence is a gap, but WebMAUS also has its own label for it, `<p:>`, which is kept
+- Labels wrap around the waveform, so each word is one box with its sound inside. The first tier is along the top, the last along the bottom, and lines through the waveform join them. The author asked for this instead of separate rows underneath. Tiers between them aren't drawn, such as `KAN`. Text and lines only appear once there's room
+- Point tiers in TextGrids are skipped, as points have no length
+
+Editing labels will need undo. Tiers are replaced as a whole and never changed in place, so one way is to keep an ID for them in the group, as is done for audio.
+
 ## Playing
 Pause leaves the playhead where it is. Stop returns it to where playback started. Space plays and stops. It plays silence too, and stops at the end of the timeline instead of the last clip.
 
-Dragging along the ruler moves the playhead. Holding Ctrl while dragging it selects a range instead, and can move the ends of the range. Ctrl+click on the ruler or Escape clears it. This only happens on the ruler: over the tracks, Ctrl is for clips. It adds to the selection, and will stretch clips by their edges.
+Dragging along the ruler only moves the playhead. Ranges are selected on the tracks, see "Selecting".
 
 If there's a range, only the range plays: it starts at the beginning of it, or at the playhead if that's inside, and stops at the end. With looping on the range repeats, or everything up to the last clip if there's no range.
 
 While playing, the view turns a page at a time. With View > Centred playhead on, it scrolls to keep the playhead in the middle instead, except near the ends of the timeline, where the view stops and the playhead moves. `view.centresPlayhead` is the option, and `view.isCentring` is whether it's happening now. Scrolling sideways pauses it, so the user can look elsewhere, until the playhead reaches the middle or leaves the view. Anything new which scrolls sideways for the user should set `isCentring` to false.
 
 ## Recording
-Recording starts at the playhead on the selected track. If there's a range it only fills the range, like playback. Pressing record again leaves the playhead at the end of the new clip, and stopping returns it to where recording started.
+Recording starts at the playhead on the selected track, or on the blank row which was clicked, adding tracks to reach it like pasting does. If there's a range it only fills the range, like playback. Pressing record again leaves the playhead at the end of the new clip, and stopping returns it to where recording started.
 
 - Until it's finished, the recording is `view.recording` instead of part of the project's state, so it isn't in undo and can't be saved. Finishing adds it as one change
 - The browser's echo cancellation, noise suppression and volume adjustment are turned off, as they damage music. A stereo recording with two identical sides becomes mono
@@ -162,8 +214,16 @@ Nothing has a delete button beside it, because those are too easy to click by ac
 
 Clicking the space before a clip selects the gap, and Delete closes it by moving every later clip on that track back. Other tracks don't move. There's no gap after the last clip. `view.gap` and selected clips are never set together.
 
+`findClip` says which part of a clip the mouse is over. Dragging the bar with its name (`"bar"`) moves it, dragging its edges trims it, and dragging anywhere else (`"body"`, or empty space) selects a range. It covers every row between where the drag began and the mouse, including empty ones below the tracks. Its ends can be dragged afterwards, which keeps the same rows. A range can be any length, but one with no length is cleared when the mouse is released. Loops last at least 0.01 seconds, however short the range is. There's no separate box selection. Double clicking the body of a clip selects a range over all of it. Clicking only selects a clip on its bar. Clicking the rest of it is the same as clicking empty space: it moves the playhead, and clears the range and selection. Escape clears the range too.
+
+`view.range` is `{ top, bottom, start, end }`, where the top and bottom are rows. Those can be below the last track, and the range stays where it is if tracks are added, deleted or reordered. `cutRange` removes that part of the clips on those tracks and leaves a gap, so nothing else moves. Selecting a range with `selectRange` also selects the clips it covers, so they can be moved or changed together, but Delete, Cut and Copy only affect the range. Selecting or moving clips afterwards, or selecting a gap, keeps the range so it can still loop, but those commands affect the clips or gap instead and the range is drawn dimmer. `view.isRangeActive` is whether they would use the range. `getRangeClips` gives the parts of clips inside a range, which is what Cut and Copy take.
+
+Pasting begins on the selected track, or on a blank row below the tracks if one was clicked since (`view.blankRow`), which adds tracks to reach it. The highest copied clip goes there, or the top of the copied range, and the rest keep their arrangement below it, adding tracks if needed. Finishing a range selects its top track, so cutting and pasting puts it back.
+
 ## Shortcuts
 To add a command, add it to `COMMANDS` in `Shortcuts.js` and to the actions in `addShortcuts` in `Studio.js`. It then appears in Preferences. Menus and tooltips should use `shortcuts.getFirst(id)` instead of writing the keys out, as the user can change them.
+
+Most commands work while something is being dragged, see `runWhileDragging`. A command which edits the project has to be listed in `edits`, or the drag would undo it. `interrupt` in `TimelineInput.js` finishes the drag so far, runs the command, then carries on from the result, so each part is its own undo. Undo itself waits until clips are released, and commands which open windows, switch sessions or record don't work during any drag. Splitting while dragging keeps every piece selected, so it can be repeated.
 
 The browser remembers only the shortcuts which were changed. Keys never belong to two commands: choosing keys which are in use takes them from the other command. Escape, Tab and the keys inside the file list can't be changed. The browser keeps a few for itself, such as Ctrl+W.
 
@@ -198,4 +258,4 @@ The level meters measure after track volumes, panning, mute and solo. They have 
 Volume and panning changes are heard immediately. Other edits to clips restart playback from the same place once they're finished.
 
 ## Checks
-Open `tests/studio/` in a browser. They cover editing, undo, saving and playback, but not the mouse or the page.
+Open `tests/studio/` in a browser. They cover editing, undo, saving, transcripts, presets and playback, but not the mouse or the page.

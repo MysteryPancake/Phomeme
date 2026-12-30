@@ -37,8 +37,9 @@
 		<!-- The panels wait here until they're docked, and return here when closed -->
 		<div id="parked" hidden>
 			<div id="filesPanel">
-				<input type="file" id="audioFiles" accept="audio/*,video/*" multiple tabindex="-1" aria-label="Audio files">
-				<div class="columns" aria-hidden="true"><span>Name</span><span>Channels</span><span>Clips</span></div>
+				<input type="file" id="audioFiles" accept="audio/*,video/*,.json,.TextGrid" multiple tabindex="-1" aria-label="Audio files and transcripts">
+				<input type="file" id="transcriptFile" accept=".json,.TextGrid" tabindex="-1" aria-label="Transcript">
+				<div class="columns" aria-hidden="true"><span>Name</span><span>Contents</span><span>Clips</span></div>
 				<ul id="files" role="listbox" aria-label="Files" aria-multiselectable="true" tabindex="0"></ul>
 			</div>
 			<div id="clipPanel" class="panel">
@@ -89,9 +90,12 @@
 						<dt>Zoom</dt><dd>Scroll</dd>
 						<dt>Move sideways</dt><dd>Shift + scroll</dd>
 						<dt>Move up or down</dt><dd>Alt + scroll</dd>
-						<dt>Select a range</dt><dd>Ctrl + drag the ruler</dd>
-						<dt>Clear the range</dt><dd>Ctrl + click the ruler, or Escape</dd>
+						<dt>Move a clip</dt><dd>Drag its name</dd>
+						<dt>Select a range</dt><dd>Drag across the tracks, except by a clip's name</dd>
+						<dt>Select all of a clip</dt><dd>Double click below its name</dd>
+						<dt>Clear the range</dt><dd>Click a track, or Escape</dd>
 						<dt>Ignore snapping</dt><dd>Hold Alt while dragging</dd>
+						<dt>Resize a track</dt><dd>Drag its bottom edge, double click to reset</dd>
 						<dt>Change a time</dt><dd>Drag it sideways</dd>
 						<dt>Fine changes to any value</dt><dd>Hold Ctrl while dragging</dd>
 					</dl>
@@ -118,6 +122,23 @@
 			</div>
 			<input type="file" id="locatedFile" accept="audio/*,video/*" tabindex="-1" aria-label="Located file">
 			<input type="file" id="folderFiles" webkitdirectory tabindex="-1" aria-label="Folder to look in">
+		</dialog>
+		<dialog id="addPreset" aria-labelledby="addPresetTitle">
+			<div class="window">
+				<h2 id="addPresetTitle">Add preset</h2>
+				<div class="windowBody">
+					<ul class="presets"></ul>
+				</div>
+				<form>
+					<input type="text" class="link" placeholder="Link to a GitHub repository or index.json" aria-label="Link to another preset" autocomplete="off" spellcheck="false" required>
+					<button type="submit">Add link</button>
+				</form>
+				<p class="message" role="status"></p>
+				<div class="windowEnd">
+					<button class="add primary">Add</button>
+					<button class="cancel">Cancel</button>
+				</div>
+			</div>
 		</dialog>
 		<dialog id="question" aria-labelledby="questionText">
 			<div class="window">

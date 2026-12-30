@@ -20,7 +20,7 @@ A label is anything that can form a sequence: words, phonemes, notes, numbers. M
 
 The current code treats phonemes as children of words, which was only designed for that case and should be generalised.
 
-**Suggestion:** use tiers, like Praat. A tier is a named sequence of `{ start, end, label }`, and a recording can have any number of them. Which phonemes belong to a word comes from their times overlapping, not from nesting. Mixing takes an ordered list of tiers to try, such as words then phonemes.
+**Suggestion**, which `studio.html` now uses: tiers, like Praat. A tier is a named sequence of `{ start, end, label }`, and a recording can have any number of them. Which phonemes belong to a word comes from their times overlapping, not from nesting. Mixing takes an ordered list of tiers to try, such as words then phonemes.
 
 ### Groups
 A group is one recording and everything attached to it: the audio, its timed labels and optionally a video. It acts as a single unit. Clips in a mix are pieces of a group.
@@ -83,10 +83,11 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - Files are on the left and clip settings on the right
 - Don't fill empty panels with instructions such as "Import some audio to begin"
 - Don't explain what people already expect, such as "Undo brings everything back". Tooltips only name the thing, and messages only say what happened
+- Shortcuts should work while things are being dragged, such as splitting repeatedly while moving a clip or the playhead, unless that would break something
 - Keyboard shortcuts are configurable, in a preferences window instead of a panel of text
 - Right clicking matters. Everything which can be selected should have its own menu, and the browser's menu shouldn't appear
 - Don't put delete buttons beside things, they're too easy to click by accident. Deleting is right click or select, then Delete
-- Lists should allow box selection, the same as clips
+- Lists should allow box selection. The timeline selects ranges instead
 - The list of files is shared by every session, like the old editor and Audition. Sessions are listed in it beside the audio, and only use files from it. Several can be open, as tabs inside the timeline and not across the whole window
 - Session files are plain JSON which refers to audio, not a container for it. Opening one warns about missing files. Locating one of them should find as many of the others as possible, by looking in the same folder and similar ones
 - No import button in the Files panel, the author finds it ugly. The menus and dropping files are enough
@@ -100,7 +101,7 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 ### Playback
 The playhead can be moved, and playback starts from it. It plays even when there are no clips. The time display can be edited by typing.
 
-- Ctrl+drag on the ruler selects a range. It should never happen without the key held, or over the tracks, where Ctrl+drag is for stretching clips. Playing starts at the beginning of the range and stops at its end. The loop button repeats the range, or everything if there isn't one
+- Dragging a clip's name moves it, and only clicking the name selects it. A range highlights the clips it goes over, as box selection did. Dragging anywhere else on the tracks selects a range of time, across as many tracks as it's dragged over, including the blank space below them. Double clicking below a clip's name selects its whole length. Pasting goes on the selected track, or adds tracks if blank space below them was clicked, and so does recording. When pasting, clips from several tracks keep their arrangement downwards from there. This replaced box selection. Delete removes that part of the clips without losing any audio, and Cut and Copy work on it too. Nothing else moves: the author decided against shifting later clips back. This replaced Ctrl+drag on the ruler. Over the tracks, Ctrl+drag on a clip's edges is for stretching. Playing starts at the beginning of the range and stops at its end. The loop button repeats the range, or everything if there isn't one
 - Clicking the space between clips selects it as a box, and deleting it closes the gap, like Premiere Pro. The box should be more subtle than Premiere's
 
 ### Navigating the timeline
@@ -108,7 +109,7 @@ The playhead can be moved, and playback starts from it. It plays even when there
 - Zooming out stops once the whole timeline fits. It should never show empty space past the end
 - New projects start with one track
 - Dragging a file, clip or track into the blank space below the tracks adds as many as it takes to reach the mouse. A dragged track goes below the new ones
-- The mouse's shape should show what it can do: an open hand over anything which can be moved, a closed one while moving it, arrows over edges, and the text cursor over the ruler (the author finds the crosshair ugly)
+- The mouse's shape should show what it can do: an open hand over anything which can be moved, a closed one while moving it, arrows over edges, and the text cursor over the ruler and where a range can be selected (the author finds the crosshair ugly)
 - Importing from the timeline's right click menu puts the file where the click was
 - Clips can be dragged to begin before 0:00. That part is hidden and silent, but not lost
 - The grid is always visible, even with no tracks or clips, like FL Studio
@@ -211,10 +212,8 @@ Transcribing and aligning in the browser, perhaps with ONNX or WebAssembly, woul
 ### Video
 Not planned yet. A source could eventually have a video which plays in time with the sliced audio. Until then, the After Effects script rebuilds the video from an Audition session.
 
-### Still to bring over from the old editor
-All of these are important, but can wait. `docs/editor-notes.md` describes how the old editor works.
-
-- **Loading the preset voices** from `presets.json`. The old editor lists them but throws away their audio and transcripts. Here they should become groups with their transcripts, ready to mix. Rosen is about 680 MB, so recordings should only download when they're needed
+### Presets
+Anyone should be able to host their own voice, and other people should be able to add it and download from it. So presets can't be trusted, and have to be checked. `studio.md` describes the format and the checks. Rosen is about 680 MB with its videos, or 54 MB of audio, so recordings only download when they're asked for.
 
 ## Compatibility
 Keep these working as options, not requirements:

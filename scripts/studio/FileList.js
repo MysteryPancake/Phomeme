@@ -1,11 +1,12 @@
-// The list of everything which is loaded: sessions, and the audio they can all use. Dragging reorders them, and audio can
-// also be dragged to the timeline
+// The list of everything which is loaded: sessions, the audio they can all use, and folders of recordings from presets.
+// Dragging reorders them, and audio can also be dragged to the timeline
 
 const DRAG_START = 3; // Pixels before a click becomes a drag
 
 export class FileList {
-	// "getEntries" returns { id, name, isSession, isMissing, channels, clips, isUnsaved, isShown } for each row. IDs are text.
-	// The actions are { open(ids), startDrag(ids), endDrag(), move(ids, index) }. The index is which row they go before
+	// "getEntries" returns { id, name, type, contents, details, isMissing, clips, isUnsaved, isShown, isOpen } for each row.
+	// IDs are text. The type is "session", "audio", "folder", or "part" for what's inside a folder. The details are for the tooltip.
+	// The actions are { open(ids), toggle(id), startDrag(ids), endDrag(), move(ids, index) }. The index is which row they go before
 	constructor(list, getEntries, actions) {
 		this.list = list;
 		this.getEntries = getEntries;
@@ -34,45 +35,54 @@ export class FileList {
 		return item ? item.dataset.id : null;
 	}
 
+	isFolder(id) {
+		return this.entries.some((entry) => entry.id === id && entry.type === "folder");
+	}
+
 	update() {
 		this.entries = this.getEntries();
 		this.rebuild();
 		this.items.forEach((item, i) => {
-			const { isUnsaved, isShown, isMissing, clips } = this.entries[i];
+			const { name, type, contents, details, isUnsaved, isShown, isMissing, isOpen, clips } = this.entries[i];
 			item.classList.toggle("missing", isMissing);
 			item.classList.toggle("unsaved", isUnsaved);
 			item.classList.toggle("shown", isShown);
+			item.classList.toggle("open", Boolean(isOpen));
+			item.title = details ? `${name}\n${details}` : name;
+			if (type !== "session") item.children[1].textContent = contents;
 			item.lastChild.textContent = clips || "";
 		});
 	}
 
 	rebuild() {
-		const key = JSON.stringify(this.entries.map(({ id, name, isMissing }) => [id, name, isMissing]));
+		const key = JSON.stringify(this.entries.map(({ id, name, type }) => [id, name, type]));
 		// Rebuilding the list would interrupt dragging from it, so only do it when it's different
 		if (key === this.shownKey) return;
 		this.shownKey = key;
-		this.list.replaceChildren(...this.entries.map(function({ id, name, isSession, isMissing, channels }) {
+		this.list.replaceChildren(...this.entries.map(function({ id, name, type }) {
 			const item = document.createElement("li");
 			item.id = `file-${id}`;
 			item.dataset.id = id;
 			item.setAttribute("role", "option");
-			item.title = name;
+			item.className = type;
 			const label = document.createElement("span");
 			label.className = "label";
-			label.innerHTML = `<span class="picture ${isSession ? "session" : "waveform"}"></span>`;
+			const picture = document.createElement("span");
+			picture.className = type === "folder" ? "arrow" : `picture ${type === "session" ? "session" : "waveform"}`;
+			label.append(picture);
 			const text = document.createElement("span");
 			text.className = "name";
 			text.textContent = name;
 			label.append(text);
 			item.append(label);
-			if (isSession) {
-				label.classList.add("wide"); // They have no channels, so there's more room for the name
+			if (type === "session") {
+				label.classList.add("wide"); // There's nothing to say about them, so there's more room for the name
 			} else {
-				const type = document.createElement("span");
-				type.textContent = isMissing ? "Missing" : ["", "Mono", "Stereo"][channels] || channels;
-				item.append(type);
+				const contents = document.createElement("span");
+				contents.className = "contents";
+				item.append(contents);
 			}
-			item.append(document.createElement("span")); // How many clips there are, which update() fills in
+			item.append(document.createElement("span")); // How many clips there are. update() fills these in
 			return item;
 		}));
 		this.select([...this.selection].filter((id) => this.entries.some((entry) => entry.id === id)));
@@ -142,11 +152,13 @@ export class FileList {
 			this.finish();
 			// Pressing a selected file might have been the start of dragging them all, so this waits until now
 			if (press && press.wasSelected && !press.moved && !e.shiftKey) this.selectWith(press.id, e);
+			// Folders open with one click, unless it was for selecting several things
+			if (press && this.isFolder(press.id) && !press.moved && !e.shiftKey && !e.ctrlKey && !e.metaKey) this.actions.toggle(press.id);
 		});
 		list.addEventListener("pointercancel", () => this.finish());
 		// Capturing the pointer makes this event come from the list, so it uses where it was pressed instead
 		list.addEventListener("dblclick", () => {
-			if (this.lastId !== null) this.actions.open([this.lastId]);
+			if (this.lastId !== null && !this.isFolder(this.lastId)) this.actions.open([this.lastId]);
 		});
 		list.addEventListener("dragstart", (e) => {
 			this.press = null;

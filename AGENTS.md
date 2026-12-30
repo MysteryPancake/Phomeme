@@ -15,7 +15,7 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 | Scripts | `scripts/index/` | `scripts/editor/` | `scripts/studio/`, as modules |
 | Style | `styles/index.css` | `styles/editor.css` | `styles/theme.css` and `styles/studio.css` |
 
-`index.html` and `editor.html` share no scripts, only `presets.json` and `icons/`. `studio.html` shares nothing with either, and has its own icons in `icons/studio/`. Read `docs/studio.md` before changing it.
+`index.html` and `editor.html` share no scripts, only `presets.json` and `icons/`. `studio.html` only shares `presets.json` with them, and has its own icons in `icons/studio/`. Read `docs/studio.md` before changing it.
 
 ## Layout
 - `index.html`, `editor.html`, `studio.html`: must stay in the root, GitHub Pages serves them at `https://mysterypancake.github.io/Phomeme`
@@ -76,7 +76,7 @@ Voices live in separate repos because the audio is large (Rosen is about 680 MB)
 - https://github.com/MysteryPancake/Phomeme-Rosen
 - https://github.com/MysteryPancake/Phomeme-Kong
 
-`presets.json` links to each repo's `index.json`, an array of `{ name, audio, transcript, video }` URLs (`video` is optional). Transcripts are Gentle JSON. To add a voice, host a repo with an `index.json` and add an entry to `presets.json`.
+`presets.json` links to each repo's `index.json`, an array of `{ name, audio, transcript, video }` URLs (`video` is optional). `studio.html` also accepts more, and lets users add their own presets, see `docs/studio.md`. Transcripts are Gentle JSON. To add a voice, host a repo with an `index.json` and add an entry to `presets.json`.
 
 `index.html` loads every transcript of a preset as one source of type `multiple`, and lists the audio files the mix used.
 

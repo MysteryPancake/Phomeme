@@ -48,6 +48,38 @@ export function addTrack(state) {
 	return track;
 }
 
+/* Track heights, in pixels. Tracks only have a height once they've been resized */
+
+export const TRACK_HEIGHT = 116; // The style sheet uses the same number for the empty rows
+export const SMALLEST_TRACK = 34; // Enough for its name
+export const TALLEST_TRACK = 800;
+
+export function getHeight(track) {
+	return track && track.height || TRACK_HEIGHT;
+}
+
+export function setHeight(track, height) {
+	track.height = clamp(Math.round(height), SMALLEST_TRACK, TALLEST_TRACK);
+}
+
+// How far down a row begins. Rows after the last track are the usual height
+export function rowToY(tracks, row) {
+	let y = Math.max(0, row - tracks.length) * TRACK_HEIGHT;
+	for (const track of tracks.slice(0, row)) {
+		y += getHeight(track);
+	}
+	return y;
+}
+
+export function yToRow(tracks, y) {
+	let bottom = 0;
+	for (let row = 0; row < tracks.length; row++) {
+		bottom += getHeight(tracks[row]);
+		if (y < bottom) return row;
+	}
+	return tracks.length + Math.floor((y - bottom) / TRACK_HEIGHT);
+}
+
 export function removeTrack(state, id) {
 	state.tracks = state.tracks.filter((track) => track.id !== id);
 	state.clips = state.clips.filter((clip) => clip.track !== id);
@@ -155,28 +187,25 @@ export function pasteClips(state, copies, time) {
 	return pasted;
 }
 
-// Remembers clips along with what they need to be pasted into another project, where the same IDs mean other things
-export function copyClips(state, clips) {
+// Remembers clips along with what they need to be pasted into any project, where the same IDs can mean other things.
+// The top is the row which lands on the track they're pasted onto, normally the highest clip's
+export function copyClips(state, clips, top = null) {
 	const used = new Set(clips.map((clip) => clip.group));
+	const rows = clips.map((clip) => state.tracks.findIndex((track) => track.id === clip.track));
 	return structuredClone({
 		clips: clips,
-		groups: state.groups.filter((group) => used.has(group.id)),
-		tracks: state.tracks.map((track) => track.id)
+		rows: rows.map((row) => row - (top === null ? Math.min(...rows) : top)),
+		groups: state.groups.filter((group) => used.has(group.id))
 	});
 }
 
-// Pastes clips from another project, bringing their recordings. They keep their rows if there are enough tracks,
-// and otherwise begin on the last one, adding tracks to keep their arrangement
-export function pasteFromElsewhere(state, { clips, groups, tracks }, time) {
-	if (clips.length === 0) return [];
-	const rowOf = (clip) => Math.max(0, tracks.indexOf(clip.track));
-	const highest = Math.min(...clips.map(rowOf));
-	const up = Math.max(0, highest - Math.max(0, state.tracks.length - 1));
-	const copies = clips.map(function(clip) {
+// Pastes copied clips from a row downwards, bringing their recordings. They keep their arrangement, adding tracks if
+// there aren't enough. Returns the new clips
+export function pasteOnRow(state, { clips, rows, groups }, time, row) {
+	const copies = clips.map(function(clip, i) {
 		const group = useFile(state, findById(groups, clip.group));
-		const row = rowOf(clip) - up;
-		while (state.tracks.length <= row) addTrack(state);
-		return Object.assign({}, clip, { group: group.id, track: state.tracks[row].id });
+		while (state.tracks.length <= row + rows[i]) addTrack(state);
+		return Object.assign({}, clip, { group: group.id, track: state.tracks[row + rows[i]].id });
 	});
 	return pasteClips(state, copies, time);
 }
@@ -203,6 +232,47 @@ export function closeGap(state, gap) {
 	for (const clip of state.clips) {
 		if (clip.track === gap.track && clip.start >= gap.end) clip.start = gap.start + (clip.start - gap.end);
 	}
+}
+
+// Ranges are { top, bottom, start, end }, where the top and bottom are rows. They can include rows with no track yet
+function getRangeTracks(state, { top, bottom }) {
+	return state.tracks.slice(top, bottom + 1).map((track) => track.id);
+}
+
+// Copies of the clips in a range, trimmed to fit inside it
+export function getRangeClips(state, range) {
+	const { start, end } = range;
+	const tracks = getRangeTracks(state, range);
+	return state.clips.filter((clip) => tracks.includes(clip.track)).map(function(clip) {
+		const from = Math.max(start, clip.start);
+		return Object.assign({}, clip, { start: from, offset: clip.offset + from - clip.start, duration: Math.min(end, clipEnd(clip)) - from });
+	}).filter((clip) => clip.duration >= MIN_DURATION);
+}
+
+// Cuts a range of time out of the clips on its tracks, leaving a gap. Nothing else moves.
+// Clips only hide what was cut, so trimming can bring it back
+export function cutRange(state, range) {
+	const { start, end } = range;
+	const tracks = getRangeTracks(state, range);
+	const clips = [];
+	for (const clip of state.clips) {
+		if (!tracks.includes(clip.track) || clipEnd(clip) <= start || clip.start >= end) {
+			clips.push(clip);
+			continue;
+		}
+		const before = start - clip.start;
+		const after = clipEnd(clip) - end;
+		// Anything left entirely before 0 couldn't be reached again
+		const keepsLeft = before >= MIN_DURATION && start > 0;
+		if (after >= MIN_DURATION) {
+			clips.push(Object.assign({}, clip, { id: keepsLeft ? state.nextId++ : clip.id, start: end, offset: clip.offset + end - clip.start, duration: after }));
+		}
+		if (keepsLeft) {
+			clip.duration = before;
+			clips.push(clip);
+		}
+	}
+	state.clips = clips;
 }
 
 // Finds the smallest move which lines up any edge with any target, or 0 if nothing is close

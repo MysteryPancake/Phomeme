@@ -1,6 +1,6 @@
 // Connects the page to the project
 
-import { addTrack, clipEnd, closeGap, copyClips, findById, findGap, findSnap, getEnd, MIN_DURATION, moveClips, pasteClips, pasteFromElsewhere, placeFiles, moveTrack, removeClips, removeGroup, removeTrack, splitClips, trimEnd, trimStart } from "./Clips.js";
+import { addTrack, clipEnd, closeGap, copyClips, cutRange, findById, findGap, findSnap, getEnd, getRangeClips, MIN_DURATION, moveClips, pasteClips, pasteOnRow, placeFiles, moveTrack, removeClips, removeGroup, removeTrack, splitClips, trimEnd, trimStart } from "./Clips.js";
 import { getDragSpeed } from "./Controls.js";
 import { Docking } from "./Docking.js";
 import { Engine, MASTER } from "./Engine.js";
@@ -13,6 +13,9 @@ import { Meter, MeterGroup } from "./Meter.js";
 import { MissingFiles } from "./MissingFiles.js";
 import { findControl, MixControls } from "./MixControls.js";
 import { Preferences } from "./Preferences.js";
+import { PresetGroups } from "./PresetGroups.js";
+import { checkLink, describeContents, downloadAudio, isFromPreset, isLink } from "./Presets.js";
+import { PresetWindow } from "./PresetWindow.js";
 import { createSession, createState, isUnsaved, Project } from "./Project.js";
 import { createProjectFile, readProjectFile } from "./ProjectFile.js";
 import { ProjectTabs } from "./ProjectTabs.js";
@@ -23,6 +26,7 @@ import { formatTime, parseTime } from "./Time.js";
 import { TimelineInput } from "./TimelineInput.js";
 import { createViewState, TimelineView } from "./TimelineView.js";
 import { TrackHeaders } from "./TrackHeaders.js";
+import { findRecording, getTiersEnd, isTranscript, readTranscript } from "./Transcripts.js";
 import { createWav } from "./Wav.js";
 
 const FILE_TYPE = { description: "Phomeme session", accept: { "application/x-phomeme": [".phomeme"] } };
@@ -30,7 +34,7 @@ const FILE_TYPE = { description: "Phomeme session", accept: { "application/x-pho
 const ZOOM_STEP = 1.5;
 const DEFAULT_LAYOUT = {
 	type: "split", direction: "row", children: [
-		{ type: "tabs", panels: ["files"], active: "files", size: 272 },
+		{ type: "tabs", panels: ["files"], active: "files", size: 320 },
 		{ type: "tabs", panels: ["timeline"], active: "timeline" },
 		{ type: "tabs", panels: ["clip"], active: "clip", size: 250 }
 	]
@@ -217,10 +221,19 @@ class Studio {
 				this.setArea("tracks");
 			}
 		});
+		this.presets = new PresetGroups(() => this.queueFilesUpdate(), (group) => this.finishPreset(group));
+		this.presetWindow = new PresetWindow(getElement("addPreset"), window.localStorage, "phomeme-presets", (chosen) => {
+			for (const { preset, recordings } of chosen) {
+				this.presets.add(preset, recordings, ++lastListed);
+			}
+			this.docking.open("files");
+			this.setStatus(`Downloading ${chosen.map(({ preset }) => preset.name).join(", ")}...`);
+		});
 		this.files = new FileList(getElement("files"), () => this.getEntries(), {
 			open: (ids) => this.openEntries(ids),
+			toggle: (id) => this.presets.toggle(id),
 			startDrag: (ids) => {
-				this.draggedFiles = this.getAudioFiles(ids);
+				this.draggedFiles = this.findPlaceable(ids);
 			},
 			endDrag: () => {
 				this.draggedFiles = [];
@@ -238,7 +251,7 @@ class Studio {
 		this.lastLocated = null; // Lets the browser suggest the folder it was in
 		this.setArea("clips");
 		this.cursor = 0; // Where playback starts
-		this.copied = { tab: null, clips: [], groups: [], tracks: [] };
+		this.copied = { clips: [], rows: [], groups: [] };
 		this.projectTabs = new ProjectTabs(getElement("projectTabs"), {
 			show: (tab) => this.showTab(tab),
 			close: (tab) => this.closeTab(tab),
@@ -264,7 +277,9 @@ class Studio {
 			select: (ids) => this.select(ids),
 			selectGap: (track, time) => this.selectGap(track, time),
 			activateTrack: (id) => this.activateTrack(id),
+			activateRow: (row) => this.activateRow(row),
 			setRange: (range) => this.setRange(range),
+			selectRange: (range) => this.selectRange(range),
 			finishRange: () => this.finishRange(),
 			clearRange: () => this.clearRange(),
 			seek: (time) => this.seek(time),
@@ -289,6 +304,11 @@ class Studio {
 		return this.project.state.clips.filter((clip) => this.view.selection.has(clip.id));
 	}
 
+	// What Cut and Copy affect: the selected clips, or the parts of clips in the range
+	get copyable() {
+		return this.view.isRangeActive ? getRangeClips(this.project.state, this.view.range) : this.selected;
+	}
+
 	setStatus(text, isError = false) {
 		getElement("status").textContent = text;
 		getElement("status").classList.toggle("error", isError);
@@ -305,7 +325,8 @@ class Studio {
 		const gap = this.view.gap;
 		const now = gap && findGap(state, gap.track, (gap.start + gap.end) / 2);
 		if (gap && !(now && now.start === gap.start && now.end === gap.end)) this.view.gap = null;
-		this.headers.update(this.view.activeTrack);
+		if (this.view.blankRow < state.tracks.length) this.view.blankRow = null;
+		this.headers.update(this.view.blankRow === null ? this.view.activeTrack : null);
 		this.listUsedFiles();
 		this.files.update();
 		this.updateClipSettings();
@@ -336,6 +357,7 @@ class Studio {
 
 	select(ids) {
 		this.view.selection = ids;
+		this.view.isRangeSelected = false;
 		this.view.gap = null;
 		if (ids.size > 0) this.setArea("clips");
 		this.updateClipSettings();
@@ -349,10 +371,29 @@ class Studio {
 	}
 
 	activateTrack(id) {
-		if (this.view.activeTrack === id) return;
+		if (this.view.activeTrack === id && this.view.blankRow === null) return;
 		this.view.activeTrack = id;
+		this.view.blankRow = null;
 		this.headers.update(id);
 		this.view.queueDraw();
+	}
+
+	// Where new clips go
+	get activeRow() {
+		const { activeTrack, blankRow } = this.view;
+		return blankRow === null ? Math.max(0, this.project.state.tracks.findIndex((track) => track.id === activeTrack)) : blankRow;
+	}
+
+	// The row can be below the last track
+	activateRow(row) {
+		const track = this.project.state.tracks[row];
+		if (track) {
+			this.activateTrack(track.id);
+		} else {
+			this.view.blankRow = row;
+			this.headers.update(null);
+			this.view.queueDraw();
+		}
 	}
 
 	/* Playing */
@@ -449,18 +490,37 @@ class Studio {
 		this.view.queueDraw();
 	}
 
+	// Also selects the clips it covers, so they can be moved or changed together. Delete, Cut and Copy only affect the range
+	selectRange(range) {
+		this.select(new Set(getRangeClips(this.project.state, range).map((clip) => clip.id)));
+		this.view.isRangeSelected = true;
+		this.setRange(range);
+	}
+
 	finishRange() {
+		this.setArea("clips");
+		const range = this.view.range;
+		if (!range) return; // Deleted while it was being dragged
+		// With no length there's nothing selected, so it only moves the playhead
+		if (range.start === range.end) {
+			this.setRange(null);
+			this.seek(range.start);
+			return;
+		}
+		// The range might have been dragged upwards. Pasting begins on the selected track, so this puts a cut range back
+		this.activateRow(range.top);
 		if (this.isRecording) return;
 		if (this.engine.playing) {
-			this.cursor = this.view.range.start;
+			this.cursor = range.start;
 			this.updatePart();
 		} else {
-			this.seek(this.view.range.start);
+			this.seek(range.start);
 		}
 	}
 
 	clearRange() {
 		if (!this.view.range) return;
+		if (this.view.isRangeActive) this.select(new Set());
 		this.setRange(null);
 		this.updatePart();
 	}
@@ -582,7 +642,13 @@ class Studio {
 			return;
 		}
 		if (this.engine.playing) this.pause();
-		if (this.view.activeTrack === null) this.addTrack();
+		const row = this.activeRow;
+		if (row >= this.project.state.tracks.length) {
+			this.project.change(function(state) {
+				while (state.tracks.length <= row) addTrack(state);
+			});
+		}
+		this.activateRow(row);
 		const range = this.view.range;
 		const isInside = !range || (this.cursor >= range.start && this.cursor < range.end);
 		if (!isInside) this.cursor = range.start;
@@ -687,8 +753,16 @@ class Studio {
 
 	split() {
 		// With nothing selected, split whatever is under the playhead
+		const { selection, range, isRangeActive } = this.view;
 		const clips = this.selected.length > 0 ? this.selected : this.project.state.clips;
 		this.changeAndSelect((state) => splitClips(state, new Set(clips.map((clip) => clip.id)), this.view.playhead));
+		if (!this.input.isDragging) return;
+		// Normally only the right halves are selected, but then splitting again while dragging would miss the rest
+		if (isRangeActive) {
+			this.selectRange(range);
+		} else {
+			this.select(selection.size > 0 ? new Set([...selection, ...this.view.selection]) : selection);
+		}
 	}
 
 	delete() {
@@ -698,6 +772,8 @@ class Studio {
 			this.deleteTrack(this.view.activeTrack);
 		} else if (this.view.gap) {
 			this.deleteGap();
+		} else if (this.view.isRangeActive) {
+			this.deleteRange();
 		} else {
 			this.deleteClips();
 		}
@@ -706,6 +782,12 @@ class Studio {
 	deleteGap() {
 		const gap = this.view.gap;
 		this.project.change((state) => closeGap(state, gap));
+	}
+
+	deleteRange() {
+		const range = this.view.range;
+		this.clearRange();
+		this.project.change((state) => cutRange(state, range));
 	}
 
 	deleteClips() {
@@ -720,17 +802,21 @@ class Studio {
 			if (!(await this.deleteSession(tab))) return;
 		}
 		const files = this.getAudioFiles(ids);
+		const parts = this.presets.parts.filter((part) => (ids.has(part.id) || ids.has(part.group.id)) && !this.findPartFile(part)).length;
 		if (files.length === 0) {
-			if (tabs.length > 0) this.setStatus(`Deleted ${count(tabs.length, "session")}`);
+			this.presets.remove(ids);
+			const deleted = [tabs.length > 0 && count(tabs.length, "session"), parts > 0 && count(parts, "file")].filter(Boolean);
+			if (deleted.length > 0) this.setStatus(`Deleted ${deleted.join(" and ")}`);
 			return;
 		}
 		const audio = new Set(files.map((file) => file.audio));
 		const users = this.sessions.filter((tab) => this.getClipsUsing(tab.session.state, audio).length > 0);
 		if (users.length > 0) {
-			const answer = await this.ask(`Delete ${files.length === 1 ? files[0].name : count(files.length, "file")}? This also deletes clips from ${users.map((tab) => tab.name).join(", ")}.`, [["Delete", "delete"], ["Cancel", "cancel"]]);
+			const answer = await this.ask(`Delete ${files.length + parts === 1 ? files[0].name : count(files.length + parts, "file")}? This also deletes clips from ${users.map((tab) => tab.name).join(", ")}.`, [["Delete", "delete"], ["Cancel", "cancel"]]);
 			if (answer !== "delete") return;
 		}
 		const clips = files.reduce((total, file) => total + this.countClips(file.audio), 0);
+		this.presets.remove(ids);
 		this.audioFiles = this.audioFiles.filter((file) => !audio.has(file.audio));
 		for (const tab of this.sessions) {
 			const groups = tab.session.state.groups.filter((group) => audio.has(group.audio));
@@ -738,7 +824,7 @@ class Studio {
 		}
 		this.releaseAudio(audio);
 		this.update();
-		this.setStatus(`Deleted ${count(files.length, "file")}${clips > 0 ? ` and ${count(clips, "clip")}` : ""}`);
+		this.setStatus(`Deleted ${count(files.length + parts, "file")}${clips > 0 ? ` and ${count(clips, "clip")}` : ""}`);
 	}
 
 	deleteTrack(id) {
@@ -795,18 +881,25 @@ class Studio {
 	}
 
 	copy() {
-		if (this.selected.length > 0) this.copied = { tab: this.tab, ...copyClips(this.project.state, this.selected) };
+		const clips = this.copyable;
+		if (clips.length > 0) this.copied = copyClips(this.project.state, clips, this.view.isRangeActive ? this.view.range.top : null);
 	}
 
 	cut() {
 		this.copy();
-		this.deleteClips();
+		if (this.view.isRangeActive) {
+			this.deleteRange();
+		} else {
+			this.deleteClips();
+		}
 	}
 
 	paste() {
-		const { tab, clips } = this.copied;
 		const time = this.view.playhead;
-		this.changeAndSelect((state) => tab === this.tab ? pasteClips(state, clips, time) : pasteFromElsewhere(state, this.copied, time));
+		const row = this.activeRow;
+		this.changeAndSelect((state) => pasteOnRow(state, this.copied, time, row));
+		// It might have been blank until now
+		this.activateRow(row);
 	}
 
 	duplicate() {
@@ -834,8 +927,11 @@ class Studio {
 		});
 	}
 
-	// The place is where to put them on the timeline, or null to only add them to the Files panel
-	async importFiles(blobs, place = null) {
+	// Audio is added to the Files panel, and transcripts are attached to the audio with the same name.
+	// The place is where to put audio on the timeline, or null to only list it
+	async importFiles(files, place = null) {
+		const transcripts = files.filter((file) => isTranscript(file.name));
+		const blobs = files.filter((file) => !transcripts.includes(file));
 		const tab = this.tab;
 		const added = [];
 		const failed = [];
@@ -858,11 +954,87 @@ class Studio {
 				this.update();
 			}
 		}
-		if (failed.length > 0) {
-			this.setStatus(`Couldn't read ${failed.join(", ")}. The browser doesn't recognise it as audio`, true);
-		} else {
-			this.setStatus(`Imported ${added.map((file) => file.name).join(", ")}`);
+		const problems = failed.length > 0 ? [`Couldn't read ${failed.join(", ")}. The browser doesn't recognise it as audio`] : [];
+		const attached = [];
+		const unmatched = [];
+		for (const blob of transcripts) {
+			// Files imported together belong together, even if others have the same name
+			const file = findRecording(blob.name, added) || findRecording(blob.name, this.audioFiles);
+			if (!file) {
+				unmatched.push(blob.name);
+				continue;
+			}
+			try {
+				await this.attachTranscript(file, blob);
+				attached.push(blob.name);
+			} catch (error) {
+				problems.push(`Couldn't use ${blob.name}: ${error.message}`);
+			}
 		}
+		if (unmatched.length > 0) problems.push(`Couldn't tell which recording ${unmatched.join(", ")} ${unmatched.length === 1 ? "is" : "are"} for. Right click a recording to choose its transcript`);
+		if (problems.length > 0) {
+			this.setStatus(problems.join(". "), true);
+		} else {
+			this.setStatus(`Imported ${[...added.map((file) => file.name), ...attached].join(", ")}`);
+		}
+	}
+
+	/* Transcripts. They belong to the audio, so every session shares them, and attaching one isn't an edit to undo */
+
+	// Replaces any it already had. Throws if it can't be used
+	async attachTranscript(file, blob) {
+		const tiers = await readTranscript(blob.name, blob);
+		if (!this.audioFiles.includes(file)) throw new Error("its recording was deleted");
+		if (this.isTooLong(tiers, file)) throw new Error(`it's longer than ${file.name}`);
+		this.setTranscript(file.audio, tiers);
+	}
+
+	// Aligners can disagree slightly about where the audio ends
+	isTooLong(tiers, file) {
+		return getTiersEnd(tiers) > file.duration + 1;
+	}
+
+	setTranscript(audio, tiers) {
+		this.library.get(audio).tiers = tiers;
+		this.markUnsaved(audio);
+		this.update();
+	}
+
+	// For attaching one to a chosen recording, whatever it's called
+	async useTranscript(audio, blob) {
+		const file = this.audioFiles.find((file) => file.audio === audio);
+		try {
+			await this.attachTranscript(file, blob);
+			this.setStatus(`Attached ${blob.name} to ${file.name}`);
+		} catch (error) {
+			this.setStatus(`Couldn't use ${blob.name}: ${error.message}`, true);
+		}
+	}
+
+	async chooseTranscript(audio) {
+		const [blob] = await this.pickWith("transcriptFile");
+		await this.useTranscript(audio, blob);
+	}
+
+	getTranscriptItems(audio) {
+		const hasTranscript = this.library.get(audio).tiers.length > 0;
+		return [
+			{ label: hasTranscript ? "Replace transcript..." : "Import transcript...", action: () => this.chooseTranscript(audio) },
+			...(hasTranscript ? [{ label: "Remove transcript", action: () => this.setTranscript(audio, []) }] : [])
+		];
+	}
+
+	// Which audio the mouse is over, in the Files panel or on the timeline
+	findAudio(e) {
+		if (getElement("filesPanel").contains(e.target)) {
+			const id = this.files.getId(e.target);
+			const [file] = this.presets.find(id) ? [] : this.getAudioFiles([id]);
+			return file ? file.audio : null;
+		}
+		if (!getElement("lanesWindow").contains(e.target)) return null;
+		const box = getElement("lanes").getBoundingClientRect();
+		const hit = this.view.findClip(e.clientX - box.left, e.clientY - box.top);
+		return hit ? findById(this.project.state.groups, hit.clip.group).audio : null;
 	}
 
 	place(files, row, time) {
@@ -874,8 +1046,7 @@ class Studio {
 	}
 
 	placeAtPlayhead(files) {
-		const row = this.project.state.tracks.findIndex((track) => track.id === this.view.activeTrack);
-		this.place(files, Math.max(0, row), this.view.playhead);
+		this.place(files, this.activeRow, this.view.playhead);
 	}
 
 	/* The Files panel, which every session shares */
@@ -888,32 +1059,103 @@ class Studio {
 			const audio = audioOf.get(clip.group);
 			uses.set(audio, (uses.get(audio) || 0) + 1);
 		}
+		const describeFile = ({ name, audio }) => {
+			const { buffer, isUnsaved, tiers } = this.library.get(audio);
+			const channels = buffer ? buffer.numberOfChannels : 0;
+			return {
+				name: name, isMissing: !buffer, clips: uses.get(audio), isUnsaved: isUnsaved, isShown: false,
+				contents: buffer ? describeContents({ transcript: tiers.length > 0, audio: true }) : "Missing",
+				details: ["The file is missing", "Mono", "Stereo"][channels] || `${channels} channels`
+			};
+		};
+		const inFolders = new Set();
+		const folders = this.presets.groups.map((group) => {
+			const parts = group.parts.map((part) => {
+				const file = this.findPartFile(part);
+				if (file) inFolders.add(file);
+				return { ...(file ? describeFile(file) : this.describePart(part)), id: part.id, type: "part", name: part.recording.name };
+			});
+			const finished = group.parts.filter((part) => ["ready", "failed"].includes(part.state)).length;
+			const inside = { transcript: group.parts.some((part) => part.tiers.length > 0), audio: group.parts.some((part) => part.blob) };
+			const folder = {
+				id: group.id, type: "folder", name: group.name, isOpen: group.isOpen, isMissing: false, isUnsaved: false, isShown: false,
+				contents: finished < group.parts.length ? `${finished} of ${group.parts.length}` : describeContents(inside) || "Failed",
+				clips: parts.reduce((total, part) => total + (part.clips || 0), 0)
+			};
+			return { order: group.order, rows: group.isOpen ? [folder, ...parts] : [folder] };
+		});
 		return [
-			...this.sessions.map((tab) => ({ id: tab.id, order: tab.order, name: `${tab.name}.phomeme`, isSession: true, isMissing: false, clips: tab.session.state.clips.length, isUnsaved: isUnsaved(tab.session), isShown: tab === this.tab })),
-			...this.audioFiles.map(({ order, name, audio }) => {
-				const { buffer, isUnsaved } = this.library.get(audio);
-				return { id: audio, order: order, name: name, isSession: false, isMissing: !buffer, channels: buffer ? buffer.numberOfChannels : 0, clips: uses.get(audio), isUnsaved: isUnsaved, isShown: false };
-			})
-		].sort((a, b) => a.order - b.order);
+			...this.sessions.map((tab) => ({ order: tab.order, rows: [{ id: tab.id, type: "session", name: `${tab.name}.phomeme`, isMissing: false, clips: tab.session.state.clips.length, isUnsaved: isUnsaved(tab.session), isShown: tab === this.tab }] })),
+			...this.audioFiles.filter((file) => !inFolders.has(file)).map((file) => ({ order: file.order, rows: [{ ...describeFile(file), id: file.audio, type: "audio" }] })),
+			...folders
+		].sort((a, b) => a.order - b.order).flatMap(({ rows }) => rows);
 	}
 
-	// Puts them together before whatever is at this row, in the order they were already in
+	// For a recording from a preset which hasn't been used yet
+	describePart({ state, progress, tiers, blob, problem }) {
+		const contents = { waiting: "Waiting", downloading: `${Math.floor(progress * 100)}%`, ready: describeContents({ transcript: tiers.length > 0, audio: blob }), failed: "Failed" }[state];
+		return { contents: contents, details: problem && `Problem: ${problem}`, isMissing: state === "failed", clips: 0, isUnsaved: false, isShown: false };
+	}
+
+	// Downloads report their progress constantly
+	queueFilesUpdate() {
+		if (this.isFilesQueued) return;
+		this.isFilesQueued = true;
+		setTimeout(() => {
+			this.isFilesQueued = false;
+			this.files.update();
+		}, 60);
+	}
+
+	// Puts them together before whatever is at this row, in the order they were already in. Recordings can't leave their folder
 	moveEntries(ids, index) {
-		const before = this.getEntries().map((entry) => entry.id);
+		const entries = this.getEntries();
+		const next = entries.slice(index).find((entry) => entry.type !== "part");
+		const before = entries.filter((entry) => entry.type !== "part").map((entry) => entry.id);
+		const row = next ? before.indexOf(next.id) : before.length;
 		const isMoving = (id) => ids.includes(id);
-		const order = [...before.slice(0, index).filter((id) => !isMoving(id)), ...before.filter(isMoving), ...before.slice(index).filter((id) => !isMoving(id))];
-		for (const tab of this.sessions) {
-			tab.order = order.indexOf(tab.id) + 1;
+		const order = [...before.slice(0, row).filter((id) => !isMoving(id)), ...before.filter(isMoving), ...before.slice(row).filter((id) => !isMoving(id))];
+		for (const item of [...this.sessions, ...this.presets.groups]) {
+			item.order = order.indexOf(item.id) + 1;
 		}
 		for (const file of this.audioFiles) {
-			file.order = order.indexOf(file.audio) + 1;
+			if (order.includes(file.audio)) file.order = order.indexOf(file.audio) + 1;
 		}
 		this.files.update();
 	}
 
+	// The audio for some rows, including everything inside folders. Recordings from presets have none until they're used
 	getAudioFiles(ids) {
 		const wanted = new Set(ids);
-		return this.audioFiles.filter((file) => wanted.has(file.audio));
+		const parts = this.presets.parts.filter((part) => wanted.has(part.id) || wanted.has(part.group.id)).map((part) => this.findPartFile(part));
+		return this.audioFiles.filter((file) => wanted.has(file.audio) || parts.includes(file));
+	}
+
+	// Rows which can go on the timeline, as { file } or { part }, with a duration if it's known. Folders are left out, as they
+	// could add hundreds of tracks
+	findPlaceable(ids) {
+		return this.getEntries().filter((entry) => ids.includes(entry.id)).map(({ id }) => {
+			const part = this.presets.findPart(id);
+			const file = part ? this.findPartFile(part) : this.audioFiles.find((file) => file.audio === id);
+			if (file && !(part && part.blob && this.library.isMissing(file.audio))) return { file: file, duration: file.duration };
+			return part && { part: part, duration: getTiersEnd(part.tiers) || null };
+		}).filter(Boolean);
+	}
+
+	// Returns their files, decoding any which haven't been used yet
+	async loadPlaceable(items) {
+		const files = [];
+		for (const { file, part } of items) {
+			const loaded = file || await this.usePart(part);
+			if (loaded) files.push(loaded);
+		}
+		return files;
+	}
+
+	async placeEntries(ids) {
+		const tab = this.tab;
+		const files = await this.loadPlaceable(this.findPlaceable(ids));
+		if (this.hasSession && tab === this.tab) this.placeAtPlayhead(files);
 	}
 
 	getClipsUsing(state, audio) {
@@ -926,11 +1168,14 @@ class Studio {
 		return this.sessions.reduce((total, tab) => total + this.getClipsUsing(tab.session.state, new Set([audio])).length, 0);
 	}
 
-	// Sessions open in a tab, and audio goes on the timeline
+	// Sessions open in a tab, folders open or close, and audio goes on the timeline
 	openEntries(ids) {
 		const tab = this.sessions.find((tab) => ids.includes(tab.id));
 		if (tab) this.openTab(tab);
-		if (this.hasSession) this.placeAtPlayhead(this.getAudioFiles(ids));
+		for (const group of this.presets.groups) {
+			if (ids.includes(group.id)) this.presets.toggle(group.id);
+		}
+		if (this.hasSession) this.placeEntries(ids);
 	}
 
 	addAudioFile(name, audio) {
@@ -979,6 +1224,84 @@ class Studio {
 		this.audioFiles.find((file) => file.audio === audio).name = name;
 	}
 
+	/* Files from presets. Their path is their link, so sessions can download them again */
+
+	findPartFile(part) {
+		const { audio } = part.recording;
+		return audio ? this.audioFiles.find((file) => this.library.get(file.audio).path === audio) : undefined;
+	}
+
+	// Decodes a recording from a preset the first time it's needed. Returns its file, or null if it can't be used
+	usePart(part) {
+		if (!part.use) {
+			part.use = this.decodePart(part).finally(() => {
+				part.use = null;
+			});
+		}
+		return part.use;
+	}
+
+	async decodePart(part) {
+		const { name, audio } = part.recording;
+		if (part.state !== "ready" || !part.blob) {
+			this.setStatus(part.state === "failed" ? `${name} couldn't be downloaded: ${part.problem}` : part.state === "ready" ? `${name} has no audio` : `${name} is still downloading`, true);
+			return null;
+		}
+		this.setStatus(`Loading ${name}...`);
+		try {
+			const file = await this.loadAudio(getFileName(audio), part.blob);
+			const item = this.library.get(file.audio);
+			item.path = audio;
+			let problem = null;
+			// It might have been missing, in a session which had its own transcript
+			if (item.tiers.length === 0 && part.tiers.length > 0) {
+				if (this.isTooLong(part.tiers, file)) {
+					problem = `The transcript for ${name} is longer than its audio, so it wasn't used`;
+				} else {
+					this.setTranscript(file.audio, part.tiers);
+				}
+			}
+			this.update();
+			this.setStatus(problem || `Loaded ${name}`, Boolean(problem));
+			return file;
+		} catch (error) {
+			Object.assign(part, { state: "failed", problem: "the browser doesn't recognise it as audio" });
+			this.files.update();
+			this.setStatus(`Couldn't load ${name}: ${part.problem}`, true);
+			return null;
+		}
+	}
+
+	finishPreset(group) {
+		const failed = group.parts.filter((part) => part.state === "failed").length;
+		const incomplete = group.parts.filter((part) => part.state === "ready" && part.problem).length;
+		const problems = [failed > 0 && `${count(failed, "recording")} failed`, incomplete > 0 && `${count(incomplete, "transcript")} couldn't be used`].filter(Boolean);
+		this.setStatus(`Downloaded ${group.name}${problems.length > 0 ? `, but ${problems.join(" and ")}` : ""}`, problems.length > 0);
+	}
+
+	// Sessions can come from anyone, so it asks before using any site which isn't from a preset in the list
+	async downloadMissing(files, name) {
+		const isMissing = (file) => this.getMissing().includes(file);
+		const online = files.filter((file) => isMissing(file) && isLink(this.library.get(file.audio).path)).map((file) => ({ file: file, link: checkLink(this.library.get(file.audio).path) }));
+		await this.presetWindow.ready;
+		const strange = online.filter(({ link }) => !isFromPreset(link, this.presetWindow.presets));
+		if (strange.length > 0) {
+			const hosts = [...new Set(strange.map(({ link }) => new URL(link).host))];
+			const answer = await this.ask(`${name} uses ${count(strange.length, "recording")} from ${hosts.slice(0, 5).join(", ")}${hosts.length > 5 ? ` and ${count(hosts.length - 5, "other site")}` : ""}. Download ${strange.length === 1 ? "it" : "them"}?`, [["Download", "download"], ["Not now", "cancel"]]);
+			if (answer !== "download") online.splice(0, online.length, ...online.filter((item) => !strange.includes(item)));
+		}
+		for (const { file, link } of online) {
+			this.setStatus(`Downloading ${file.name}...`);
+			try {
+				const blob = await downloadAudio(link);
+				const buffer = await this.library.decode(blob);
+				if (isMissing(file) && isSameLength(buffer.duration, file.duration)) this.fillAudio(file, link, blob, buffer);
+			} catch (error) {
+				// It stays missing, so the window lists it
+			}
+		}
+	}
+
 	/* Missing files. Sessions only refer to their audio, and browsers can't open a file from its path */
 
 	getMissing() {
@@ -992,14 +1315,18 @@ class Studio {
 		file.duration = buffer.duration;
 		if (isDifferent) {
 			this.renameAudio(file.audio, getFileName(path));
-			// Their files still describe the old one
-			for (const tab of this.sessions) {
-				if (this.getClipsUsing(tab.session.state, new Set([file.audio])).length > 0) tab.session.saved = null;
-			}
+			this.markUnsaved(file.audio);
 		}
 		this.view.overviewChanged = true;
 		this.view.queueDraw();
 		this.update();
+	}
+
+	// For when something about the audio changes, as the files of sessions which use it still describe the old one
+	markUnsaved(audio) {
+		for (const tab of this.sessions) {
+			if (this.getClipsUsing(tab.session.state, new Set([audio])).length > 0) tab.session.saved = null;
+		}
 	}
 
 	async showMissing() {
@@ -1285,15 +1612,26 @@ class Studio {
 			const { state, audio } = await readProjectFile(file);
 			// The library has its own IDs. Audio which is already in the Files panel is shared
 			const files = new Map();
-			for (const [id, { path, duration }] of audio) {
+			const different = []; // Which already have another transcript
+			let isChanged = false;
+			for (const [id, { path, duration, tiers }] of audio) {
 				const taken = [...files.values()];
 				const loaded = this.audioFiles.find((file) => !taken.includes(file) && isSameName(this.library.get(file.audio).path, path) && isSameLength(file.duration, duration));
-				files.set(id, loaded || this.addAudioFile(getFileName(path), this.library.addMissing(path, duration)));
+				const used = loaded || this.addAudioFile(getFileName(path), this.library.addMissing(path, duration));
+				files.set(id, used);
+				const item = this.library.get(used.audio);
+				if (item.tiers.length === 0 && tiers.length > 0) {
+					this.setTranscript(used.audio, tiers);
+				} else if (JSON.stringify(item.tiers) !== JSON.stringify(tiers)) {
+					isChanged = true;
+					if (tiers.length > 0) different.push(used.name);
+				}
 			}
 			for (const group of state.groups) {
 				group.audio = files.get(group.audio).audio;
 			}
 			const tab = createTab(state, file.name.replace(/\.phomeme$/, ""), handle);
+			if (isChanged) tab.session.saved = null;
 			this.openTab(tab);
 			if (this.getMissing().length > 0) {
 				await this.folders.searchAllowed(async (files) => {
@@ -1302,7 +1640,8 @@ class Studio {
 				});
 				await this.updateLocked();
 			}
-			this.setStatus(`Opened ${file.name}`);
+			await this.downloadMissing([...files.values()], tab.name);
+			this.setStatus(`Opened ${file.name}${different.length > 0 ? `. It had another transcript for ${different.join(", ")}, but the one already loaded was kept` : ""}`);
 			const missing = [...files.values()].filter((file) => this.getMissing().includes(file)).length;
 			if (missing > 0) this.missing.show(`${tab.name} uses ${missing === 1 ? "a file which isn't" : `${missing} files which aren't`} loaded. Locate one, or choose a folder to look for them all.`);
 		} catch (error) {
@@ -1537,11 +1876,34 @@ class Studio {
 		// Holding these down shouldn't do them over and over
 		const once = ["playStop", "playPause", "record", "loop", "snap", "centrePlayhead", "new", "open", "save", "close", "import", "preferences", "addTrack"];
 		const withoutSession = ["new", "open", "import", "preferences", "delete", "selectAll", "snap", "centrePlayhead"];
+		// These edit the project, so a drag has to make way for them
+		const edits = ["cut", "paste", "duplicate", "delete", "selectAll", "addTrack", "split", "moveStart", "moveEnd", "trimStart", "trimEnd"];
+		// These can't happen while dragging, as they open windows, switch sessions or wait for something
+		const notDragging = ["record", "new", "open", "save", "close", "nextProject", "previousProject", "import", "preferences"];
+		const runWhileDragging = (command) => {
+			const { input } = this;
+			if (notDragging.includes(command)) return;
+			// Undoing part of a drag would be done again by the next movement
+			if (["undo", "redo"].includes(command) && (this.project.isChanging || input.isEditing)) return;
+			// Deleting files can ask a question
+			if (["delete", "selectAll"].includes(command) && this.area === "files") return;
+			if (edits.includes(command)) {
+				// Sliders and other controls can't be interrupted
+				if (!this.project.isChanging || input.isEditing) input.interrupt(actions[command]);
+			} else if (input.rulerDrag && ["playStop", "playPause"].includes(command)) {
+				// It's silent while the playhead is held, so this decides what happens afterwards
+				this.wasPlaying = !this.wasPlaying;
+			} else {
+				actions[command]();
+				// The mouse is over a different time now
+				if (input.drag && ["zoomIn", "zoomOut", "fit"].includes(command)) input.apply();
+			}
+		};
 		window.addEventListener("keydown", (e) => {
 			if (document.querySelector("dialog[open]")) return;
 			if (e.key === "Escape") {
 				// Escape cancels dragging first, and otherwise clears the range and gap
-				if (!e.defaultPrevented && !this.input.isDragging && !this.project.isChanging && !this.headers.drag && !isTyping(e.target)) {
+				if (!e.defaultPrevented && !this.input.isDragging && !this.project.isChanging && !this.headers.drag && !this.headers.resizing && !isTyping(e.target)) {
 					this.clearRange();
 					this.view.gap = null;
 					this.view.queueDraw();
@@ -1561,10 +1923,13 @@ class Studio {
 			if ((keys === "Space" || keys === "Enter") && e.target.matches("button:focus-visible")) return;
 			if (e.target.matches("input[type=range]") && ["Home", "End", "Up", "Down", "Left", "Right", "PageUp", "PageDown"].includes(keys)) return;
 			e.preventDefault();
-			// Finish or cancel dragging before doing anything else
-			if (this.input.isDragging || this.project.isChanging) return;
 			if (!this.hasSession && !withoutSession.includes(command)) return;
-			if (!e.repeat || !once.includes(command)) actions[command]();
+			if (e.repeat && once.includes(command)) return;
+			if (this.input.isDragging || this.project.isChanging) {
+				runWhileDragging(command);
+			} else {
+				actions[command]();
+			}
 		});
 	}
 
@@ -1589,6 +1954,7 @@ class Studio {
 			overview: () => [{ label: "Fit to window", action: () => this.view.showAll() }],
 			headers: (e) => this.getTrackMenu(e),
 			filesPanel: (e) => this.getFilesMenu(e),
+			addPreset: (e) => this.presetWindow.getMenuItems(e.target),
 			projects: (e) => this.getProjectMenu(e)
 		};
 		window.addEventListener("contextmenu", (e) => {
@@ -1606,7 +1972,8 @@ class Studio {
 				return;
 			}
 			const id = Object.keys(menus).find((id) => getElement(id).contains(e.target));
-			if (id) showMenu(e.clientX, e.clientY, menus[id](e));
+			const items = id ? menus[id](e) : [];
+			if (items.length > 0) showMenu(e.clientX, e.clientY, items);
 		});
 	}
 
@@ -1617,7 +1984,8 @@ class Studio {
 			{ label: "Save", shortcut: this.shortcuts.getFirst("save"), disabled: !this.hasSession, action: () => this.save() },
 			{ label: "Close", shortcut: this.shortcuts.getFirst("close"), disabled: !this.hasSession, action: () => this.closeTab(this.tab) },
 			null,
-			{ label: "Import audio...", action: () => this.chooseAudio() },
+			{ label: "Import...", action: () => this.chooseAudio() },
+			{ label: "Add preset...", action: () => this.presetWindow.show() },
 			{ label: "Missing files...", disabled: this.getMissing().length === 0, action: () => this.showMissing() }
 		];
 	}
@@ -1638,13 +2006,14 @@ class Studio {
 
 	getEditMenu() {
 		const noClips = this.selected.length === 0;
-		const canDelete = { files: this.files.selection.size > 0, tracks: this.view.activeTrack !== null, clips: !noClips || this.view.gap !== null }[this.area];
+		const canCopy = this.copyable.length > 0;
+		const canDelete = { files: this.files.selection.size > 0, tracks: this.view.activeTrack !== null, clips: !noClips || this.view.gap !== null || this.view.isRangeActive }[this.area];
 		return [
 			{ label: "Undo", shortcut: this.shortcuts.getFirst("undo"), disabled: this.project.undoStack.length === 0, action: () => this.undo() },
 			{ label: "Redo", shortcut: this.shortcuts.getFirst("redo"), disabled: this.project.redoStack.length === 0, action: () => this.redo() },
 			null,
-			{ label: "Cut", shortcut: this.shortcuts.getFirst("cut"), disabled: noClips, action: () => this.cut() },
-			{ label: "Copy", shortcut: this.shortcuts.getFirst("copy"), disabled: noClips, action: () => this.copy() },
+			{ label: "Cut", shortcut: this.shortcuts.getFirst("cut"), disabled: !canCopy, action: () => this.cut() },
+			{ label: "Copy", shortcut: this.shortcuts.getFirst("copy"), disabled: !canCopy, action: () => this.copy() },
 			{ label: "Paste at playhead", shortcut: this.shortcuts.getFirst("paste"), disabled: !this.hasSession || this.copied.clips.length === 0, action: () => this.paste() },
 			{ label: "Duplicate", shortcut: this.shortcuts.getFirst("duplicate"), disabled: noClips, action: () => this.duplicate() },
 			{ label: "Delete", shortcut: this.shortcuts.getFirst("delete"), disabled: !canDelete, action: () => this.delete() },
@@ -1672,8 +2041,22 @@ class Studio {
 		const box = getElement("lanes").getBoundingClientRect();
 		const hit = this.view.findClip(e.clientX - box.left, e.clientY - box.top);
 		const track = this.project.state.tracks[this.view.toRow(e.clientY - box.top)];
-		if (track) this.activateTrack(track.id);
+		this.activateRow(this.view.toRow(e.clientY - box.top));
 		const paste = { label: "Paste at playhead", shortcut: this.shortcuts.getFirst("paste"), disabled: this.copied.clips.length === 0, action: () => this.paste() };
+		if (this.view.isInRange(e.clientX - box.left, e.clientY - box.top)) {
+			this.selectRange(this.view.range);
+			this.setArea("clips");
+			const isEmpty = this.copyable.length === 0;
+			return [
+				{ label: "Cut", shortcut: this.shortcuts.getFirst("cut"), disabled: isEmpty, action: () => this.cut() },
+				{ label: "Copy", shortcut: this.shortcuts.getFirst("copy"), disabled: isEmpty, action: () => this.copy() },
+				paste,
+				null,
+				{ label: "Loop", shortcut: this.shortcuts.getFirst("loop"), checked: this.view.isLooping, action: () => this.toggleLoop() },
+				{ label: "Clear range", action: () => this.clearRange() },
+				{ label: "Delete range", shortcut: this.shortcuts.getFirst("delete"), action: () => this.deleteRange() }
+			];
+		}
 		if (!hit) {
 			const place = this.getPlace(e);
 			this.select(new Set());
@@ -1687,7 +2070,7 @@ class Studio {
 				} },
 				null,
 				{ label: "Add track", action: () => this.addTrack() },
-				{ label: "Import audio...", action: () => this.chooseAudio(place) },
+				{ label: "Import...", action: () => this.chooseAudio(place) },
 				null,
 				{ label: "Fit to window", action: () => this.view.showAll() }
 			];
@@ -1707,6 +2090,8 @@ class Studio {
 			{ label: "Split at playhead", shortcut: this.shortcuts.getFirst("split"), disabled: !isInside, action: () => this.split() },
 			{ label: "Trim start to playhead", shortcut: this.shortcuts.getFirst("trimStart"), disabled: !isInside, action: () => this.trimToPlayhead(true) },
 			{ label: "Trim end to playhead", shortcut: this.shortcuts.getFirst("trimEnd"), disabled: !isInside, action: () => this.trimToPlayhead(false) },
+			null,
+			...this.getTranscriptItems(audio),
 			null,
 			{ label: "Show clip settings", disabled: this.docking.isVisible("clip"), action: () => this.docking.open("clip") },
 			{ label: "Delete", shortcut: this.shortcuts.getFirst("delete"), action: () => this.deleteClips() }
@@ -1747,6 +2132,7 @@ class Studio {
 			null,
 			{ label: "Reset volume", disabled: tracks[row].volume === 0, action: () => this.changeTrack(id, (track) => { track.volume = 0; }) },
 			{ label: "Reset panning", disabled: tracks[row].pan === 0, action: () => this.changeTrack(id, (track) => { track.pan = 0; }) },
+			{ label: "Reset height", disabled: tracks[row].height === undefined, action: () => this.headers.resetHeight(id) },
 			null,
 			add,
 			{ label: "Delete track", action: () => this.deleteTrack(id) }
@@ -1756,7 +2142,8 @@ class Studio {
 	getFilesMenu(e) {
 		const id = this.files.getId(e.target);
 		const general = [
-			{ label: "Import audio...", action: () => this.chooseAudio() },
+			{ label: "Import...", action: () => this.chooseAudio() },
+			{ label: "Add preset...", action: () => this.presetWindow.show() },
 			{ label: "Select all", shortcut: this.shortcuts.getFirst("selectAll"), action: () => this.files.selectAll() }
 		];
 		if (id === null) return general;
@@ -1775,13 +2162,27 @@ class Studio {
 				...end
 			];
 		}
-		const clips = this.getClipsUsing(this.project.state, ids);
-		const recordings = this.getAudioFiles(ids).filter((file) => this.library.get(file.audio).isUnsaved);
+		if (this.presets.find(id)) {
+			const group = this.presets.find(id);
+			return [
+				{ label: group.isOpen ? "Close" : "Open", shortcut: "Enter", action: () => this.presets.toggle(id) },
+				...(group.parts.some((part) => part.state === "failed") ? [{ label: "Retry failed downloads", action: () => this.presets.retry(group.parts) }] : []),
+				...end
+			];
+		}
+		const files = this.getAudioFiles(ids);
+		const clips = this.getClipsUsing(this.project.state, new Set(files.map((file) => file.audio)));
+		const recordings = files.filter((file) => this.library.get(file.audio).isUnsaved);
+		const part = this.presets.findPart(id);
+		const [file] = this.getAudioFiles([id]);
+		const isFailed = Boolean(part) && part.state === "failed";
 		return [
-			...(this.library.isMissing(id) ? [{ label: "Locate file...", action: () => this.locate(id) }, null] : []),
+			...(file && this.library.isMissing(file.audio) ? [{ label: "Locate file...", action: () => this.locate(file.audio) }, null] : []),
 			...(recordings.length > 0 ? [{ label: "Save recording...", action: () => this.saveRecordings(recordings) }, null] : []),
-			{ label: "Add at playhead", shortcut: "Enter", disabled: !this.hasSession, action: () => this.placeAtPlayhead(this.getAudioFiles(ids)) },
+			...(isFailed ? [{ label: "Retry download", action: () => this.presets.retry(this.presets.parts.filter((part) => ids.has(part.id))) }, null] : []),
+			{ label: "Add at playhead", shortcut: "Enter", disabled: !this.hasSession || (!file && !(part.state === "ready" && part.blob)), action: () => this.placeEntries([...ids]) },
 			{ label: "Select its clips", disabled: clips.length === 0, action: () => this.select(new Set(clips.map((clip) => clip.id))) },
+			...(ids.size === 1 && file ? [null, ...this.getTranscriptItems(file.audio)] : []),
 			...end
 		];
 	}
@@ -1810,7 +2211,7 @@ class Studio {
 			if (!e.defaultPrevented) e.dataTransfer.dropEffect = "copy"; // The Files panel has already chosen when reordering
 			e.preventDefault();
 			// The length of a file isn't known until it's imported
-			const durations = hasFiles ? [2 * this.view.zoom] : this.draggedFiles.map((file) => file.duration);
+			const durations = hasFiles ? [2 * this.view.zoom] : this.draggedFiles.map(({ duration }) => duration || 2 * this.view.zoom);
 			const place = this.getPlace(e);
 			this.setPreview(lanes.contains(e.target) ? durations.map((duration, i) => ({ row: place.row + i, start: place.start, duration: duration })) : []);
 		});
@@ -1823,6 +2224,12 @@ class Studio {
 			e.preventDefault();
 			this.setPreview([]);
 			const place = lanes.contains(e.target) ? this.getPlace(e) : null;
+			// One transcript dropped onto a recording is for that one, whatever it's called
+			const audio = files.length === 1 && isTranscript(files[0].name) ? this.findAudio(e) : null;
+			if (audio) {
+				await this.useTranscript(audio, files[0]);
+				return;
+			}
 			const projects = files.filter((file) => file.name.endsWith(".phomeme"));
 			if (projects.length > 0) {
 				// Audio goes first, so the sessions can find it
@@ -1836,7 +2243,9 @@ class Studio {
 			if (files.length > 0) {
 				await this.importFiles(files, place);
 			} else if (place) {
-				this.place(this.draggedFiles, place.row, place.start);
+				const tab = this.tab;
+				const loaded = await this.loadPlaceable(this.draggedFiles);
+				if (tab === this.tab) this.place(loaded, place.row, place.start);
 			}
 		});
 	}
