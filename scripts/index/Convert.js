@@ -83,10 +83,15 @@ const convert = (function() {
 			} else if (line.endsWith("\"IntervalTier\"")) {
 				intervals++;
 				prev = undefined;
-				for (let i = 0; i < 3; i++) {
+				const name = lines.shift().split("=").pop().trim().slice(1, -1);
+				for (let i = 0; i < 2; i++) {
 					lines.shift();
 				}
-				const count = parseInt(lines.shift().split("=").pop());
+				let count = parseInt(lines.shift().split("=").pop());
+				// WebMAUS adds a tier with the pronunciation of each word, don't read these as words
+				if (name === "KAN") {
+					count = 0;
+				}
 				for (let j = 0; j < count; j++) {
 					let xmin = lines.shift();
 					if (xmin.match(/\[[0-9]+\]:/)) {
