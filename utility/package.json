@@ -11,7 +11,7 @@
   "license": "MIT",
   "dependencies": {
     "@soundtouchjs/audio-worklet": "^0.1.5",
-    "cmake-js": "^4.0.0",
+    "cmake-js": "^9.0.0",
     "node-wav": "0.0.2",
     "pitchfinder": "^2.0.9",
     "pkg-config": "^1.1.1",
