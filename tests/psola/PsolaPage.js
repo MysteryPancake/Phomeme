@@ -1,7 +1,9 @@
 import { Psola, windowNames } from "../../scripts/psola/Psola.js";
 import { detectionDefaults, methods } from "../../scripts/psola/Detection.js";
 import { interpolations } from "../../scripts/psola/Resample.js";
-import { Overview } from "./Overview.js";
+import { fillSlider } from "../../scripts/studio/Controls.js";
+import { formatTime, parseTime } from "../../scripts/studio/Time.js";
+import { Overview } from "../../scripts/studio/Overview.js";
 import { Player } from "./Player.js";
 import { LABEL_WIDTH, RULER_HEIGHT, WaveView } from "./WaveView.js";
 import { largestDifference, runChecks } from "./Checks.js";
@@ -29,6 +31,17 @@ function fillGroups(select, options) {
 		}
 		select.append(group);
 	}
+}
+
+function createOverviewClip(samples, start, row, view) {
+	return { start: start, length: samples.length, row: row, color: view.color, background: view.background, getPeak: function(from, to) {
+		const step = Math.max(1, Math.floor((to - from) * samples.length / 200));
+		let peak = 0;
+		for (let i = Math.floor(from * samples.length); i < to * samples.length; i += step) {
+			peak = Math.max(peak, Math.abs(samples[i]));
+		}
+		return peak;
+	} };
 }
 
 class PsolaPage {
@@ -224,21 +237,18 @@ class PsolaPage {
 		if (document.activeElement === input) return;
 		const position = this.voice ? this.getPosition() : 0;
 		const samples = this.voice && this.lastPlayed === "result" ? this.toResult(position) : position;
-		const milliseconds = Math.round(samples / (this.sampleRate || 1) * 1000);
-		const minutes = Math.floor(milliseconds / 60000);
-		input.value = `${minutes}:${(milliseconds % 60000 / 1000).toFixed(3).padStart(6, "0")}`;
+		input.value = formatTime(samples / (this.sampleRate || 1));
 		input.className = this.lastPlayed;
 	}
 
-	// Accepts seconds, or minutes and hours separated by colons
 	changeTime(text) {
-		const parts = text.trim().split(":");
-		if (!this.voice || parts.length > 3 || !parts.every((part) => /^(\d+\.?\d*|\.\d+)$/.test(part))) {
+		const seconds = parseTime(text);
+		if (!this.voice || seconds === null) {
 			this.setStatus(this.voice ? "Type a time such as 4.5 or 1:20.5" : "Open a recording first", true);
 			return;
 		}
 		this.setStatus(this.summary);
-		const samples = parts.reduce((total, part) => total * 60 + parseFloat(part), 0) * this.sampleRate;
+		const samples = seconds * this.sampleRate;
 		const playing = this.player.source ? this.player.name : null;
 		this.player.stop();
 		this.moveCursor(this.lastPlayed === "result" ? this.fromResult(samples) : samples);
@@ -254,14 +264,8 @@ class PsolaPage {
 			getElement(`${id}Value`).textContent = `${value > 0 ? "+" : ""}${value} semitones`;
 		}
 		getElement("stretchValue").textContent = `${getElement("stretch").value}%`;
-		// Fill each slider from its default to its value
 		for (const id of ["pitch", "formants", "stretch"]) {
-			const slider = getElement(id);
-			const percent = (value) => 100 * (value - slider.min) / (slider.max - slider.min);
-			const ends = [percent(slider.defaultValue), percent(slider.value)].sort((a, b) => a - b);
-			slider.style.setProperty("--from", `${ends[0]}%`);
-			slider.style.setProperty("--to", `${ends[1]}%`);
-			slider.parentElement.classList.toggle("changed", slider.value !== slider.defaultValue);
+			fillSlider(getElement(id));
 		}
 	}
 
@@ -371,9 +375,9 @@ class PsolaPage {
 			return { position: grain.output, kind: grain.kind, period: period };
 		}));
 		this.overview.setClips([
-			{ samples: this.channels[0], offset: 0, row: 0, color: this.sourceView.color, background: this.sourceView.background },
-			{ samples: this.result.channels[0], offset: settings.start, row: 1, color: this.resultView.color, background: this.resultView.background }
-		]);
+			createOverviewClip(this.channels[0], 0, 0, this.sourceView),
+			createOverviewClip(this.result.channels[0], settings.start, 1, this.resultView)
+		], 2);
 		let status = `${this.name}: ${(this.result.channels[0].length / this.sampleRate).toFixed(2)} s. Analysed in ${Math.round(this.analyseTime)} ms, rendered in ${Math.round(renderTime)} ms.`;
 		if (settings.pitch === 1 && settings.formants === 1 && settings.stretch === 1) {
 			const difference = largestDifference(this.result.channels[0], this.channels[0], settings.start);

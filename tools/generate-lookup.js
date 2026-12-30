@@ -68,5 +68,5 @@ function generateLookup() {
 	return JSON.stringify(result, undefined, "\t");
 }
 
-//fs.writeFileSync(path.join(__dirname, "../data/lookup.json"), generateLookup());
+//fs.writeFileSync(path.join(__dirname, "lookup/lookup.json"), generateLookup());
 console.log(generateLookup());

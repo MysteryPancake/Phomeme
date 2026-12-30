@@ -1,6 +1,6 @@
 # Editor notes
 
-What an AI learned from reading `scripts/editor/Editor.js` and using `editor.html` in December 2026. It describes the existing prototype. See `design.md` for what the editor should become.
+What an AI learned from reading `scripts/editor/Editor.js` and using `editor.html` in December 2026. It describes the existing prototype. `studio.html` is its replacement, see `studio.md`.
 
 ## What it was going for
 A small Audacity or Audition for the browser, with the voice material in a sidebar.

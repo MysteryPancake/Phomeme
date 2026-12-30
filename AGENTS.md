@@ -6,37 +6,36 @@ This file describes what the code does today. Read `docs/design.md` for where th
 
 These notes are for AI tools. `README.md` is for people: don't edit it unless asked. Keep this file up to date when the structure or behaviour described here changes.
 
-## Two prototypes
-`editor.html` is intended to replace `index.html` eventually. Until then `index.html` is the only one which can mix, so keep it working.
+## Three pages
+`studio.html` is intended to replace the other two eventually. Until then `index.html` is the only one which can mix, so keep it working.
 
-| | `index.html` | `editor.html` |
-|---|---|---|
-| What | First prototype, a form which exports an Adobe Audition session | Second prototype, a multitrack editor, unfinished |
-| Scripts | `scripts/index/` | `scripts/editor/` |
-| Style | `styles/index.css` | `styles/editor.css` |
-| Desktop app | Not used | Loaded by `electron/main.js` |
+| | `index.html` | `editor.html` | `studio.html` |
+|---|---|---|---|
+| What | First prototype, a form which exports an Adobe Audition session | Second prototype, a multitrack editor, unfinished | The new multitrack editor, in progress. Build new features here |
+| Scripts | `scripts/index/` | `scripts/editor/` | `scripts/studio/`, as modules |
+| Style | `styles/index.css` | `styles/editor.css` | `styles/theme.css` and `styles/studio.css` |
 
-They share no scripts, only `data/presets.json` and `icons/`.
+`index.html` and `editor.html` share no scripts, only `presets.json` and `icons/`. `studio.html` shares nothing with either, and has its own icons in `icons/studio/`. Read `docs/studio.md` before changing it.
 
 ## Layout
-- `index.html`, `editor.html`: must stay in the root, GitHub Pages serves them at `https://mysterypancake.github.io/Phomeme`
-- `electron/main.js`: desktop entry point. `loadFile` paths are relative to the root, not to `electron/`
+- `index.html`, `editor.html`, `studio.html`: must stay in the root, GitHub Pages serves them at `https://mysterypancake.github.io/Phomeme`
 - `scripts/lib/`: vendored libraries, don't edit. `midi.js` and `tonal.js` aren't loaded by any page
-- `scripts/psola/`: pitch, stretch and formant shifting library, not used by either page yet. Read `docs/psola.md` before changing it
-- `data/lookup.json`: maps aligner-specific phoneme symbols to general ones. Generated from `tools/lookup/*.txt`
-- `data/phone-dictionary.txt`: 3.4 MB, one `word PHONE PHONE...` per line. Search it, don't read it whole
-- `data/presets.json`: list of hosted voices, see below
-- `adobe/`: ExtendScript (ES3) run inside After Effects. `convert-audition.jsx` is also a download on `index.html`
+- `styles/theme.css`: the look of the new pages, shared by `studio.html` and the test pages
+- `scripts/psola/`: pitch, stretch and formant shifting library, not used by any of the pages yet. Read `docs/psola.md` before changing it
+- `presets.json`: list of hosted voices, see below
+- `tools/lookup/lookup.json`: maps aligner-specific phoneme symbols to general ones. Loaded by `index.html`. Generated from the text files beside it by `tools/generate-lookup.js`
+- `tools/lookup/phone-dictionary.txt`: loaded by `index.html`. 3.4 MB, one `word PHONE PHONE...` per line. Search it, don't read it whole
+- `tools/adobe/`: ExtendScript (ES3) run inside After Effects. `convert-audition.jsx` is also a download on `index.html`
 - `tests/psola/`: test page for the PSOLA library, with automatic checks
+- `tests/studio/`: automatic checks for the new editor
 - `tests/formats/`: example alignment files. Read `docs/test-files.md` before relying on them
-- `tools/`: standalone development scripts, not used by the apps
+- The rest of `tools/`: standalone development scripts, not used by the apps
 
 ## Running
-- Web: serve the root over HTTP, for example `python -m http.server`. Opening the files directly breaks loading from `data/`
-- Desktop: `npm install`, then `npm start`
-- There is no build step or linter. Check changes by using the page in a browser. Only the PSOLA library has automatic checks
+- Serve the root over HTTP, for example `python -m http.server`. Opening the files directly stops them loading JSON and text files
+- There is no build step or linter. Check changes by using the page in a browser. Only the PSOLA library and the new editor have automatic checks, at `tests/psola/` and `tests/studio/`
 
-`package.json` in the root is the only one. Don't add others in subfolders. The pages use plain script tags, not npm packages.
+There is no `package.json`. The pages use plain script tags, not npm packages. There used to be an Electron desktop app which only opened `editor.html`, but the author removed it.
 
 ## How index.html works
 Scripts are plain globals loaded in order by `<script>` tags, with no modules.
@@ -77,11 +76,11 @@ Voices live in separate repos because the audio is large (Rosen is about 680 MB)
 - https://github.com/MysteryPancake/Phomeme-Rosen
 - https://github.com/MysteryPancake/Phomeme-Kong
 
-`data/presets.json` links to each repo's `index.json`, an array of `{ name, audio, transcript, video }` URLs (`video` is optional). Transcripts are Gentle JSON. To add a voice, host a repo with an `index.json` and add an entry to `data/presets.json`.
+`presets.json` links to each repo's `index.json`, an array of `{ name, audio, transcript, video }` URLs (`video` is optional). Transcripts are Gentle JSON. To add a voice, host a repo with an `index.json` and add an entry to `presets.json`.
 
 `index.html` loads every transcript of a preset as one source of type `multiple`, and lists the audio files the mix used.
 
-## Editor status
+## Old editor status
 `docs/editor-notes.md` covers how the editor works, its shortcuts, known bugs and performance.
 
 Parts of `scripts/editor/Editor.js` are placeholders:
@@ -94,7 +93,7 @@ Parts of `scripts/editor/Editor.js` are placeholders:
 ## Known problems
 - `tools/server.command` and `tools/tts.command` point to an old `Desktop/PHOMEME` folder
 - `tools/create-index.js` expects a `PRESETS` folder which isn't in this repo
-- `tools/detect-pitch.js` expects `inputmusic.wav` and `outputmusic.wav` in the current folder
+- `tools/detect-pitch.js` needs `npm install --no-save wav-decoder`, and expects `inputmusic.wav` and `outputmusic.wav` in the current folder
 
 ## Style
 The existing code uses tabs, double quotes, semicolons, `function` callbacks, no frameworks. Prefer no build step. Browser scripts are named in PascalCase, everything else in kebab-case.

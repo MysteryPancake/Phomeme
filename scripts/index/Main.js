@@ -244,7 +244,7 @@ function microphone(element) {
 }
 
 function complete() {
-	requestFile("GET", "data/lookup.json", "Couldn't load lookup table!", function(response) {
+	requestFile("GET", "tools/lookup/lookup.json", "Couldn't load lookup table!", function(response) {
 		lookup = JSON.parse(response);
 		updateDownloads();
 		document.getElementById("spinner").style.display = "none";
@@ -278,7 +278,7 @@ function finalResponse() {
 	} else {
 		document.getElementById("waiting").textContent = "Loading phone dictionary...";
 		document.getElementById("sortMethod").value = "longest";
-		requestFile("GET", "data/phone-dictionary.txt", "Couldn't load phone dictionary!", function(response) {
+		requestFile("GET", "tools/lookup/phone-dictionary.txt", "Couldn't load phone dictionary!", function(response) {
 			dictionary = {};
 			const lines = response.split(/\r?\n/);
 			for (let i = 0; i < lines.length; i++) {
@@ -334,7 +334,7 @@ function loadPreset(preset) {
 function listPresets() {
 	const select = document.getElementById("preset");
 	const custom = select.options[0];
-	window.fetch("data/presets.json").then(function(response) {
+	window.fetch("presets.json").then(function(response) {
 		if (!response.ok) {
 			throw new Error("HTTP error, status = " + response.status);
 		}

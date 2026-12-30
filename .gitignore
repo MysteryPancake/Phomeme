@@ -1,6 +1,5 @@
-# Installed packages and desktop builds
+# Installed packages
 node_modules/
-dist/
 *.log
 
 # Personal settings for editors and AI tools

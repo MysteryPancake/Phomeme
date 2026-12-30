@@ -6,22 +6,26 @@ const HANDLE_REACH = 9; // How close to an end counts as grabbing it
 const SMALLEST_BOX = 24; // The box stays big enough to grab when zoomed in far
 
 export class Overview {
-	// The margin lines it up with the tracks. When dragged, onChange gets the first visible sample,
-	// how many are visible, and if the end should stay still when that is too few
+	// The margin lines it up with the tracks. When dragged, onChange gets where the box starts, its length,
+	// and if its end should stay still when it's too short. Everything can be in seconds or samples, as long as it matches
 	constructor(canvas, margin, onChange) {
 		this.canvas = canvas;
 		this.context = canvas.getContext("2d");
 		this.margin = margin;
 		this.onChange = onChange;
 		this.total = 0;
-		this.peaks = new Map();
+		this.clips = [];
+		this.rows = 1;
+		this.picture = document.createElement("canvas");
 		this.addDragging();
 	}
 
-	// Clips are { samples, offset, row, color, background }
-	setClips(clips) {
+	// Clips are { start, length, row, color, background, getPeak }. getPeak returns the loudest value between two
+	// points of the clip, from 0 to 1
+	setClips(clips, rows) {
 		this.clips = clips;
-		this.peaks.clear();
+		this.rows = Math.max(1, rows);
+		this.pictureKey = null;
 	}
 
 	get scale() {
@@ -49,27 +53,33 @@ export class Overview {
 		const canvas = this.canvas;
 		const toX = (e) => e.clientX - canvas.getBoundingClientRect().left;
 		let drag = null;
+		const showCursor = (e) => {
+			canvas.style.cursor = { start: "ew-resize", end: "ew-resize", middle: "grab", outside: "pointer" }[this.findPart(toX(e))];
+		};
 		canvas.addEventListener("pointerdown", (e) => {
 			if (!this.total || e.button !== 0) return;
 			const x = toX(e);
 			let part = this.findPart(x);
+			let start = this.start;
 			if (part === "outside") {
-				this.onChange((x - this.margin) / this.scale - this.length / 2, this.length);
+				// this.start only changes at the next draw, so remember where it's going or dragging would jump back
+				start = Math.max(0, Math.min(this.total - this.length, (x - this.margin) / this.scale - this.length / 2));
+				this.onChange(start, this.length);
 				part = "middle";
 			}
-			drag = { part: part, x: x, start: this.start, length: this.length };
+			drag = { part: part, x: x, start: start, length: this.length };
 			canvas.setPointerCapture(e.pointerId);
+			if (part === "middle") canvas.style.cursor = "grabbing";
 		});
 		canvas.addEventListener("pointermove", (e) => {
 			if (!this.total) return;
 			if (!drag) {
-				canvas.style.cursor = { start: "ew-resize", end: "ew-resize", middle: "grab", outside: "pointer" }[this.findPart(toX(e))];
+				showCursor(e);
 				return;
 			}
 			const moved = (toX(e) - drag.x) / this.scale;
 			const end = drag.start + drag.length;
 			if (drag.part === "middle") {
-				canvas.style.cursor = "grabbing";
 				this.onChange(drag.start + moved, drag.length);
 			} else if (drag.part === "start") {
 				// The other end stays still
@@ -79,28 +89,41 @@ export class Overview {
 				this.onChange(drag.start, Math.max(1, Math.min(this.total - drag.start, drag.length + moved)));
 			}
 		});
-		const finish = function() {
+		const finish = function(e) {
 			drag = null;
-			canvas.style.cursor = "";
+			showCursor(e);
 		};
 		canvas.addEventListener("pointerup", finish);
 		canvas.addEventListener("pointercancel", finish);
 	}
 
-	// Finding the loudest sample for every pixel is slow, so remember them
-	getPeaks(clip, width) {
-		const saved = this.peaks.get(clip);
-		if (saved && saved.length === width) return saved;
-		const peaks = new Float32Array(width);
-		const size = clip.samples.length / width;
-		const step = Math.max(1, Math.floor(size / 200));
-		for (let x = 0; x < width; x++) {
-			for (let i = Math.floor(x * size); i < (x + 1) * size && i < clip.samples.length; i += step) {
-				peaks[x] = Math.max(peaks[x], Math.abs(clip.samples[i]));
+	// Drawing every clip is slow, so keep a picture of them until something changes
+	drawPicture(height, ratio) {
+		const key = [this.width, height, ratio, this.total].join();
+		if (this.pictureKey === key) return;
+		this.pictureKey = key;
+		this.picture.width = this.canvas.width;
+		this.picture.height = this.canvas.height;
+		const context = this.picture.getContext("2d");
+		context.setTransform(ratio, 0, 0, ratio, 0, 0);
+		context.fillStyle = "#24292d";
+		context.fillRect(0, 0, this.width, height);
+		context.fillStyle = "#1b1f22";
+		context.fillRect(this.margin, 0, this.width, height);
+		const rowHeight = height / this.rows;
+		const size = Math.max(1, rowHeight - (rowHeight > 6 ? 2 : 0));
+		for (const clip of this.clips) {
+			const x = this.margin + clip.start * this.scale;
+			const width = Math.max(1, Math.round(clip.length * this.scale));
+			const middle = (clip.row + 0.5) * rowHeight;
+			context.fillStyle = clip.background;
+			context.fillRect(x, middle - size / 2, width, size);
+			context.fillStyle = clip.color;
+			for (let i = 0; i < width; i++) {
+				const peak = Math.max(1, Math.min(1, clip.getPeak(i / width, (i + 1) / width)) * size);
+				context.fillRect(x + i, middle - peak / 2, 1, peak);
 			}
 		}
-		this.peaks.set(clip, peaks);
-		return peaks;
 	}
 
 	draw(start, length, total, playhead) {
@@ -111,24 +134,10 @@ export class Overview {
 		const height = this.canvas.clientHeight;
 		this.canvas.width = Math.round(this.width * ratio);
 		this.canvas.height = Math.round(height * ratio);
+		if (!total || !this.canvas.width || !this.canvas.height) return;
+		this.drawPicture(height, ratio);
+		context.drawImage(this.picture, 0, 0);
 		context.setTransform(ratio, 0, 0, ratio, 0, 0);
-		context.fillStyle = "#24292d";
-		context.fillRect(0, 0, this.width, height);
-		if (!total) return;
-		const rows = Math.max(...this.clips.map((clip) => clip.row)) + 1;
-		for (const clip of this.clips) {
-			const x = this.margin + clip.offset * this.scale;
-			const width = Math.max(1, Math.round(clip.samples.length * this.scale));
-			const rowHeight = height / rows;
-			const top = clip.row * rowHeight + 1;
-			context.fillStyle = clip.background;
-			context.fillRect(x, top, width, rowHeight - 2);
-			context.fillStyle = clip.color;
-			this.getPeaks(clip, width).forEach(function(peak, i) {
-				const size = Math.max(1, Math.min(1, peak) * (rowHeight - 2));
-				context.fillRect(x + i, top + (rowHeight - 2 - size) / 2, 1, size);
-			});
-		}
 		const box = this.getBox();
 		context.fillStyle = "rgba(21, 24, 27, 0.65)";
 		context.fillRect(this.margin, 0, box.start - this.margin, height);

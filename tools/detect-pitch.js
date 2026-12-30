@@ -1,7 +1,7 @@
 "use strict";
 
 const fs = require("fs");
-const wav = require("wav-decoder");
+const wav = require("wav-decoder"); // Needs "npm install --no-save wav-decoder" first
 
 function autoCorrelate(buffer, sampleRate) {
 	let size = buffer.length;

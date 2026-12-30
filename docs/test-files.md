@@ -11,7 +11,7 @@ Example alignments in `tests/formats/`. There is no test runner yet. Results are
 | `textgrid/empty-*.TextGrid` | One small TextGrid in four valid layouts | See below |
 
 ## The Rosen TextGrids
-These didn't come from WebMAUS. A script built them from the Gentle file, translating the phonemes to WebMAUS symbols with `data/lookup.json`. They test reading the format, but say nothing about how WebMAUS aligns speech. Don't use them to compare aligners.
+These didn't come from WebMAUS. A script built them from the Gentle file, translating the phonemes to WebMAUS symbols with `tools/lookup/lookup.json`. They test reading the format, but say nothing about how WebMAUS aligns speech. Don't use them to compare aligners.
 
 All three Rosen files should give the same words and phonemes in the same order, apart from the silences, when "Generalize phoneme symbols" is on.
 

@@ -7,7 +7,7 @@ Phomeme is for sentence mixing and vocal parodies: cutting up recorded speech, r
 
 It started as a helper for Gentle, Adobe Audition and After Effects. It should become a self-contained multitrack editor that runs in the browser and doesn't need them, while still working with all three and as much other software as possible.
 
-`index.html` was the first prototype. `editor.html` is the second, and will eventually become the new `index.html`. Everything useful in the old page needs to exist in the editor before that happens.
+`index.html` was the first prototype. `editor.html` is the second, and showed what the editor could be. `studio.html` is the rewrite of it, and will eventually become the new `index.html`. Everything useful in the old pages needs to exist there before that happens.
 
 ## Two ways to mix
 **Text to speech:** the user types a sentence, and Phomeme builds it from words and phonemes in the source recordings.
@@ -64,19 +64,56 @@ It should feel similar to Adobe Audition and FL Studio: a dark interface which e
 - Text around 13 pixels, as in `tests/psola/`. Larger text was tried, and the author preferred this
 - Don't copy the style of the old pages, which the author finds ugly, especially the fonts
 
-`tests/psola/style.css` is a first attempt at this, made by an AI. The author thinks it looks okay, but hasn't settled on it:
+`styles/theme.css` is a first attempt at this, made by an AI. The author thinks it looks okay, but hasn't settled on it:
 - Areas are separated by tone and space instead of lines
 - The interface is grey, so colour always means something. Each track has its own colour, used for its header, waveform and pitch
 - Orange means active or changed from the default, such as a moved slider, the playhead or a selection that limits the settings
-- Settings are on the left, playback and the time along the top, messages along the bottom, and the tracks fill the rest
+- Files are on the left, clip settings on the right, menus along the top, messages along the bottom, and the tracks fill the rest
 - Uses the system font, so nothing has to be downloaded
 
+Preferences from later feedback, mostly comparing it to Audition and the old editor:
+- The menus along the top are plain words such as File and Edit, not buttons
+- Playback and zoom are icons, not buttons with text. They're at the top beside the menus: playback, then zoom, then the time. "Add track" and "Snap" are above the track names
+- Actions in panels are icons above the content, not buttons with text
+- Panel tabs are the same shade as the panel. Only an underline and brighter text show which is open
+- Items in a list need to look like distinct things: a divider, an icon and some information in columns
+
+### Panels and controls
+- Separate things belong in separate panels, such as files and clip settings. Panels can be dragged, docked and reorganised, with a Window menu to open and close them
+- Files are on the left and clip settings on the right
+- Don't fill empty panels with instructions such as "Import some audio to begin"
+- Don't explain what people already expect, such as "Undo brings everything back". Tooltips only name the thing, and messages only say what happened
+- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text
+- Right clicking matters. Everything which can be selected should have its own menu, and the browser's menu shouldn't appear
+- Don't put delete buttons beside things, they're too easy to click by accident. Deleting is right click or select, then Delete
+- Lists should allow box selection, the same as clips
+- The list of files is shared by every session, like the old editor and Audition. Sessions are listed in it beside the audio, and only use files from it. Several can be open, as tabs inside the timeline and not across the whole window
+- Session files are plain JSON which refers to audio, not a container for it. Opening one warns about missing files. Locating one of them should find as many of the others as possible, by looking in the same folder and similar ones
+- No import button in the Files panel, the author finds it ugly. The menus and dropping files are enough
+- The author asked for file durations not to be listed, even though Audition does
+- Tracks are reordered by dragging their left side
+- Volume and panning look like Audacity 4's: a pan dial, then a volume slider. On tracks, mute and solo are above them beside the name, and the meter is below, with enough room that nothing looks cramped. Tracks and clips share the same controls. The values only appear while changing them
+- Holding Ctrl while dragging makes fine changes, for every slider, dial and number. New ones should do the same
+- Each track has a level meter with a scale and its peak, to see how much headroom is left. The one in the top bar is for everything together, and is only the coloured bars
+- Don't add buttons to panels for things which already have shortcuts, such as splitting and deleting clips
+
 ### Playback
-The playhead can be moved, and playback starts from it. The time display can be edited by typing.
+The playhead can be moved, and playback starts from it. It plays even when there are no clips. The time display can be edited by typing.
+
+- Ctrl+drag on the ruler selects a range. It should never happen without the key held, or over the tracks, where Ctrl+drag is for stretching clips. Playing starts at the beginning of the range and stops at its end. The loop button repeats the range, or everything if there isn't one
+- Clicking the space between clips selects it as a box, and deleting it closes the gap, like Premiere Pro. The box should be more subtle than Premiere's
 
 ### Navigating the timeline
+- Keeping the playhead centred while playing is an option. Without it, the view turns a page at a time
 - Zooming out stops once the whole timeline fits. It should never show empty space past the end
-- A bar along the top shows a small picture of every track's clips, like the old editor and FL Studio, with a box around what's visible. Drag the box to scroll, or its ends to zoom. `tests/psola/Overview.js` does this, and takes any number of clips and rows so the new editor can use it
+- New projects start with one track
+- Dragging a file, clip or track into the blank space below the tracks adds as many as it takes to reach the mouse. A dragged track goes below the new ones
+- The mouse's shape should show what it can do: an open hand over anything which can be moved, a closed one while moving it, arrows over edges, and the text cursor over the ruler (the author finds the crosshair ugly)
+- Importing from the timeline's right click menu puts the file where the click was
+- Clips can be dragged to begin before 0:00. That part is hidden and silent, but not lost
+- The grid is always visible, even with no tracks or clips, like FL Studio
+- In the multitrack view, the timeline gets longer to fit the clips, but never shorter by itself, even after a drag ends. Dragging a clip before 0:00 used to shrink the view each time, which the author disliked. "Fit to window" removes the extra space
+- A bar along the top shows a small picture of every track's clips, like the old editor and FL Studio, with a box around what's visible. Drag the box to scroll, or its ends to zoom. It fills the width of the panel, including above the track names. `scripts/studio/Overview.js` does this
 
 ### Tracks
 **Generated clips** go on one track, so neighbours can crossfade and merge.
@@ -174,6 +211,11 @@ Transcribing and aligning in the browser, perhaps with ONNX or WebAssembly, woul
 ### Video
 Not planned yet. A source could eventually have a video which plays in time with the sliced audio. Until then, the After Effects script rebuilds the video from an Audition session.
 
+### Still to bring over from the old editor
+All of these are important, but can wait. `docs/editor-notes.md` describes how the old editor works.
+
+- **Loading the preset voices** from `presets.json`. The old editor lists them but throws away their audio and transcripts. Here they should become groups with their transcripts, ready to mix. Rosen is about 680 MB, so recordings should only download when they're needed
+
 ## Compatibility
 Keep these working as options, not requirements:
 - Importing Gentle alignments
@@ -208,14 +250,14 @@ The author considers `editor.html` a messy prototype: too many globals, poor cod
 
 ## Decisions
 - After Effects, Premiere and Resolve all matter for video export
-- Keep `adobe/convert-audition.jsx`, the author finds it useful. It reads Audition sessions, so the `.sesx` export has to stay too. XML export is an addition, not a replacement
+- Keep `tools/adobe/convert-audition.jsx`, the author finds it useful. It reads Audition sessions, so the `.sesx` export has to stay too. XML export is an addition, not a replacement
 - No build step unless something truly needs one. Use plain JavaScript that runs as it is
 - The original pitch is the default for tuning
 - Clip timing and pitch are edited in the multitrack view, labels mainly in the single view
 - The piano roll must work with any tuning system, not only western tuning
 - Merging is manual
 - Alignment doesn't have to run in the browser
-- Rebuild the editor's code from scratch, with proper data structures and without the globals
+- Rebuild the editor's code from scratch, with proper data structures and without the globals. This has started in `studio.html`, see `studio.md`
 - Overlapping clips crossfade by default, with their peaks aligned
 - Generated clips go on one track
 - Correcting a boundary updates placed clips, unless they were edited. They always resize to fit, using stretching

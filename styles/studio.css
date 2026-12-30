@@ -1,0 +1,1013 @@
+:root {
+	--header-width: 236px;
+	--track-height: 116px;
+}
+
+/* Dragging things shouldn't select the text behind them */
+body {
+	user-select: none;
+}
+
+#status {
+	user-select: text;
+}
+
+#projectFile {
+	pointer-events: none;
+}
+
+button:disabled {
+	color: #66717a;
+	cursor: default;
+}
+
+button:disabled:hover {
+	background-color: var(--raised);
+}
+
+/* Menus along the top are plain words, not buttons */
+header {
+	gap: 0 24px;
+	padding: 0 14px;
+}
+
+#menus {
+	display: flex;
+}
+
+#menus button {
+	background: none;
+	border-radius: 0;
+	height: 40px;
+	padding: 0 11px;
+}
+
+#menus button:hover, #menus button[aria-expanded="true"] {
+	background-color: var(--raised);
+}
+
+#menus {
+	margin-left: -12px;
+}
+
+#playback .icon {
+	color: var(--text);
+	width: 32px;
+}
+
+#playback button:disabled, #time:disabled {
+	color: #66717a;
+	cursor: default;
+}
+
+#zoomIn, #time {
+	margin-left: 12px;
+}
+
+#playback #play.playing, #playback [aria-pressed="true"] {
+	color: var(--accent);
+}
+
+#meter {
+	cursor: pointer; /* Clicking it clears the highest level */
+	flex: 0 1 220px;
+	height: 20px;
+	margin-left: -12px; /* Closer to the time than the usual gap */
+}
+
+/* Icon buttons */
+.icon {
+	background: none;
+	color: var(--dim);
+	justify-content: center;
+	padding: 0;
+	width: 28px;
+}
+
+.icon:hover {
+	color: var(--text);
+}
+
+/* The files in icons/studio/ are used as stencils for the text colour, so only their shape matters, not their colour */
+.picture {
+	background-color: currentColor;
+	display: block;
+	flex: none;
+	height: 16px;
+	mask: center / contain no-repeat;
+	width: 16px;
+}
+
+.picture.add {
+	mask-image: url("../icons/studio/add.svg");
+}
+
+.picture.close {
+	mask-image: url("../icons/studio/close.svg");
+}
+
+.picture.fit-to-window {
+	mask-image: url("../icons/studio/fit-to-window.svg");
+}
+
+.picture.go-to-end {
+	mask-image: url("../icons/studio/go-to-end.svg");
+}
+
+.picture.go-to-start {
+	mask-image: url("../icons/studio/go-to-start.svg");
+}
+
+.picture.loop {
+	mask-image: url("../icons/studio/loop.svg");
+}
+
+.picture.record {
+	mask-image: url("../icons/studio/record.svg");
+}
+
+.picture.session {
+	mask-image: url("../icons/studio/session.svg");
+}
+
+.picture.snap {
+	mask-image: url("../icons/studio/snap.svg");
+}
+
+.picture.stop {
+	mask-image: url("../icons/studio/stop.svg");
+}
+
+.picture.waveform {
+	mask-image: url("../icons/studio/waveform.svg");
+}
+
+.picture.zoom-in {
+	mask-image: url("../icons/studio/zoom-in.svg");
+}
+
+.picture.zoom-out {
+	mask-image: url("../icons/studio/zoom-out.svg");
+}
+
+/* Both are listed so pause is already loaded when it's needed. The one with no size is hidden */
+.picture.play {
+	mask-image: url("../icons/studio/play.svg"), url("../icons/studio/pause.svg");
+	mask-size: contain, 0 0;
+}
+
+.playing .picture.play {
+	mask-size: 0 0, contain;
+}
+
+.icon[aria-pressed="true"], #play.playing {
+	color: var(--accent);
+}
+
+/* Open sessions */
+#timeline.empty > :not(#projects) {
+	display: none;
+}
+
+#projects {
+	background-color: var(--back);
+	display: flex;
+	flex: none;
+}
+
+#projectTabs {
+	display: flex;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+#projectTabs.dragging, #projectTabs.dragging .projectTab {
+	cursor: grabbing;
+}
+
+.projectHolder {
+	display: flex;
+	flex: 0 1 auto;
+	max-width: 220px;
+	min-width: 90px;
+}
+
+.projectHolder.shown {
+	background-color: var(--raised);
+}
+
+.projectHolder .icon {
+	flex: none;
+	width: 24px;
+}
+
+.projectHolder .picture {
+	height: 12px;
+	width: 12px;
+}
+
+.projectHolder input {
+	background-color: var(--sunken);
+	border: 0;
+	border-radius: 0;
+	color: inherit;
+	font: inherit;
+	height: 28px;
+	padding: 0 10px;
+}
+
+.projectHolder input:focus-visible {
+	outline-offset: -2px;
+}
+
+.projectTab {
+	background: none;
+	touch-action: none;
+	border-radius: 0;
+	color: var(--dim);
+	flex: 1;
+	padding: 0 2px 0 10px;
+}
+
+.projectTab:hover {
+	background: none;
+	color: var(--text);
+}
+
+.projectTab[aria-selected="true"] {
+	color: var(--text);
+}
+
+.projectTab:focus-visible {
+	outline-offset: -2px;
+}
+
+.projectTab .name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.projectTab.unsaved::before {
+	content: "\25cf";
+	font-size: 9px;
+}
+
+/* Panels */
+.split {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+
+.split.column {
+	flex-direction: column;
+}
+
+#dock > * {
+	flex: 1;
+}
+
+.dock {
+	background-color: var(--panel);
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.divider {
+	flex: 0 0 4px;
+	position: relative;
+	touch-action: none;
+}
+
+/* Easier to grab than it looks */
+.divider::after {
+	content: "";
+	inset: 0 -2px;
+	position: absolute;
+	z-index: 1;
+}
+
+.column > .divider::after {
+	inset: -2px 0;
+}
+
+.row > .divider {
+	cursor: ew-resize;
+}
+
+.column > .divider {
+	cursor: ns-resize;
+}
+
+.divider:hover {
+	background-color: var(--hover);
+}
+
+.tabs {
+	display: flex;
+	flex: none;
+	padding: 0 6px;
+}
+
+.tab {
+	background: none;
+	border-radius: 0;
+	color: var(--dim);
+	height: 28px;
+	padding: 0 8px;
+	touch-action: none;
+}
+
+.tab:hover {
+	background: none;
+	color: var(--text);
+}
+
+.tab[aria-selected="true"] {
+	box-shadow: inset 0 -2px var(--text);
+	color: var(--text);
+}
+
+.tab:focus-visible {
+	outline-offset: -2px;
+}
+
+.tab.dragging {
+	cursor: grabbing;
+	color: var(--accent);
+}
+
+.dockBody {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	overflow: auto;
+	scrollbar-color: var(--hover) transparent;
+	scrollbar-width: thin;
+}
+
+.dropIndicator {
+	background-color: rgba(255, 154, 60, 0.35);
+	pointer-events: none;
+	position: fixed;
+	z-index: 10;
+}
+
+.panel {
+	padding: 10px 14px 12px;
+}
+
+.settings {
+	display: grid;
+	gap: 8px;
+}
+
+#clipTitle {
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Menus */
+.menu {
+	background-color: var(--raised);
+	border-radius: 4px;
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+	display: flex;
+	flex-direction: column;
+	min-width: 180px;
+	outline: none;
+	padding: 4px;
+	position: fixed;
+	z-index: 20;
+}
+
+.menu button {
+	background: none;
+	height: 26px;
+	justify-content: space-between;
+	padding: 0 10px 0 24px;
+	position: relative;
+}
+
+.menu button:focus {
+	background-color: #505b63;
+	outline: none;
+}
+
+.menu button:disabled {
+	background: none;
+	color: #7b868e;
+}
+
+.menu [aria-checked="true"]::before {
+	color: var(--accent);
+	content: "\2713";
+	left: 8px;
+	position: absolute;
+}
+
+.menu .shortcut {
+	color: var(--dim);
+	padding-left: 24px;
+}
+
+.menu .gap {
+	height: 8px;
+}
+
+/* Preferences */
+dialog {
+	background: none;
+	border: 0;
+	color: inherit;
+	padding: 0;
+}
+
+dialog::backdrop {
+	background-color: rgba(0, 0, 0, 0.5);
+}
+
+.window {
+	background-color: var(--panel);
+	border-radius: 4px;
+	display: flex;
+	flex-direction: column;
+	max-height: 80vh;
+	width: min(520px, 90vw);
+}
+
+.window > h2 {
+	padding: 12px 18px;
+}
+
+.windowBody {
+	border: solid var(--raised);
+	border-width: 1px 0;
+	overflow-y: auto;
+	padding: 14px 18px;
+	scrollbar-color: var(--hover) transparent;
+	scrollbar-width: thin;
+}
+
+/* It gets the focus so the keyboard can scroll it */
+.windowBody:focus-visible {
+	outline: none;
+}
+
+.windowEnd {
+	align-items: center;
+	display: flex;
+	gap: 8px;
+	padding: 10px 18px;
+}
+
+/* The hidden file inputs would make it scroll */
+#missing {
+	overflow: hidden;
+}
+
+#missing .message {
+	overflow-wrap: anywhere;
+}
+
+#missing ul {
+	list-style: none;
+	margin: 12px 0 0;
+	padding: 0;
+}
+
+#missing li {
+	align-items: center;
+	display: flex;
+	gap: 12px;
+	padding: 4px 0;
+}
+
+#missing .name {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#missing .uses {
+	color: var(--dim);
+}
+
+#missing .windowEnd {
+	justify-content: flex-end;
+}
+
+#question .window {
+	width: min(360px, 90vw);
+}
+
+#questionText {
+	overflow-wrap: anywhere;
+	padding: 18px 18px 8px;
+}
+
+#answers {
+	justify-content: flex-end;
+}
+
+#shortcutMessage {
+	flex: 1;
+}
+
+#shortcutList {
+	margin-bottom: 20px;
+}
+
+.window h3 {
+	color: var(--dim);
+	font-size: inherit;
+	font-weight: 400;
+	margin: 14px 0 2px;
+}
+
+.shortcutRow, .window dl {
+	align-items: center;
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+}
+
+.shortcutRow {
+	border-bottom: 1px solid var(--raised);
+	min-height: 32px;
+}
+
+.window dl {
+	gap: 6px 0;
+	margin: 8px 0 0;
+}
+
+.window dd {
+	color: var(--dim);
+	margin: 0;
+}
+
+.window .settings {
+	margin: 10px 0 24px;
+}
+
+#inputDevice {
+	justify-content: space-between;
+	justify-self: start;
+	max-width: 100%;
+	min-width: 220px;
+}
+
+#inputDevice::after {
+	border: 4px solid transparent;
+	border-bottom: 0;
+	border-top-color: var(--dim);
+	content: "";
+}
+
+#inputDeviceName {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.tick {
+	align-items: center;
+	display: flex;
+	gap: 8px;
+	margin-left: 82px;
+}
+
+.key {
+	height: 24px;
+	padding: 0 8px;
+}
+
+.shortcutRow.changed .key {
+	color: var(--accent);
+}
+
+.shortcutRow .key.waiting {
+	background-color: var(--accent);
+	color: #1c1206;
+}
+
+/* Files */
+#filesPanel {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+/* The header and the rows share the same columns */
+.columns, #files li[role="option"] {
+	border-bottom: 1px solid #343b41;
+	display: grid;
+	flex: none;
+	gap: 8px;
+	grid-template-columns: 1fr 58px 34px;
+	height: 27px;
+	line-height: 26px;
+	padding: 0 10px 0 14px;
+}
+
+.columns {
+	color: var(--dim);
+	overflow: hidden;
+	scrollbar-gutter: stable;
+	scrollbar-width: thin;
+}
+
+#files {
+	flex: 1;
+	list-style: none;
+	min-height: 0;
+	outline: none;
+	overflow-y: auto;
+	padding: 0 0 28px;
+	position: relative;
+	scrollbar-gutter: stable;
+	scrollbar-color: var(--hover) transparent;
+	scrollbar-width: thin;
+}
+
+#files li > span {
+	color: var(--dim);
+}
+
+/* Only as wide as the name, as the space beside it begins a box selection */
+#files .label {
+	align-items: center;
+	color: var(--text);
+	cursor: grab;
+	display: flex;
+	gap: 8px;
+	justify-self: start;
+	max-width: 100%;
+}
+
+#files .picture {
+	color: #45c9b4;
+}
+
+#files .label.wide {
+	grid-column: span 2;
+}
+
+#files .picture.session {
+	color: var(--dim);
+}
+
+#files .missing .picture, #files li.missing > span:not(.label) {
+	color: #f2777f;
+}
+
+#files .shown .name {
+	font-weight: 600;
+}
+
+#files .unsaved .label::after {
+	content: "\25cf";
+	font-size: 9px;
+}
+
+#files .label .name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#files li:hover {
+	background-color: #2c3237;
+}
+
+#files li[aria-selected="true"] {
+	background-color: var(--raised);
+}
+
+[data-area="files"] #files li[aria-selected="true"] {
+	background-color: #4d5860;
+}
+
+/* Where dragged files would go */
+#files .dropBefore {
+	box-shadow: inset 0 2px var(--accent);
+}
+
+#files .dropAfter {
+	box-shadow: inset 0 -2px var(--accent);
+}
+
+#files .box, #files .box:hover {
+	background-color: rgba(255, 255, 255, 0.14);
+	pointer-events: none;
+	position: absolute;
+}
+
+.time:not(:focus), #time:not(:focus) {
+	cursor: ew-resize;
+}
+
+.time {
+	background-color: var(--sunken);
+	border: 0;
+	border-radius: 3px;
+	color: inherit;
+	font: inherit;
+	font-variant-numeric: tabular-nums;
+	height: 28px;
+	padding: 0 10px;
+	width: 100%;
+}
+
+/* Timeline */
+#overview {
+	height: 32px;
+}
+
+#timeline {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+#rulerRow {
+	background-color: var(--panel);
+	display: flex;
+	flex: none;
+	height: 24px;
+	margin-top: 4px;
+	overflow: hidden;
+	position: relative;
+}
+
+#corner {
+	align-items: center;
+	display: flex;
+	padding: 0 6px;
+	flex: 0 0 var(--header-width);
+}
+
+#ruler {
+	cursor: text;
+	flex: none;
+	height: 24px;
+	touch-action: none;
+}
+
+#playheadTop {
+	border-left: 6px solid transparent;
+	border-right: 6px solid transparent;
+	border-top: 10px solid var(--accent);
+	left: calc(var(--header-width) - 6px);
+	pointer-events: none;
+	position: absolute;
+	top: 0;
+}
+
+#scroller {
+	display: grid;
+	flex: 1;
+	grid-template-columns: var(--header-width) 1fr;
+	min-height: 0;
+	overflow-x: hidden;
+	overflow-y: scroll;
+	scrollbar-color: var(--hover) var(--back);
+	scrollbar-width: thin;
+}
+
+#lanesColumn {
+	min-height: 100%;
+}
+
+/* Stays in view while the track headers scroll past */
+#lanesWindow {
+	overflow: hidden;
+	position: sticky;
+	top: 0;
+}
+
+#lanes {
+	display: block;
+	height: 100%;
+	touch-action: none;
+	width: 100%;
+}
+
+#playheadLine {
+	background-color: var(--accent);
+	height: 100%;
+	left: 0;
+	pointer-events: none;
+	position: absolute;
+	top: 0;
+	width: 1px;
+}
+
+/* The lines between tracks carry on below them, matching the ones in TimelineView.js */
+#headers {
+	background: repeating-linear-gradient(var(--panel) 0 calc(var(--track-height) - 1px), #30363b 0 var(--track-height));
+}
+
+/* The gap matches the one between lanes in TimelineView.js */
+.track {
+	background-color: var(--panel);
+	border-left: 6px solid var(--color);
+	align-content: center;
+	cursor: grab;
+	display: grid;
+	gap: 8px;
+	grid-template-columns: 1fr auto;
+	height: calc(var(--track-height) - 1px);
+	margin-bottom: 1px;
+	padding: 0 12px 0 10px;
+	touch-action: none;
+}
+
+.track .meter {
+	grid-column: 1 / -1;
+	height: 26px;
+	width: 100%;
+}
+
+.track .mixControls {
+	grid-column: 1 / -1;
+}
+
+.track .dial svg {
+	height: 28px;
+	width: 28px;
+}
+
+.track.active {
+	background-color: var(--raised);
+}
+
+[data-area="tracks"] .track.active {
+	background-color: #4d5860;
+}
+
+/* While dragging, the mouse belongs to the whole list */
+.track:active, #headers.dragging {
+	cursor: grabbing;
+}
+
+.track button {
+	height: 24px;
+	justify-content: center;
+	padding: 0;
+	width: 24px;
+}
+
+.track.active button:not(.on) {
+	background-color: var(--hover);
+}
+
+.track .on {
+	background-color: var(--accent);
+	color: #1c1206;
+	font-weight: 600;
+}
+
+.track > input {
+	background: none;
+	border: 0;
+	border-radius: 3px;
+	color: inherit;
+	font: inherit;
+	font-weight: 600;
+	height: 24px;
+	margin-left: -4px;
+	padding: 0 4px;
+	text-overflow: ellipsis;
+}
+
+/* Until it's being renamed, the name is part of the track, so it can be dragged */
+.track > input[readonly] {
+	pointer-events: none;
+}
+
+.track > input:not([readonly]) {
+	background-color: var(--sunken);
+}
+
+/* Volume and panning, for tracks and clips */
+.mixControls {
+	align-items: center;
+	display: grid;
+	gap: 8px;
+	grid-template-columns: auto 1fr;
+}
+
+.control {
+	border-radius: 3px;
+	position: relative;
+	touch-action: none;
+}
+
+.dial {
+	cursor: ns-resize;
+}
+
+.dial svg {
+	display: block;
+	fill: none;
+	height: 34px;
+	stroke-linecap: round;
+	stroke-width: 2.5;
+	width: 34px;
+}
+
+.dial .back {
+	stroke: #56616a;
+}
+
+.dial .fill {
+	stroke: var(--accent);
+}
+
+.dial .needle {
+	stroke: var(--text);
+	stroke-width: 2;
+}
+
+.mixSlider {
+	cursor: pointer;
+	height: 24px;
+}
+
+/* The filled part ends under the middle of the thumb */
+.mixSlider .rail {
+	--end: calc(7px + (100% - 14px) * var(--fraction));
+	background: linear-gradient(to right, var(--fill, #a4aeb5) var(--end), #56616a var(--end));
+	border-radius: 2px;
+	height: 4px;
+	inset: 10px 0 auto;
+	position: absolute;
+}
+
+.mixSlider.changed {
+	--fill: var(--accent);
+}
+
+.mixSlider .thumb {
+	background-color: var(--panel);
+	border: 2px solid var(--text);
+	border-radius: 50%;
+	height: 14px;
+	left: calc((100% - 14px) * var(--fraction));
+	position: absolute;
+	top: 5px;
+	width: 14px;
+}
+
+.control.mixed {
+	opacity: 0.5;
+}
+
+.bubble {
+	background-color: var(--sunken);
+	border-radius: 3px;
+	bottom: calc(100% + 1px);
+	font-variant-numeric: tabular-nums;
+	left: 50%;
+	padding: 2px 7px;
+	pointer-events: none;
+	position: absolute;
+	transform: translateX(-50%);
+	visibility: hidden;
+	white-space: nowrap;
+	z-index: 2;
+}
+
+/* The dial is at the edge of the panel, so centring its value would cut it off */
+.dial .bubble {
+	left: 0;
+	transform: none;
+}
+
+.control.dragging .bubble, .control:focus-visible .bubble, input.bubble {
+	visibility: visible;
+}
+
+.control input.bubble {
+	background-color: var(--sunken);
+	border: 0;
+	color: inherit;
+	font: inherit;
+	height: 24px;
+	pointer-events: auto;
+	width: 68px;
+}
+
+/* Below instead, or it would cover the boxes above */
+#clipSettings .bubble {
+	bottom: auto;
+	top: calc(100% + 1px);
+}
