@@ -69,6 +69,7 @@ export class Menus {
 			null,
 			this.studio.getItem("import"),
 			{ label: "Add preset...", action: () => this.studio.presets.window.show() },
+			{ label: "Export preset...", disabled: this.library.listed.length === 0, action: () => this.studio.presets.showExport(this.library.listed) },
 			{ label: "Missing files...", disabled: this.studio.missing.getFiles().length === 0, action: () => this.studio.missing.show() }
 		];
 	}
@@ -195,9 +196,10 @@ export class Menus {
 		}
 		// Right clicking part of the selection affects all of it
 		if (!this.view.selection.has(hit.clip.id)) this.studio.select(new Set([hit.clip.id]));
-		const audio = this.studio.files.getPartAudio(this.view.findPart(hit.clip, this.view.toTime(e.clientX - box.left)));
+		const part = this.view.findPart(hit.clip, this.view.toTime(e.clientX - box.left));
+		const audio = this.studio.files.getPartAudio(part);
 		return [
-			...(audio && this.library.isMissing(audio.id) ? [{ label: "Locate file...", action: () => this.studio.missing.locate(audio) }, null] : []),
+			...this.getLocateItems(findById(this.project.state.groups, part.group).files),
 			this.studio.getItem("cut"),
 			this.studio.getItem("copy"),
 			paste,
@@ -220,6 +222,12 @@ export class Menus {
 		];
 	}
 
+	// For the first missing file of a recording
+	getLocateItems(files) {
+		const missing = Object.values(files).find((id) => this.library.isMissing(id));
+		return missing ? [{ label: "Locate file...", action: () => this.studio.missing.locate(this.library.get(missing)) }, null] : [];
+	}
+
 	// For a recording
 	getLabelsMenu(e) {
 		const box = getElement("lanes").getBoundingClientRect();
@@ -229,7 +237,7 @@ export class Menus {
 		const found = this.studio.timing.findLabel(x, y);
 		const reset = found && resetLabel(tiers, importedTiers, found.tier, found.index);
 		return [
-			...(audio && this.library.isMissing(audio.id) ? [{ label: "Locate file...", action: () => this.studio.missing.locate(audio) }, null] : []),
+			...this.getLocateItems(this.studio.tabs.current.files),
 			...(this.view.isInRange(x, y) ? [
 				this.studio.getItem("copy"),
 				this.studio.getItem("loop"),
@@ -375,16 +383,18 @@ export class Menus {
 		const files = this.studio.files.getSelected();
 		const failed = files.filter((file) => file.status === "failed" && isLink(file.path));
 		const retry = failed.length > 0 ? [{ label: failed.length === 1 ? "Retry download" : "Retry failed downloads", action: () => this.studio.presets.retry(failed) }] : [];
+		const exporting = { label: "Export preset...", action: () => this.studio.presets.showExport(files) };
 		if (entry.type === "folder") {
 			return [
 				{ label: entry.isOpen ? "Close" : "Open", shortcut: "Enter", action: () => this.studio.files.toggleEntry(id) },
+				exporting,
 				...retry,
 				...end
 			];
 		}
 		const clips = this.studio.files.getClipsUsing(this.project.state, files.map((file) => file.id));
 		const recordings = files.filter((file) => file.isUnsaved);
-		const missing = files.find((file) => this.library.isMissing(file.id) && file.duration !== null);
+		const missing = files.find((file) => this.library.isMissing(file.id) && (file.duration !== null || file.kind === "video"));
 		const canUse = files.some((file) => file.status === "ready" || file.duration !== null);
 		const audio = files.filter((file) => file.kind === "audio");
 		return [
@@ -398,6 +408,8 @@ export class Menus {
 			null,
 			...this.getLinkItems(),
 			...(audio.length === 1 ? this.studio.links.getTranscriptItems(audio[0]) : []),
+			null,
+			exporting,
 			...end
 		];
 	}

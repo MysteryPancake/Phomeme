@@ -1,4 +1,4 @@
-// Reads and writes sessions as .phomeme files, which are JSON. They refer to audio by its path, and don't contain it.
+// Reads and writes sessions as .phomeme files, which are JSON. They refer to audio and videos by their paths, and don't contain them.
 // Transcripts are small and can't be recognised by their length, so they're included
 
 import { findById, fitOpenLayers, getClipGroups, getContentLength, MIN_DURATION, SMALLEST_TRACK, TALLEST_TRACK, TRACK_COLORS } from "./Clips.js";

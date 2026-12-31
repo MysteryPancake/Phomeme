@@ -25,7 +25,7 @@ The four `empty-*` files are the same document: two empty interval tiers and one
 - `empty-free-form` has comments and several values per line. The converter doesn't understand it and returns nothing. That looks right only because the file is empty
 - Point tiers (`TextTier`) aren't supported
 
-As they contain no labels, these files can't prove a parser works. Versions with a few real labels are needed.
+As they contain no labels, these files can't prove a parser works.
 
 ## Kept out of this repo
 The author has these locally:

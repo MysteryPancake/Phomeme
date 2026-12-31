@@ -5,7 +5,7 @@ import { clipEnd, combineMix, findById, fromRecordingTime, getClipGroups, getCli
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { findSnapSize, formatBeats, getBand, getBar, getTicks } from "./Grid.js";
 import { findEdge } from "./Labels.js";
-import { canUnlink, getLayerParts, getSound, pairLayers } from "./Layers.js";
+import { canUnlink, getLayerParts, getSound, KINDS, pairLayers } from "./Layers.js";
 import { Overview } from "./Overview.js";
 import { findFirstLabel } from "./Transcripts.js";
 
@@ -261,7 +261,8 @@ export class TimelineView {
 
 	// The rows a clip shows when its layers are combined, sharing the height below its name: { audio, transcript, top, height }
 	getRows(clip, laneTop, laneHeight) {
-		const rows = pairLayers(this.getLayers(clip));
+		const paired = pairLayers(this.getLayers(clip));
+		const rows = paired.length > 0 ? paired : [{ audio: null, transcript: null }]; // Only a video
 		const height = (laneHeight - this.nameHeight) / rows.length;
 		return rows.map((row, i) => ({ ...row, top: laneTop + this.nameHeight + i * height, height: height }));
 	}
@@ -271,9 +272,9 @@ export class TimelineView {
 		return this.getLayers(clip).filter((layer) => layer.kind === "transcript").flatMap((layer) => layer.parts).map((part) => ({ part: part, tiers: this.getTiers(part) }));
 	}
 
-	// The recording heard at a time in a clip, or otherwise its transcript, as a part
+	// The recording heard at a time in a clip, or otherwise its transcript or video, as a part
 	findPart(clip, time) {
-		const parts = [...this.getLayers(clip)].sort((a, b) => (a.kind === "transcript") - (b.kind === "transcript")).flatMap((layer) => layer.parts);
+		const parts = [...this.getLayers(clip)].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind)).flatMap((layer) => layer.parts);
 		return parts.find((part) => time >= part.start && time <= clipEnd(part)) || parts[0];
 	}
 
@@ -281,7 +282,8 @@ export class TimelineView {
 	getName(clip) {
 		if (this.recording && clip === this.recording.clip) return this.recording.name;
 		const names = [...getClipGroups(clip)].map((id) => removeExtension(findById(this.project.state.groups, id).name)).join(" + ");
-		return this.getLayers(clip).every((layer) => layer.kind === "transcript") ? `${names} (transcript)` : names;
+		const [kind, ...others] = new Set(this.getLayers(clip).map((layer) => layer.kind));
+		return kind !== "audio" && others.length === 0 ? `${names} (${kind})` : names;
 	}
 
 	// The transcript at a point on a clip, as { clip, part, tiers, shown, tier }. The shown tiers are those with a row, and the
@@ -493,6 +495,11 @@ export class TimelineView {
 		return { name: name, buffer: buffer, sampleRate: buffer ? buffer.sampleRate : 1, peaks: peaks, isMissing: this.library.isMissing(files.audio) };
 	}
 
+	isPartMissing(kind, part) {
+		if (this.recording && part.id === null) return false;
+		return this.library.isMissing(findById(this.project.state.groups, part.group).files[kind]);
+	}
+
 	getTiers(part) {
 		return this.library.get(findById(this.project.state.groups, part.group).files.transcript).tiers;
 	}
@@ -591,7 +598,9 @@ export class TimelineView {
 		if (end < 0 || start > this.width) return;
 		const colors = TRACK_COLORS[track.color];
 		const layers = this.getLayers(clip);
-		const isMissing = layers.some((layer) => layer.kind === "audio" && layer.parts.some((part) => this.getAudio(part).isMissing));
+		// A missing video only matters if there's nothing else to use, but its layer still shows it
+		const main = KINDS.find((kind) => layers.some((layer) => layer.kind === kind));
+		const isMissing = layers.some((layer) => layer.kind === main && layer.parts.some((part) => this.isPartMissing(main, part)));
 		const isSelected = this.selection.has(clip.id);
 		const left = Math.max(0, start);
 		const right = Math.min(this.width, end);
@@ -657,19 +666,21 @@ export class TimelineView {
 				const right = Math.min(this.width, this.toX(clipEnd(part)));
 				if (right <= left) return;
 				const isSelected = this.layer !== null && this.layer.clip === clip.id && this.layer.layer === i && this.layer.index === index;
-				const isMissing = layer.kind === "audio" && this.getAudio(part).isMissing;
+				const isMissing = this.isPartMissing(layer.kind, part);
 				context.globalAlpha = alpha;
 				context.fillStyle = isMissing ? "#4a2226" : isSelected ? colors.selected : colors.background;
 				context.fillRect(left, y, right - left, height);
 				const row = { audio: null, transcript: null, [layer.kind]: { ...layer, parts: [part] }, top: y, height: height };
 				this.drawRow(context, clip, row, colors.color);
-				if (hasSeveral && layer.kind === "audio" && right - left > 14) {
+				// Videos have nothing else to show
+				if ((layer.kind === "video" || (hasSeveral && layer.kind === "audio")) && right - left > 14) {
 					context.save();
 					context.beginPath();
 					context.rect(left, y, right - left - 4, NAME_HEIGHT);
 					context.clip();
 					context.fillStyle = "rgba(255, 255, 255, 0.7)";
-					context.fillText(removeExtension(this.getAudio(part).name), left + 5, y + NAME_HEIGHT / 2);
+					const { files } = findById(this.project.state.groups, part.group);
+					context.fillText(`${isMissing ? "Missing: " : ""}${removeExtension(this.library.get(files[layer.kind]).name)}`, left + 5, y + NAME_HEIGHT / 2);
 					context.restore();
 				}
 				context.fillStyle = "#15181b";

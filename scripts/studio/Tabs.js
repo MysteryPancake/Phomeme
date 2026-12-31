@@ -2,7 +2,7 @@
 
 import { findById, removeExtension, toRecordingTime } from "./Clips.js";
 import { getLeadKind } from "./Layers.js";
-import { getElement, isTyping } from "./Page.js";
+import { getElement, getPicture, isTyping } from "./Page.js";
 import { createState, isUnsaved, Project } from "./Project.js";
 import { ProjectTabs } from "./ProjectTabs.js";
 import { createFileTab, createNewProject, createTab, DEFAULT_NAME, getGroupFiles, getHistory } from "./Tab.js";
@@ -52,7 +52,7 @@ export class Tabs {
 		if (!tab.files) return { name: tab.name, isUnsaved: isUnsaved };
 		const [file, ...others] = Object.values(tab.files).map((id) => this.library.get(id));
 		const name = others.length > 0 ? this.library.getLink(file.id).name : removeExtension(file.name);
-		return { name: name, isUnsaved: isUnsaved, picture: tab.files.audio ? "waveform" : "transcript" };
+		return { name: name, isUnsaved: isUnsaved, picture: getPicture(getLeadKind(tab.files)) };
 	}
 
 	// In the window's title and the row of tabs

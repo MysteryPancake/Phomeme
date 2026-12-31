@@ -1,4 +1,5 @@
-// Downloads the files of presets, a few at a time. Audio is only decoded when it's first used, see Library.js
+// Downloads the files of presets, a few at a time. Audio is only decoded when it's first used, see Library.js.
+// Videos are huge, so they're never downloaded whole. The browser plays them from their link
 
 import { getFileName } from "./FileFinder.js";
 import { download, downloadAudio } from "./Presets.js";
@@ -62,6 +63,7 @@ export class Downloads {
 			file.blob = await downloadAudio(file.path, onProgress);
 			return;
 		}
+		if (file.kind === "video") return;
 		const tiers = await readTranscript(getFileName(file.path), await download(file.path, "transcript", onProgress));
 		Object.assign(file, { tiers: tiers, importedTiers: tiers, duration: getTranscriptLength(tiers) });
 	}

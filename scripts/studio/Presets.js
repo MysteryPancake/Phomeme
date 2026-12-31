@@ -3,8 +3,8 @@
 
 import { toPath } from "./FileFinder.js";
 
-const MEGABYTE = 1024 * 1024;
-const LIMITS = { index: 2 * MEGABYTE, transcript: 20 * MEGABYTE, audio: 150 * MEGABYTE };
+export const MEGABYTE = 1024 * 1024;
+export const LIMITS = { index: 2 * MEGABYTE, transcript: 20 * MEGABYTE, audio: 150 * MEGABYTE };
 const MOST_RECORDINGS = 5000;
 const LONGEST_NAME = 200;
 const LONGEST_LINK = 2000;

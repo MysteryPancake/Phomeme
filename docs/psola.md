@@ -102,6 +102,4 @@ Rendering 22 seconds with the pitch and formants raised by 20%:
 - Only sinc removes frequencies which no longer fit when formants are raised. The others alias
 - More than 128 points isn't offered, as the differences are already far below what can be heard
 
-## Not done yet
-- Crossfading two clips with their peaks lined up
-- Running in a worker. Analysing 40 seconds takes about 1.5 seconds, so long recordings will briefly freeze the page
+What's left to do is under "Pitch and stretching" and "Audio" in `todo.md`.

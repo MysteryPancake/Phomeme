@@ -24,3 +24,8 @@ export function pickFiles(id) {
 		input.click();
 	});
 }
+
+// The icon for a kind of file
+export function getPicture(kind) {
+	return kind === "audio" ? "waveform" : kind;
+}

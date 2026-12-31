@@ -1,4 +1,4 @@
-// Finding missing files. Sessions only refer to their audio, and browsers can't open a file from its path. MissingFiles.js is the
+// Finding missing files. Sessions only refer to their audio and videos, and browsers can't open a file from its path. MissingFiles.js is the
 // window for it
 
 import { isSameLength, rankMatches, readFolder } from "./FileFinder.js";
@@ -48,15 +48,14 @@ export class MissingSearch {
 				[blob] = await pickFiles("locatedFile");
 			}
 			this.studio.setStatus(`Reading ${blob.name}...`);
-			const buffer = await this.library.decode(blob).catch(() => {
-				throw new Error("the browser doesn't recognise it as audio");
-			});
-			if (buffer.duration < file.duration && !isSameLength(buffer.duration, file.duration)) {
-				const answer = await this.studio.ask(`${blob.name} is shorter than ${file.name} was, so some clips could end in silence. Use it anyway?`, [["Use it", "use"], ["Cancel", "cancel"]]);
+			const contents = await this.studio.files.read(file.kind, blob);
+			if (contents.duration < file.duration && !isSameLength(contents.duration, file.duration)) {
+				const answer = await this.studio.ask(`${blob.name} is shorter than ${file.name} was, so some clips could end ${file.kind === "audio" ? "in silence" : "with no picture"}. Use it anyway?`, [["Use it", "use"], ["Cancel", "cancel"]]);
 				if (answer !== "use") return;
 			}
 			if (!this.getFiles().includes(file)) return; // It was deleted or found while this was waiting
-			this.studio.files.fillAudio(file, blob.name, blob, buffer);
+			this.studio.files.fill(file, blob.name, blob, contents);
+			await this.find([{ path: blob.name, getFile: async () => blob }]); // A video and its sound can be the same file
 			this.lastLocated = handle;
 			this.studio.setStatus(`Found ${blob.name}`);
 			await this.updateLocked();
@@ -128,15 +127,15 @@ export class MissingSearch {
 			for (const candidate of rankMatches(file.path, candidates)) {
 				try {
 					const blob = await candidate.getFile();
-					const buffer = await this.library.decode(blob);
+					const contents = await this.studio.files.read(file.kind, blob);
 					if (!this.getFiles().includes(file)) break;
-					if (isSameLength(buffer.duration, file.duration)) {
-						this.studio.files.fillAudio(file, candidate.path, blob, buffer);
+					if (file.duration === null || isSameLength(contents.duration, file.duration)) {
+						this.studio.files.fill(file, candidate.path, blob, contents);
 						break;
 					}
 					isDifferent = true;
 				} catch (error) {
-					// It isn't audio, such as a transcript with the same name, or it can't be read
+					// It's something else, such as a transcript with the same name, or it can't be read
 				}
 			}
 			if (isDifferent && this.getFiles().includes(file)) different.push(file.name);

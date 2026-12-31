@@ -34,7 +34,7 @@ Linking puts things inside one clip, so they move, trim and split together. How 
 
 Everything linked is a subtrack of the clip, see below. Unlike Premiere, a transcript is drawn on top of its audio in one row, as it already is. The author only wants this for transcripts, because it looks nice. This is only the combined view: each is still a separate layer when the clip is opened. Two recordings can't be drawn on top of each other, so the combined view splits its height between them.
 
-This is built, except for videos and MIDI, see "Links and layers" in `studio.md`.
+This is built, except for MIDI and showing videos, see "Links and layers" in `studio.md`.
 
 Videos can be part of a link before they can be shown. Showing them needs a separate window, which comes later.
 
@@ -56,6 +56,7 @@ Right clicking any of them and choosing "Reset link" turns that one back into th
 - Linking again keeps things where they are, even if the transcript no longer lines up with the sound. Resetting is what lines them up
 - A transcript by itself is silent, and looks like its two rows of labels without a waveform
 - A video by itself is a plain clip with its name, until videos can be shown
+- Importing a video gives its sound as separate audio, linked to it
 
 ### Subtracks
 A clip acts like a folder of data, and can have several subtracks inside. They belong to the clip and not to the track it's on, so clips with completely different subtracks can sit on the same track:
@@ -258,8 +259,6 @@ The user can choose:
 - **Pitch detection method.** This changes where the marks are placed, and can be chosen for different parts of a recording, to correct sections where one method doesn't work well. Methods are grouped into low, medium and high quality, in that order
 - **Interpolation**, from nearest sample to large windowed sincs, grouped the same way. This is one setting shared by the whole project like in FL Studio, with a separate quality for previews and exports
 - **Window function**, such as triangle, Hann or Hamming. This changes how grains blend
-
-Later, add an STFT or other frequency based method. It needs good formant control: shifted voices must not sound like chipmunks.
 
 This processing should be a standalone web library that the editor uses, not code buried in the editor.
 

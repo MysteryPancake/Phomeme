@@ -45,4 +45,4 @@ A saved comparison table of JavaScript stretching libraries lists artifacts for 
 
 ## Other
 - `OLD_SPHINX/saywords.js` is the ancestor of text to speech: random phonemes, all stretched to one fixed length. Scoring replaced the random choice
-- `noteinversion` mirrors a note around an axis note. It could be a small piano roll feature
+- `noteinversion` mirrors a note around an axis note

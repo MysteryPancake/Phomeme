@@ -1,6 +1,7 @@
 // Files from presets. Their path is their link, so sessions can download them again. See Presets.js for reading presets
 
 import { Downloads } from "./Downloads.js";
+import { ExportWindow } from "./ExportWindow.js";
 import { KINDS } from "./Layers.js";
 import { count, getElement } from "./Page.js";
 import { checkLink, isFromPreset, isLink } from "./Presets.js";
@@ -17,6 +18,19 @@ export class PresetFiles {
 			this.studio.docking.open("files");
 			chosen.forEach(({ preset, recordings }) => this.add(preset, recordings));
 		});
+		this.exportWindow = new ExportWindow(getElement("exportPreset"), {
+			ask: (text, buttons) => this.studio.ask(text, buttons),
+			prepare: (file) => this.studio.files.prepare(file),
+			onFinish: (message) => this.studio.setStatus(message)
+		});
+	}
+
+	// Exports the recordings which some files are in. If they're all from the same preset, it begins with its details
+	showExport(files) {
+		const recordings = this.library.getRecordings().filter((recording) => recording.files.some((file) => files.includes(file))).sort((a, b) => a.files[0].order - b.files[0].order);
+		const [id, ...others] = new Set(recordings.map(({ files }) => files[0].folder));
+		const folder = others.length === 0 && this.library.folders.find((folder) => folder.id === id);
+		this.exportWindow.show(recordings, folder || {});
 	}
 
 	// Adds recordings from a preset to its folder, and downloads whatever isn't already here
@@ -24,7 +38,7 @@ export class PresetFiles {
 		const library = this.library;
 		let folder = library.folders.find((folder) => folder.url === preset.url);
 		if (!folder) {
-			folder = { id: library.createId("folder"), name: preset.name, url: preset.url, order: getNextOrder(), isOpen: true };
+			folder = { id: library.createId("folder"), name: preset.name, author: preset.author, description: preset.description, url: preset.url, order: getNextOrder(), isOpen: true };
 			library.folders.push(folder);
 		}
 		const files = recordings.flatMap((recording) => this.addRecording(folder, recording));
@@ -40,8 +54,9 @@ export class PresetFiles {
 		const library = this.library;
 		const find = (path) => library.listed.find((file) => file.path === path);
 		const audio = recording.audio && find(recording.audio);
-		// It could already have a transcript, from a session or chosen by the user
-		const kinds = KINDS.filter((kind) => recording[kind] && !(kind === "transcript" && audio && library.getLink(audio.id)));
+		// It could already have another transcript or video, from a session or chosen by the user
+		const linked = audio ? library.getLinked(audio.id) : {};
+		const kinds = KINDS.filter((kind) => recording[kind] && (!linked[kind] || library.get(linked[kind]).path === recording[kind]));
 		const added = [];
 		const files = kinds.map((kind) => {
 			let file = find(recording[kind]);
@@ -60,7 +75,7 @@ export class PresetFiles {
 	// Clips could already be using it, if it was missing from their session
 	finish(file) {
 		if (file.status !== "ready" || (this.studio.files.countClips([file.id]) === 0 && this.studio.tabs.getFileTabs(file.id).length === 0)) return;
-		if (file.kind === "audio") this.studio.files.prepare(file);
+		if (file.kind !== "transcript") this.studio.files.prepare(file);
 		else this.studio.timing.set(file, file.tiers);
 		this.studio.update();
 	}

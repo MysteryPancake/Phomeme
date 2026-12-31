@@ -1,7 +1,7 @@
 // What's linked inside a clip. Most clips have no "layers" property, which means they have everything their recording
 // does. The files of a recording are its hard link, which Library.js decides. Clips which were linked or unlinked list their own layers:
 //
-// layers: { kind, pieces }, where the kind is "audio" or "transcript"
+// layers: { kind, pieces }, where the kind is one of KINDS
 // pieces: { group, start, offset, duration, reversed, volume, pan }, each a part of a recording. The start is where it goes
 // inside the clip's contents, and the offset is how far into the recording it begins. The rest are left out if they aren't used
 //
@@ -13,12 +13,15 @@ import { addTrack, canSplit, clipEnd, combineMix, createLayer, findById, fitOpen
 
 const SAME_TIME = 1e-6; // Rounding can leave tiny gaps
 
-// Every kind of file, in the order their layers go. A recording can have one of each, and the first it has leads the others:
-// its length is the recording's, and clips of the whole recording stay with it if it's unlinked
-export const KINDS = ["audio", "transcript"];
+// Every kind of file, in the order their layers go. A recording can have one of each
+export const KINDS = ["audio", "transcript", "video"];
+
+// One file of each recording leads the others: its length is the recording's, and clips of the whole recording stay with it
+// if it's unlinked. Transcripts are last, as they don't know how long the recording is
+const LEADS = ["audio", "video", "transcript"];
 
 export function getLeadKind(files) {
-	return KINDS.find((kind) => files[kind]);
+	return LEADS.find((kind) => files[kind]);
 }
 
 function getGroupKinds(state, id) {
@@ -63,7 +66,7 @@ export function getSound(state, clip) {
 }
 
 // How the layers are combined into rows, as { audio, transcript }. Transcripts are drawn over the audio of the same
-// recording if they can be, or any other audio which has none
+// recording if they can be, or any other audio which has none. Videos have nothing to draw, so they're left out
 export function pairLayers(layers) {
 	const rows = layers.filter((layer) => layer.kind === "audio").map((layer) => ({ audio: layer, transcript: null }));
 	const getUsed = (layer) => (layer.parts || layer.pieces).map((part) => part.group);
@@ -359,7 +362,8 @@ function mergeClips(state, clips) {
 	const isShared = sounds.every((piece) => (piece.volume || 0) === volume && (piece.pan || 0) === pan);
 	const ids = new Set(clips.map((clip) => clip.id));
 	state.clips = state.clips.filter((clip) => clip === top || !ids.has(clip.id));
-	top.layers = pairLayers(layers).flatMap((row) => [row.audio, row.transcript].filter(Boolean)).map(({ key, ...layer }) => ({ ...layer, pieces: layer.pieces.map(function(piece) {
+	const drawn = pairLayers(layers).flatMap((row) => [row.audio, row.transcript].filter(Boolean));
+	top.layers = [...drawn, ...layers.filter((layer) => !drawn.includes(layer))].map(({ key, ...layer }) => ({ ...layer, pieces: layer.pieces.map(function(piece) {
 		if (!isShared) return piece;
 		const { volume, pan, ...rest } = piece;
 		return rest;

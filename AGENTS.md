@@ -2,7 +2,7 @@
 
 Phomeme is a sentence mixing tool. It takes a voice recording with a phoneme-timed transcript, and rearranges its words and phonemes to say something else.
 
-This file describes what the code does today. Read `docs/design.md` for where the project is heading before adding features or making design decisions.
+This file describes what the code does today. Read `docs/design.md` for where the project is heading before adding features or making design decisions. `docs/todo.md` lists everything still to do: put unfinished work there instead of in the other docs.
 
 These notes are for AI tools. `README.md` is for people: don't edit it unless asked. Keep this file up to date when the structure or behaviour described here changes.
 
@@ -29,10 +29,10 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 - `tests/psola/`: test page for the PSOLA library, with automatic checks
 - `tests/studio/`: automatic checks for the new editor
 - `tests/formats/`: example alignment files. Read `docs/test-files.md` before relying on them
-- The rest of `tools/`: standalone development scripts, not used by the apps
+- The rest of `tools/`: standalone development scripts, not used by the apps. `create-index.js` is broken, see `docs/todo.md`. `detect-pitch.js` needs `npm install --no-save wav-decoder`, and expects `inputmusic.wav` and `outputmusic.wav` in the current folder
 
 ## Running
-- Serve the root over HTTP, for example `python -m http.server`. Opening the files directly stops them loading JSON and text files
+- Serve the root over HTTP. `run.bat` on Windows and `sh run.sh` on Mac and Linux do this with Python, at `http://localhost:8000`, and open the browser. Opening the files directly stops them loading JSON and text files
 - There is no build step or linter. Check changes by using the page in a browser. Only the PSOLA library and the new editor have automatic checks, at `tests/psola/` and `tests/studio/`
 
 There is no `package.json`. The pages use plain script tags, not npm packages. There used to be an Electron desktop app which only opened `old-editor.html`, but the author removed it.
@@ -76,7 +76,7 @@ Voices live in separate repos because the audio is large (Rosen is about 680 MB)
 - https://github.com/MysteryPancake/Phomeme-Rosen
 - https://github.com/MysteryPancake/Phomeme-Kong
 
-`presets.json` links to each repo's `index.json`, an array of `{ name, audio, transcript, video }` URLs (`video` is optional). `index.html` also accepts more, and lets users add their own presets, see `docs/studio.md`. Transcripts are Gentle JSON. To add a voice, host a repo with an `index.json` and add an entry to `presets.json`.
+`presets.json` links to each repo's `index.json`, an array of `{ name, audio, transcript, video }` URLs (`video` is optional). `index.html` also accepts more, and lets users add their own presets, see `docs/studio.md`. Transcripts are Gentle JSON. To add a voice, export it with "Export preset..." in `index.html`, host that folder and add an entry to `presets.json`. Exported indexes are `{ name, author, description, recordings }` with relative links, which all three pages can read.
 
 `old-mixer.html` loads every transcript of a preset as one source of type `multiple`, and lists the audio files the mix used.
 
@@ -89,11 +89,6 @@ Parts of `scripts/editor/Editor.js` are placeholders:
 - Submitting a transcript only moves to the next step, nothing is aligned
 - Opening a `.phomeme` session only logs the file. Save, Undo, Redo and WebMAUS have no handler
 - No sentence mixing: the matching code only exists in `scripts/index/`
-
-## Known problems
-- `tools/server.command` and `tools/tts.command` point to an old `Desktop/PHOMEME` folder
-- `tools/create-index.js` expects a `PRESETS` folder which isn't in this repo
-- `tools/detect-pitch.js` needs `npm install --no-save wav-decoder`, and expects `inputmusic.wav` and `outputmusic.wav` in the current folder
 
 ## Style
 The existing code uses tabs, double quotes, semicolons, `function` callbacks, no frameworks. Prefer no build step. Browser scripts are named in PascalCase, everything else in kebab-case.

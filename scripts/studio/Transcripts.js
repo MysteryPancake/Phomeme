@@ -7,6 +7,8 @@
 
 import { rankMatches } from "./FileFinder.js";
 
+const SAME_TIME = 1e-4; // Seconds. Times are often rounded
+
 export function isTranscript(name) {
 	return /\.(json|textgrid)$/i.test(name);
 }
@@ -30,11 +32,14 @@ export function areTiers(tiers) {
 
 function readGentle(text) {
 	let words = null;
+	let tiers = null;
 	try {
-		words = JSON.parse(text).words;
+		({ words, tiers } = JSON.parse(text));
 	} catch (error) {
 		// It isn't JSON
 	}
+	// Those which Phomeme exported have the exact timing too
+	if (Array.isArray(tiers) && areTiers(tiers)) return tiers.map(({ name, labels }) => ({ name: name, labels: labels.map(({ start, end, label }) => ({ start: start, end: end, label: label })) }));
 	if (!Array.isArray(words)) throw new Error("it isn't a Gentle transcript");
 	const wordTier = { name: "words", labels: [] };
 	const phoneTier = { name: "phones", labels: [] };
@@ -49,6 +54,29 @@ function readGentle(text) {
 		}
 	}
 	return [wordTier, phoneTier];
+}
+
+// Gentle's phonemes only have durations, so each one lasts until the next. The first tier is the words, and the last is the
+// phonemes. Those outside words are left out
+function toGentleWord({ start, end, label }, phones) {
+	const inside = phones.filter((phone) => phone.start > start - SAME_TIME && phone.start < end - SAME_TIME);
+	const times = [start, ...inside.slice(1).map((phone) => phone.start), end];
+	return {
+		case: "success", word: label, alignedWord: label.toLowerCase(), start: start, end: end,
+		phones: inside.map(function(phone, i) {
+			const place = inside.length === 1 ? "S" : i === 0 ? "B" : i === inside.length - 1 ? "E" : "I";
+			return { phone: /^[a-z]+$/.test(phone.label) ? `${phone.label}_${place}` : phone.label, duration: times[i + 1] - times[i] };
+		})
+	};
+}
+
+// Makes a file from tiers. It's in Gentle's format so other software can use it, including old-mixer.html, but that can't
+// have gaps between phonemes or more than two tiers. So it also has the tiers themselves, which readTranscript uses instead
+export function createTranscript(tiers) {
+	const [words, ...others] = tiers;
+	const phones = others.length > 0 ? others[others.length - 1].labels : [];
+	const json = { transcript: words.labels.map(({ label }) => label).join(" "), words: words.labels.map((word) => toGentleWord(word, phones)), tiers: tiers };
+	return new Blob([JSON.stringify(json, null, "\t")], { type: "application/json" });
 }
 
 // Praat has several layouts, but only text in quotes and numbers by themselves count in any of them.

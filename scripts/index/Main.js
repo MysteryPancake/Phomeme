@@ -308,7 +308,17 @@ function loadPreset(preset) {
 	const waiting = document.getElementById("waiting");
 	waiting.textContent = "Loading " + preset.name + "...";
 	requestFile("GET", preset.url, error, function(response) {
-		const parts = JSON.parse(response);
+		const index = JSON.parse(response);
+		// Presets can also have details, with the recordings inside. This page can't use those without a transcript
+		const parts = (Array.isArray(index) ? index : index.recordings).filter(function(part) {
+			return part.audio && part.transcript;
+		}).map(function(part) {
+			return { audio: new URL(part.audio, preset.url).href, transcript: new URL(part.transcript, preset.url).href };
+		});
+		if (parts.length === 0) {
+			showError(error + " None of its recordings have both audio and a transcript.");
+			return;
+		}
 		const sources = [];
 		const audio = {};
 		let loaded = 0;

@@ -3,6 +3,7 @@
 // Dragging reorders them unless they're sorted by a column, and everything except sessions and folders can also be dragged to the timeline
 
 import { getCellText } from "./FileColumns.js";
+import { getPicture } from "./Page.js";
 
 const DRAG_START = 3; // Pixels before a click becomes a drag
 const NAME_WIDTH = 120; // The narrowest it can be, in pixels
@@ -14,7 +15,7 @@ export class FileList {
 	// "getEntries" returns { id, name, fileName, type, contents, details, isMissing, isUnsaved, isShown, isOpen, depth, kind } for each row,
 	// and whatever else the columns show.
 	// IDs are text. The type is "session", "file", "linked" for files which are linked, "layer" for a file inside one, or "folder".
-	// The kind is "audio" or "transcript", for the picture. Only rows which can open have "isOpen", and the depth is how many
+	// The kind is "audio", "transcript" or "video", for the picture. Only rows which can open have "isOpen", and the depth is how many
 	// rows it's inside. The details are for the tooltip, and so is the file name, which has its extension.
 	// The actions are { open(ids), toggle(id), startDrag(ids), endDrag(), move(ids, index) }. The index is which row they go before
 	constructor(list, header, columns, getEntries, actions) {
@@ -123,7 +124,7 @@ export class FileList {
 			label.append(arrow);
 			if (type !== "folder") {
 				const picture = document.createElement("span");
-				picture.className = `picture ${type === "session" ? "session" : kind === "transcript" ? "transcript" : "waveform"}`;
+				picture.className = `picture ${type === "session" ? "session" : getPicture(kind)}`;
 				label.append(picture);
 			}
 			const text = document.createElement("span");

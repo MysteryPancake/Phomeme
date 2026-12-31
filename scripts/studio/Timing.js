@@ -3,6 +3,7 @@
 
 import { getEnd } from "./Clips.js";
 import { areSameTiers } from "./Labels.js";
+import { getLeadKind } from "./Layers.js";
 import { getTiersEnd, getTranscriptLength } from "./Transcripts.js";
 
 export class Timing {
@@ -22,7 +23,7 @@ export class Timing {
 			// Each tab has its own undo
 			tab.markedTiers = tiers;
 			this.studio.tabs.getProject(tab).change((state) => Object.assign(state, { tiers: tiers, importedTiers: file.importedTiers }));
-			if (!tab.files.audio) this.studio.tabs.resizeFileTab(tab, Math.max(file.duration, getEnd(tab.session.state)));
+			if (getLeadKind(tab.files) === "transcript") this.studio.tabs.resizeFileTab(tab, Math.max(file.duration, getEnd(tab.session.state)));
 		}
 	}
 

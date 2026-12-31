@@ -52,7 +52,7 @@
 		<!-- The panels wait here until they're docked, and return here when closed -->
 		<div id="parked" hidden>
 			<div id="filesPanel">
-				<input type="file" id="audioFiles" accept="audio/*,video/*,.json,.TextGrid" multiple tabindex="-1" aria-label="Audio files and transcripts">
+				<input type="file" id="audioFiles" accept="audio/*,video/*,.json,.TextGrid" multiple tabindex="-1" aria-label="Audio, videos and transcripts">
 				<input type="file" id="transcriptFile" accept=".json,.TextGrid" tabindex="-1" aria-label="Transcript">
 				<div id="fileColumns" role="group" aria-label="Columns"></div>
 				<ul id="files" role="listbox" aria-label="Files" aria-multiselectable="true" tabindex="0"></ul>
@@ -123,10 +123,10 @@
 						<dt>Select a word or phoneme</dt><dd>Double click within it, or Shift + double click to select up to it</dd>
 						<dt>Select all of a clip</dt><dd>Double click between words</dd>
 						<dt>Open a recording by itself</dt><dd>Double click the file in the Files panel</dd>
-						<dt>Open only its audio or transcript</dt><dd>Double click that part under a clip or in the Files panel. Each has its own tab</dd>
-						<dt>Link audio to its transcript</dt><dd>Select both in the Files panel, then right click and choose Link</dd>
+						<dt>Open only its audio, transcript or video</dt><dd>Double click that part under a clip or in the Files panel. Each has its own tab</dd>
+						<dt>Link audio, a transcript and a video</dt><dd>Select them in the Files panel, then right click and choose Link</dd>
 						<dt>Show the files in a linked recording</dt><dd>Click its arrow in the Files panel</dd>
-						<dt>Show a clip's audio and transcript separately</dt><dd>Double click its name, or click the arrow beside it</dd>
+						<dt>Show a clip's audio, transcript and video separately</dt><dd>Double click its name, or click the arrow beside it</dd>
 						<dt>Take a layer out of a clip</dt><dd>Drag it onto another track</dd>
 						<dt>Fix the timing of a word or phoneme</dt><dd>Open its recording, then drag the line at either end</dd>
 						<dt>Stretch a word with its phonemes</dt><dd>Ctrl + drag the line at either end of the word</dd>
@@ -179,6 +179,26 @@
 					<button class="cancel">Cancel</button>
 				</div>
 			</div>
+		</dialog>
+		<dialog id="exportPreset" aria-labelledby="exportPresetTitle">
+			<form class="window">
+				<h2 id="exportPresetTitle">Export preset</h2>
+				<fieldset class="windowBody">
+					<div class="details">
+						<label for="presetName">Name</label><input type="text" id="presetName" name="name" class="link" autocomplete="off" maxlength="200">
+						<label for="presetAuthor">Author</label><input type="text" id="presetAuthor" name="author" class="link" autocomplete="off" maxlength="200">
+						<label for="presetDescription">Description</label><input type="text" id="presetDescription" name="description" class="link" autocomplete="off" maxlength="200">
+					</div>
+					<label class="everything"><input type="checkbox" class="all">Recordings</label>
+					<ul class="presets"></ul>
+					<label><input type="checkbox" class="copies"><span></span></label>
+				</fieldset>
+				<p class="message" role="status"></p>
+				<div class="windowEnd">
+					<button type="submit" class="primary">Export...</button>
+					<button type="button" class="cancel">Cancel</button>
+				</div>
+			</form>
 		</dialog>
 		<dialog id="question" aria-labelledby="questionText">
 			<div class="window">

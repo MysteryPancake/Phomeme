@@ -11,7 +11,10 @@ import { getFileUses, getLeadKind } from "./Layers.js";
 import { count, getElement } from "./Page.js";
 import { isUnsaved } from "./Project.js";
 import { getGroupFiles, getHistory, getNextOrder } from "./Tab.js";
-import { isTranscript, readTranscript } from "./Transcripts.js";
+import { findRecording, isTranscript, readTranscript } from "./Transcripts.js";
+import { isVideo, readVideo } from "./Video.js";
+
+const PROBLEMS = { audio: "the browser doesn't recognise it as audio", video: "the browser can't play it" };
 
 function isSameAudio(first, second) {
 	return first.length === second.length && first.every((value, i) => value === second[i]);
@@ -156,21 +159,24 @@ export class Files {
 	async import(blobs, place = null) {
 		const tab = this.studio.tabs.current;
 		const known = new Set(this.library.listed);
-		const files = [];
+		const added = new Map(blobs.map((blob) => [blob, []]));
 		const problems = [];
-		for (const blob of blobs) {
+		// Videos are last, as their sound might be one of the other files
+		for (const blob of [...blobs].sort((a, b) => isVideo(a) - isVideo(b))) {
 			this.studio.setStatus(`Importing ${blob.name}...`);
 			try {
-				files.push(isTranscript(blob.name) ? this.addTranscript(blob.name, await readTranscript(blob.name, blob)) : await this.addAudio(blob.name, blob));
+				if (isTranscript(blob.name)) added.set(blob, [this.addTranscript(blob.name, await readTranscript(blob.name, blob))]);
+				else added.set(blob, isVideo(blob) ? await this.addVideo(blob.name, blob) : [await this.addAudio(blob.name, blob)]);
 				this.list.update();
 			} catch (error) {
-				problems.push(`Couldn't read ${blob.name}: ${isTranscript(blob.name) ? error.message : "the browser doesn't recognise it as audio"}`);
+				problems.push(`Couldn't read ${blob.name}: ${isTranscript(blob.name) ? error.message : PROBLEMS.audio}`);
 			}
 		}
+		const files = [...new Set([...added.values()].flat())];
 		this.studio.links.linkSameNames(files.filter((file) => !known.has(file)));
 		// A transcript which was linked to something already listed doesn't need a clip of its own
-		const leads = new Set(files.map((file) => this.studio.links.getLinkedAudio(file.id) || file));
-		const sources = [...leads].filter((file) => files.includes(file)).map((file) => this.library.getSource(file));
+		const leads = new Set(files.filter((file) => file.kind !== "transcript" || files.includes(this.library.getLead(file.id))).map((file) => this.library.getLead(file.id)));
+		const sources = [...leads].map((file) => this.library.getSource(file));
 		if (place && sources.length > 0) {
 			// It might have taken long enough for the user to switch to another session, or delete this one
 			if (tab === this.studio.tabs.current) {
@@ -181,7 +187,7 @@ export class Files {
 			}
 		}
 		this.studio.update();
-		this.studio.setStatus(problems.length > 0 ? problems.join(". ") : `Imported ${files.map((file) => file.name).join(", ")}`, problems.length > 0);
+		this.studio.setStatus(problems.length > 0 ? problems.join(". ") : `Imported ${[...new Set(files.map((file) => file.name))].join(", ")}`, problems.length > 0);
 	}
 
 	// Lists a transcript, unless the same one is already there
@@ -193,14 +199,40 @@ export class Files {
 	// Lists some audio, unless exactly the same file is already there. Throws if it isn't audio.
 	// If it's a file which was missing, this finds it
 	async addAudio(name, blob) {
-		for (const file of this.library.listed.filter((file) => file.name === name && file.blob)) {
+		for (const file of this.library.listed.filter((file) => file.kind === "audio" && file.name === name && file.blob)) {
 			if (file.blob.size === blob.size && isSameAudio(await readBytes(file.blob), await readBytes(blob)) && file.isListed) return file;
 		}
 		const buffer = await this.library.decode(blob);
-		const missing = this.studio.missing.getFiles().find((file) => isSameName(file.path, name) && isSameLength(file.duration, buffer.duration));
+		const missing = this.studio.missing.getFiles().find((file) => file.kind === "audio" && isSameName(file.path, name) && isSameLength(file.duration, buffer.duration));
 		if (!missing) return this.add(this.library.addAudio(name, blob, buffer));
-		this.fillAudio(missing, name, blob, buffer);
+		this.fill(missing, name, blob, buffer);
 		return missing;
+	}
+
+	// Lists a video, and its sound as separate audio. If there's already audio with the same name and length, such as the
+	// better quality recording it came from, the video goes with that instead. Returns everything it listed.
+	// If there's only sound inside, it's the same as any other audio
+	async addVideo(name, blob) {
+		const contents = await readVideo(blob);
+		if (!contents) return [await this.addAudio(name, blob)];
+		const { duration } = contents;
+		const existing = this.library.listed.find((file) => file.kind === "video" && file.name === name && file.blob && file.blob.size === blob.size && isSameLength(file.duration, duration));
+		const missing = this.studio.missing.getFiles().find((file) => file.kind === "video" && isSameName(file.path, name) && (file.duration === null || isSameLength(file.duration, duration)));
+		if (missing && !existing) this.fill(missing, name, blob, contents);
+		const video = existing || missing || this.add(this.library.addVideo(name, blob, duration));
+		const linked = this.studio.links.getLinkedAudio(video.id);
+		const isWaiting = linked && this.library.isMissing(linked.id) && isSameName(linked.path, name);
+		const canUse = (file) => file.kind === "audio" && file.duration !== null && Math.abs(file.duration - duration) < 1 && !this.library.getLinked(file.id).video;
+		if (linked ? !isWaiting : findRecording(name, this.library.listed.filter(canUse))) return [video];
+		const audio = await this.addAudio(name, blob).catch(() => null); // Not every video has sound
+		return audio ? [audio, video] : [video];
+	}
+
+	// Reads what a file of some kind would need from a blob, for library.fill
+	async read(kind, blob) {
+		const contents = await (kind === "video" ? readVideo(blob) : this.library.decode(blob)).catch(() => null);
+		if (!contents) throw new Error(PROBLEMS[kind]);
+		return contents;
 	}
 
 	// Shows a file in the Files panel. New ones go at the end
@@ -219,17 +251,18 @@ export class Files {
 	/* Using files */
 
 	// Gets a file ready to use, decoding its audio if this is the first time. Returns whether it can be used.
-	// Missing audio can be, as it's only silent until it's found
+	// Missing audio and videos can be, as clips only need their length
 	async prepare(file) {
 		if (["waiting", "downloading"].includes(file.status)) {
 			this.studio.setStatus(`${file.name} is still downloading`, true);
 			return false;
 		}
 		if (file.status !== "ready") {
-			if (file.kind === "audio" && file.duration !== null) return true;
+			if (file.kind !== "transcript" && file.duration !== null) return true;
 			this.studio.setStatus(file.problem ? `${file.name} can't be used: ${file.problem}` : `${file.name} is missing`, true);
 			return false;
 		}
+		if (file.kind === "video") return this.prepareVideo(file);
 		if (file.kind !== "audio" || file.buffer) return true;
 		this.studio.setStatus(`Loading ${file.name}...`);
 		const { blob } = file;
@@ -239,7 +272,7 @@ export class Files {
 		file.decoding = null;
 		if (file.buffer) return true;
 		if (!buffer) {
-			Object.assign(file, { status: "failed", problem: "the browser doesn't recognise it as audio" });
+			Object.assign(file, { status: "failed", problem: PROBLEMS.audio });
 			this.studio.update();
 			this.studio.setStatus(`Couldn't load ${file.name}: ${file.problem}`, true);
 			return false;
@@ -250,17 +283,30 @@ export class Files {
 			this.studio.update();
 			return true;
 		}
-		this.fillAudio(file, file.path, blob, buffer);
+		this.fill(file, file.path, blob, buffer);
 		this.studio.setStatus(`Loaded ${file.name}`);
 		this.studio.links.checkLength(file);
 		return true;
+	}
+
+	// Those from presets aren't downloaded, so this is when their length is found out
+	async prepareVideo(file) {
+		if (file.duration !== null) return true;
+		this.studio.setStatus(`Loading ${file.name}...`);
+		const contents = await readVideo(file.blob || file.path);
+		if (contents) file.duration = contents.duration;
+		else Object.assign(file, { status: "failed", problem: PROBLEMS.video });
+		this.studio.update();
+		this.studio.setStatus(contents ? `Loaded ${file.name}` : `Couldn't load ${file.name}: ${file.problem}`, !contents);
+		this.studio.links.checkLength(file);
+		return Boolean(contents);
 	}
 
 	// Decodes what was chosen if it hasn't been used yet. Returns sources for placeSources, leaving out any which can't be used
 	async loadSources(chosen) {
 		const sources = [];
 		for (const { file, kind } of chosen) {
-			const lead = this.studio.links.getLinkedAudio(file.id) || file;
+			const lead = this.library.getLead(file.id);
 			if (await this.prepare(lead) && (file === lead || await this.prepare(file))) sources.push(this.library.getSource(file, kind));
 		}
 		return sources;
@@ -304,12 +350,13 @@ export class Files {
 
 	/* Changing and deleting files */
 
-	fillAudio(file, path, blob, buffer) {
-		if (this.engine.playing && !this.studio.recording.isOn && this.countClips([file.id]) > 0) this.studio.playback.pause(); // Its clips weren't playing
-		const isDifferent = !isSameName(file.name, path) || (file.duration !== null && !isSameLength(file.duration, buffer.duration));
-		this.library.fill(file, path, blob, buffer);
+	// Gives a file its audio or video, once it has been decoded or found
+	fill(file, path, blob, contents) {
+		if (file.kind === "audio" && this.engine.playing && !this.studio.recording.isOn && this.countClips([file.id]) > 0) this.studio.playback.pause(); // Its clips weren't playing
+		const isDifferent = !isSameName(file.name, path) || (file.duration !== null && !isSameLength(file.duration, contents.duration));
+		this.library.fill(file, path, blob, contents);
 		for (const tab of this.studio.tabs.getFileTabs(file.id)) {
-			this.studio.tabs.resizeFileTab(tab, buffer.duration);
+			if (tab.files[getLeadKind(tab.files)] === file.id) this.studio.tabs.resizeFileTab(tab, contents.duration);
 		}
 		if (isDifferent) {
 			this.rename(file, getFileName(path));
@@ -367,7 +414,7 @@ export class Files {
 		this.studio.links.remove(this.library.links.filter((link) => {
 			const kept = Object.values(link.files).filter((id) => !ids.includes(id)).length;
 			return kept > 0 && kept < Object.keys(link.files).length;
-		}));
+		}), files);
 		this.studio.tabs.forget(ids.flatMap((id) => this.studio.tabs.getFileTabs(id)));
 		for (const file of files) file.isListed = false;
 		for (const tab of this.studio.tabs.sessions) {

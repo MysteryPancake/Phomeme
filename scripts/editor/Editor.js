@@ -1787,7 +1787,12 @@ function loadPresets() {
 						} else {
 							throw new Error("HTTP error, status = " + response.status);
 						}
-					}).then(function(parts) {
+					}).then(function(index) {
+						// Presets can also have details, with the recordings inside
+						const parts = (Array.isArray(index) ? index : index.recordings).map(function(part) {
+							const getLink = (link) => link && new URL(link, presets[i].url).href;
+							return { name: part.name, audio: getLink(part.audio), transcript: getLink(part.transcript) };
+						});
 						closePopup();
 						setMenu("step2");
 						const elems = listPreset(presets[i].name);

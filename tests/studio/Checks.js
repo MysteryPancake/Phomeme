@@ -9,6 +9,7 @@ import { areSameTiers, findEdge, moveBoundary, resetLabel, stretchWords } from "
 import { canResetLink, canUnlink, extractLayer, extractLayerPart, followLinks, getFileUses, getLayerParts, getSound, linkClips, moveLayerPart, pairLayers, removeLayerPart, resetLinks, splitLayerPart, trimLayerPart, unlinkClips } from "../../scripts/studio/Layers.js";
 import { COLUMNS, FileColumns, getCellText, sortGroups } from "../../scripts/studio/FileColumns.js";
 import { getFileRows } from "../../scripts/studio/FileRows.js";
+import { Files } from "../../scripts/studio/Files.js";
 import { Library } from "../../scripts/studio/Library.js";
 import { GrowingPeaks, Peaks } from "../../scripts/studio/Peaks.js";
 import { createSession, createState, isUnsaved, Project } from "../../scripts/studio/Project.js";
@@ -19,11 +20,13 @@ import { formatPeak, toDecibels } from "../../scripts/studio/Meter.js";
 import { createSound, getBeats, Metronome, SOUNDS } from "../../scripts/studio/Metronome.js";
 import { parsePan, parseVolume } from "../../scripts/studio/MixControls.js";
 import { RecordingSettings } from "../../scripts/studio/RecordingSettings.js";
-import { findFirstLabel, findRecording, readTranscript } from "../../scripts/studio/Transcripts.js";
+import { createTranscript, findFirstLabel, findRecording, readTranscript } from "../../scripts/studio/Transcripts.js";
+import { isVideo, readVideo } from "../../scripts/studio/Video.js";
 import { TimelineInput } from "../../scripts/studio/TimelineInput.js";
 import { TimelineView } from "../../scripts/studio/TimelineView.js";
 import { createWav } from "../../scripts/studio/Wav.js";
 import { Folders } from "../../scripts/studio/Folders.js";
+import { countExisting, describeRecording, planFiles, writePreset } from "../../scripts/studio/PresetExport.js";
 import { checkLink, describeContents, download, findIndex, isFromPreset, readIndex, readPresets } from "../../scripts/studio/Presets.js";
 import { getFileName, isSameLength, rankMatches, readFolder } from "../../scripts/studio/FileFinder.js";
 
@@ -1149,6 +1152,135 @@ function checkLinks() {
 	check("Another transcript can be linked instead", followLinks(state, getLinked) && getFileUses(state).get(more.id).size === 1 && !followLinks(state, getLinked));
 }
 
+// Records a moment of a changing canvas, as browsers have no other way to make a video
+async function createVideo() {
+	const canvas = Object.assign(document.createElement("canvas"), { width: 32, height: 32 });
+	const context = canvas.getContext("2d");
+	const recorder = new MediaRecorder(canvas.captureStream(30));
+	const parts = [];
+	recorder.ondataavailable = (e) => parts.push(e.data);
+	const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+	recorder.start();
+	for (let i = 0; i < 20; i++) {
+		context.fillStyle = i % 2 ? "red" : "blue";
+		context.fillRect(0, 0, 32, 32);
+		await new Promise((resolve) => setTimeout(resolve, 30));
+	}
+	recorder.stop();
+	await stopped;
+	return new Blob(parts, { type: "video/webm" });
+}
+
+async function checkVideos() {
+	const library = new Library(null);
+	const tiers = [{ name: "words", labels: [{ start: 1, end: 2, label: "hello" }] }];
+	const add = (file) => Object.assign(file, { isListed: true, order: library.files.size });
+	const audio = add(library.add("audio", "Voice.wav", { duration: 10 }));
+	const words = add(library.addTranscript("Voice.json", tiers));
+	const video = add(library.addVideo("Voice.mp4", null, 12));
+	const getLinked = (id) => library.getLinked(id);
+
+	library.link([words, video]);
+	check("A video leads its transcript", library.getSource(words).duration === 12 && library.getLead(words.id) === video);
+	const state = createState();
+	placeSources(state, [library.getSource(video)], 0, 0);
+	library.unlink(library.getLink(video.id));
+	library.link([audio, words]);
+	check("A video can be added to files which are already linked", library.getLinkProblem([audio, video]) === null && library.getLinkProblem([audio, words]) !== null);
+	const link = library.link([video, audio]);
+	check("Adding a file keeps the others linked", library.links.length === 1 && Object.keys(link.files).join() === "audio,transcript,video" && link.name === "Voice");
+	check("Only one video can be linked", library.getLinkProblem([audio, library.addVideo("b.mp4", null, 1)]) !== null);
+	const [row] = getFileRows(library, new Map(), []).flatMap(({ rows }) => rows);
+	check("The Files panel says which recordings have a video", row.contents === "Transcript + audio + video" && row.format === "WAV + JSON + MP4", `${row.contents}, ${row.format}`);
+
+	followLinks(state, getLinked);
+	check("Placing a video by itself was a choice, so it doesn't gain audio", describeKinds(state, state.clips[0]) === "video");
+	const [clip] = placeSources(state, [library.getSource(audio)], 1, 0);
+	const [, , alone] = unlinkClips(state, idsOf([clip]));
+	check("Unlinking gives the video its own clip, which is silent", describeKinds(state, alone) === "video" && getSound(state, alone).length === 0);
+	const [linked] = linkClips(state, idsOf(state.clips.filter((other) => other !== state.clips[0])));
+	check("Linking clips keeps their videos", describeKinds(state, linked) === "audio+transcript+video");
+	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state: state }, library: library, zoom: 0.01, recording: null });
+	check("Clips with only a video have an empty row", view.getRows(alone, 0, 100).length === 1 && view.getName(alone) === "Voice.wav (video)".replace(".wav", ""), view.getName(alone));
+
+	const opened = await readProjectFile(createProjectFile(state, library));
+	const saved = opened.files.get(video.id);
+	check("Sessions refer to videos by their path", saved.kind === "video" && saved.path === "Voice.mp4" && saved.duration === 12);
+	const missing = library.addSaved(saved);
+	check("Videos are missing until they're found", library.isMissing(missing.id) && !library.isMissing(library.fill(missing, "Voice.mp4", new Blob(), { duration: 12 }).id));
+
+	check("Recognises videos by their type or name", isVideo({ name: "a", type: "video/mp4" }) && isVideo({ name: "a.MOV", type: "" }) && !isVideo({ name: "a.mp3", type: "audio/mpeg" }));
+	const blob = await createVideo();
+	const recorded = await readVideo(blob);
+	check("Reads how long a video is, even if it doesn't say", recorded && recorded.duration > 0.2 && recorded.duration < 5, recorded && recorded.duration);
+	const imported = new Library(new OfflineAudioContext(1, 1, RATE));
+	imported.decode = async () => new AudioBuffer({ length: Math.round(recorded.duration * RATE), sampleRate: RATE });
+	const files = Object.assign(Object.create(Files.prototype), { library: imported, studio: { missing: { getFiles: () => [] }, links: { getLinkedAudio: () => null } } });
+	const kinds = (await files.addVideo("Voice.webm", blob)).map((file) => file.kind).join();
+	await files.addVideo("Voice.webm", blob);
+	check("Importing a video also gives its sound, and only once", kinds === "audio,video" && imported.listed.length === 2, kinds);
+	check("Files with no picture aren't videos", await readVideo(createWav([new Float32Array(4410)], RATE)) === null && await readVideo(new Blob(["no"])) === null);
+}
+
+async function checkExporting() {
+	const tiers = [
+		{ name: "words", labels: [{ start: 1, end: 2, label: "Hello" }, { start: 3, end: 4, label: "you" }] },
+		{ name: "phones", labels: [{ start: 1.1, end: 1.4, label: "hh" }, { start: 1.5, end: 1.9, label: "ow" }, { start: 2.5, end: 2.6, label: "sil" }, { start: 3, end: 4, label: "y" }] }
+	];
+	const transcript = createTranscript(tiers);
+	const json = JSON.parse(await transcript.text());
+	check("Exported transcripts keep their exact timing", JSON.stringify(await readTranscript("a.json", transcript)) === JSON.stringify(tiers));
+	const gentle = json.words.map(({ word, phones }) => `${word} ${phones.map(({ phone, duration }) => `${phone} ${duration.toFixed(1)}`).join(" ")}`).join(", ");
+	check("They work as Gentle transcripts too", gentle === "Hello hh_B 0.5 ow_E 0.5, you y_S 1.0", gentle);
+	delete json.tiers;
+	check("Words keep their timing without the exact version", JSON.stringify((await readTranscript("a.json", new Blob([JSON.stringify(json)])))[0]) === JSON.stringify(tiers[0]));
+
+	const small = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await createWav([new Float32Array([0, 0.5, -1, 2])], RATE, false).arrayBuffer());
+	check("16 bit WAV files work, and clip anything too loud", small.length === 4 && [0, 0.5, -1, 1].every((value, i) => Math.abs(small.getChannelData(0)[i] - value) < 0.001));
+
+	const library = new Library(null);
+	const add = (file, blob = null) => Object.assign(file, { isListed: true, status: "ready", blob: blob });
+	const buffer = new AudioBuffer({ length: 10, sampleRate: RATE });
+	const audio = add(library.add("audio", "one/#1 100%.mp3", { duration: 1 }), new Blob(["first"]));
+	const words = add(library.addTranscript("one/#1 100%.json", tiers));
+	const video = add(library.add("video", "https://example.com/v.mp4", { duration: null }));
+	const same = add(library.add("audio", "two/#1 100%.MP3", { duration: 1 }), new Blob(["second"]));
+	const sound = add(library.add("audio", "Clip.mp4", { duration: 1, buffer: buffer }), new Blob(["video"]));
+	const missing = Object.assign(library.add("audio", "gone.wav", { duration: 1 }), { isListed: true, status: "missing" });
+	library.link([audio, words, video], "First");
+	const all = library.getRecordings().map(describeRecording);
+	check("Missing recordings can't be exported", all.find(({ name }) => name === "gone").problem === "Missing" && all.filter(({ problem }) => problem === null).length === 3 && missing.status === "missing");
+	const recordings = all.filter(({ problem }) => problem === null);
+	const plan = planFiles(recordings, false);
+	const names = plan.map(({ name }) => name).join();
+	check("Exported files have different names, and sound from videos becomes a WAV", names === "#1 100%.mp3,#1 100%.json,,#1 100% (2).mp3,Clip.wav", names);
+	const bad = planFiles([{ files: [{ kind: "audio", name: "_a:b?.wav", path: "a", blob: new Blob() }] }], false)[0].name;
+	check("Exported names work everywhere", bad === "a_b_.wav", bad);
+
+	const root = await navigator.storage.getDirectory();
+	const folder = await root.getDirectoryHandle("check-export", { create: true });
+	const details = { name: "Voice", author: "Me", description: "Test" };
+	const options = { prepare: async () => true, onProgress: () => {}, signal: new AbortController().signal };
+	const before = await countExisting(folder, plan);
+	const problems = await writePreset(folder, details, recordings, plan, options);
+	const read = async (folder, name) => (await folder.getFileHandle(name)).getFile();
+	const index = readIndex(await (await read(folder, "index.json")).text(), "https://example.com/voice/index.json");
+	const first = index.recordings[0];
+	check("Exported presets can be read again", problems.length === 0 && index.name === "Voice" && index.author === "Me" && index.recordings.length === 3 && index.skipped === 0 && first.name === "First" && first.video === "https://example.com/v.mp4");
+	const inside = await folder.getDirectoryHandle("recordings");
+	const saved = await read(inside, decodeURIComponent(first.audio.split("/").pop()));
+	check("Links lead to the exported files", first.audio.startsWith("https://example.com/voice/recordings/") && await saved.text() === "first", first.audio);
+	await writePreset(folder, details, recordings, plan, options);
+	check("Files which haven't changed aren't written again", (await read(inside, saved.name)).lastModified === saved.lastModified && before === 0 && await countExisting(folder, plan) === 5);
+	const controller = new AbortController();
+	controller.abort();
+	const empty = await root.getDirectoryHandle("check-cancelled", { create: true });
+	const wasStopped = await writePreset(empty, details, recordings, plan, { ...options, signal: controller.signal }).then(() => false, (error) => error.name === "AbortError");
+	check("Cancelling doesn't write an index", wasStopped && await countExisting(empty, plan) === 0);
+	await root.removeEntry("check-export", { recursive: true });
+	await root.removeEntry("check-cancelled", { recursive: true });
+}
+
 function checkColumns() {
 	const stored = new Map();
 	const storage = { getItem: (key) => stored.has(key) ? stored.get(key) : null, setItem: (key, value) => stored.set(key, value) };
@@ -1314,6 +1446,7 @@ function checkLayers() {
 
 checkEditing();
 checkLinks();
+await checkVideos();
 checkColumns();
 checkSilence();
 	checkLayers();
@@ -1344,6 +1477,7 @@ await checkFolders();
 await checkSaving();
 await checkTranscripts();
 await checkPresets();
+await checkExporting();
 document.getElementById("checksSummary").textContent = `${results.filter((result) => result.passed).length} of ${results.length} checks passed`;
 document.getElementById("checks").append(...results.map(function(result) {
 	const item = document.createElement("li");

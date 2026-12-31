@@ -121,7 +121,7 @@ export class Saving {
 			const loaded = this.library.listed.find((file) => !taken.includes(file) && this.isSameFile(file, details));
 			const file = loaded || this.studio.files.add(this.library.addSaved(details));
 			files.set(id, file);
-			if (file.duration === null) file.duration = details.duration;
+			if (file.duration === null) file.duration = details.duration || null;
 			if (file.kind !== "transcript") continue;
 			const { tiers, importedTiers } = details;
 			// If only one of them has changes to the timing, those are used
@@ -138,8 +138,9 @@ export class Saving {
 		for (const group of state.groups) {
 			group.files = Object.fromEntries(Object.entries(group.files).map(([kind, id]) => [kind, files.get(id).id]));
 			const linked = Object.values(group.files).map((id) => this.library.get(id));
-			if (linked.length < 2 || this.library.getLink(linked[0].id) && this.library.getLink(linked[0].id) === this.library.getLink(linked[1].id)) continue;
-			if (linked.every((file) => !this.library.getLink(file.id))) this.library.link(linked);
+			const link = this.library.getLink(linked[0].id);
+			if (linked.length < 2 || link && linked.every((file) => this.library.getLink(file.id) === link)) continue;
+			if (linked.every((file) => !this.library.getLink(file.id)) || this.library.getLinkProblem(linked) === null) this.library.link(linked);
 			else different.add(group.name);
 		}
 		if (followLinks(state, (id) => this.library.getLinked(id))) isChanged = true;
@@ -147,11 +148,12 @@ export class Saving {
 		return { files: [...files.values()], different: [...different], isChanged: isChanged };
 	}
 
-	// If a file in the library is the one a session means. Audio is recognised by its length, and transcripts by what they say
+	// If a file in the library is the one a session means. Audio and videos are recognised by their length, and transcripts by
+	// what they say. The length of a video from a preset might never have been needed
 	isSameFile(file, { kind, path, duration, importedTiers }) {
 		if (file.kind !== kind || !isSameName(file.path, path)) return false;
-		if (kind === "audio" ? file.duration === null : file.tiers.length === 0) return file.path === path;
-		return kind === "audio" ? isSameLength(file.duration, duration) : areSameTiers(file.importedTiers, importedTiers);
+		if (kind !== "transcript" ? file.duration === null || !duration : file.tiers.length === 0) return file.path === path;
+		return kind !== "transcript" ? isSameLength(file.duration, duration) : areSameTiers(file.importedTiers, importedTiers);
 	}
 
 	/* Saving */

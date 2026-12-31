@@ -3,7 +3,7 @@
 Notes on `index.html` and `scripts/studio/`. It was written from scratch to replace `old-editor.html`, see `design.md` for the plan.
 
 ## What works
-- Importing audio, from the File menu, by right clicking or by dropping files. Anything the browser can decode works
+- Importing audio and videos, from the File menu, by right clicking or by dropping files. Anything the browser can decode works. Videos can't be watched yet, but they can be linked, edited and saved like anything else
 - Moving, trimming, splitting, copying and deleting clips, on any number of tracks
 - Recording from a chosen microphone, while hearing the other tracks
 - Sliding the recording inside a clip, with the slip tool
@@ -31,12 +31,12 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 - Double clicking a word or phoneme to select its time, and dragging words, phonemes or any selected time out of their clip with Ctrl
 - Opening a recording by itself in a tab, to fix when its words and phonemes start and end, and resetting them
 - Opening a clip to see its audio and transcript as separate layers, which can be moved, trimmed, split, deleted or taken out
-- Linking any audio file to any transcript in the Files panel, and unlinking them, including those from presets
+- Linking any audio, transcript and video in the Files panel, and unlinking them, including those from presets
 - Linking clips into one, unlinking them, and resetting a clip to how its recording is
 - Downloading preset voices, including ones people host themselves
 - Several sessions open at once, in tabs inside the timeline. They share one list of files, and clips can be copied between them
 
-Not built yet: renaming, adding and deleting labels, videos, sentence mixing, crossfades (overlapping clips play on top of each other), pitch and stretching, and exporting.
+`todo.md` lists what isn't built yet. Until there are crossfades, overlapping clips play on top of each other.
 
 ## Files
 | File | What it does |
@@ -63,7 +63,7 @@ Not built yet: renaming, adding and deleting labels, videos, sentence mixing, cr
 | `Layers.js` | What's linked inside a clip, and every edit to it |
 | `Boundaries.js` | Finds where words and phonemes start and end, for snapping |
 | `Labels.js` | Changes and resets the timing of labels |
-| `Library.js` | Every audio file and transcript, and the links between them |
+| `Library.js` | Every audio file, transcript and video, and the links between them |
 | `Peaks.js` | Summaries of audio which make waveforms fast to draw |
 | `Engine.js` | Playback. `scheduleClips` works on an `OfflineAudioContext` too, so exporting can use it |
 | `Metronome.js` | The metronome and its sounds |
@@ -89,6 +89,9 @@ Not built yet: renaming, adding and deleting labels, videos, sentence mixing, cr
 | `PresetWindow.js` | The window for choosing presets, and adding them by link |
 | `Downloads.js` | Downloads the files of presets, a few at a time |
 | `Transcripts.js` | Reads transcripts, and matches them to recordings |
+| `ExportWindow.js` | The window for exporting a preset |
+| `PresetExport.js` | Writes recordings and their index to a folder |
+| `Video.js` | Recognises videos, and reads how long they are |
 | `Folders.js` | The folders the user has picked, which the browser remembers |
 | `FileFinder.js`, `MissingFiles.js` | Working out which files are the missing ones, and the window which lists them |
 | `NumberEditing.js` | Text boxes for numbers, which can be dragged and scrolled |
@@ -108,7 +111,7 @@ When adding something, put it in the part which owns the state it changes. `Stud
 
     {
         nextId, bpm, beats, beatUnit,
-        groups: [{ id, name, files: { audio, transcript }, duration }],
+        groups: [{ id, name, files: { audio, transcript, video }, duration }],
         tracks: [{ id, name, color, volume, pan, muted, solo, height }],
         clips: [{ id, group, track, start, offset, duration, volume, pan, reversed }]
     }
@@ -137,7 +140,7 @@ Everything on screen updates through `project.onChange`. The selection, range, g
 - Never change layers in place, as split and copied clips share them
 - `clip.group` is only the first recording. Use `getClipGroups` for all of them
 - Editing one layer keeps only what the clip shows, then `fit` makes the clip fit around it. Anything touching an end of the clip gets the rest of its recording back, so trimming can still reveal it
-- `pairLayers` decides what the combined view draws together: each transcript goes over the audio of the same recording, or otherwise any audio without one
+- `pairLayers` decides what the combined view draws together: each transcript goes over the audio of the same recording, or otherwise any audio without one. Videos have nothing to draw, so it leaves them out, and a clip with only a video is blank. Their layers show the file's name
 - `isOpen` is whether a clip shows its layers. `track.openLayers` is how many rows that takes, which `fitOpenLayers` works out after every edit
 - `view.findClip` never finds layers, and `view.findLayer` finds nothing else. Only one part of a layer can be selected, in `view.layer`, and never along with clips
 - Layers have no title bars, as the author found them unnecessary. Any part of a layer drags it, and the recording's name is only shown if the clip has several. They have no mute or solo either, as the track's are enough
@@ -165,15 +168,30 @@ This follows the old editor. The Files panel is one list of everything which is 
 - There can be no sessions open. Then `tabs.current` is `tabs.nothing`, an empty stand-in so other code doesn't need to check, and the timeline is hidden. It must never be edited: commands which work without a session have `where: "anywhere"` in `Commands.js`. Menu items which aren't commands have to check `hasSession`
 
 ### Links between files
-Audio and transcripts are separate files, which know nothing about each other. A link in `library.links` is the only relation between them, and is what `design.md` calls a hard link. It has at most one file of each kind in `KINDS`. The Files panel shows it as one row with its files inside.
+Audio, transcripts and videos are separate files, which know nothing about each other. A link in `library.links` is the only relation between them, and is what `design.md` calls a hard link. It has at most one file of each kind in `KINDS`. The Files panel shows it as one row with its files inside.
 
 - Selecting files and choosing "Link" or "Unlink" makes and removes them, whatever the files are called and wherever they came from. Ctrl+L and Ctrl+Shift+L do this if the Files panel was used last, and otherwise link clips
-- Presets, opening a session and importing make them too. New files are linked to the only other one with the same name, in either order, preferring files imported along with them. If several match, none are linked
+- Presets, opening a session and importing make them too. New files are linked to the only other one with the same name, in either order, preferring files imported along with them. If several of a kind match, none of that kind are linked
+- Linking a file to one which is already linked adds it to that link, if there's none of its kind. Unlinking only some of a recording's files takes those out, and the rest stay linked
 - Dropping one transcript onto a clip or a file, or "Import transcript..." in their menus, links it to that one. If the audio already had one, that becomes a separate file
 - `getLinkProblem` says why files can't be linked. A transcript which lasts over a second longer than the audio is probably for something else. That isn't known for presets until the audio is decoded, so `links.checkLength` unlinks them then
-- After changing any links, call `links.apply`. It runs `followLinks` on every version of every session, so undo never goes back to an old link. Links can't be undone, but unlinking and linking again gets everything back
-- The first kind in `KINDS` leads. Clips of the whole recording belong to the audio, so they gain and lose its transcript. A transcript placed by itself stays by itself, even if it's linked later. Clips with their own `layers` keep them, and `separateFile` gives those a group with only that file
-- To add videos, add the kind to `KINDS` and the library, and draw its layer
+- After changing any links, call `links.apply`. It closes tabs which showed all of a recording, if it isn't the same any more. It runs `followLinks` on every version of every session, so undo never goes back to an old link. Links can't be undone, but unlinking and linking again gets everything back
+- One file leads each recording: the audio, or otherwise the video, or otherwise the transcript. `getLeadKind` decides this, and `KINDS` is only the order of the layers. The recording is as long as its lead. Clips of the whole recording belong to the audio, so they gain and lose its transcript and video. A transcript placed by itself stays by itself, even if it's linked later. Clips with their own `layers` keep them, and `separateFile` gives those a group with only that file
+
+### Exporting presets
+"Export preset..." is in the File menu, and when right clicking anything in the Files panel, which only exports what's selected. It writes `index.json` and a `recordings` folder, which can be uploaded anywhere. It needs `showDirectoryPicker`, so it only works in Chrome and Edge.
+
+- Links in the index are relative. Videos from presets stay as links to where they were, unless the user chooses to copy them
+- Transcripts include any edited timing. `createTranscript` writes Gentle JSON so `old-mixer.html` can read it, plus `tiers` with the exact timing, which `readTranscript` prefers
+- Sound taken from a video becomes a 16 bit WAV. Any other audio is copied as it is
+- The index is written last, and files which are already the same are left alone. Files from an earlier export which aren't used any more aren't deleted
+
+### Videos
+Importing a video lists two linked files: the video, and its sound as ordinary audio. The video itself is always silent, so nothing about playback has to change. If there's already audio with the same name and about the same length, such as a WAV beside it, the video is linked to that instead. `addVideo` in `Files.js` does this.
+
+- Videos from presets are never downloaded, as they're huge. The browser can play them from their link, so their status goes straight to "ready". Their length isn't known until `files.prepare` needs it, which is only if they're used without audio
+- A video in the library only has a `blob`, or a link as its `path`. The player will need one or the other
+- A missing video only turns a clip red if the clip has no audio or transcript. Otherwise only its layer is red
 
 ### Switching
 There is one `Project`, one `TimelineView` and one of everything else on the page. Switching tabs changes what they hold, instead of building the page again. `tabs.show` puts the current one away and brings out another.
@@ -264,7 +282,7 @@ A preset is an `index.json`, either a list of recordings or an object with detai
         { "name": "Poem", "audio": "audio/poem.mp3", "transcript": "audio/poem.json" }
     ] }
 
-- Each recording needs `audio`, `transcript` or both. Links can be relative to the index. `video` is listed in the window but not downloaded yet, and anything else is ignored
+- Each recording needs `audio`, `transcript` or both, and can have a `video`, see "Videos". Links can be relative to the index. Anything else is ignored
 - A plain list has no name, so it's named after its folder. `old-mixer.html` can only read plain lists with full links
 - A GitHub repository can be added by its link, without GitHub Pages. Its `index.json` is read from the default branch. Other hosts have to allow other sites to use their files (CORS)
 
@@ -388,7 +406,6 @@ To add a panel, put its element in `#parked` in `index.html`, then list it where
 
 - Closed panels, and those behind another tab, are moved back to `#parked`. Their elements always exist, so other code can use them without checking
 - The timeline is the main panel. It can be moved but not closed, and takes the leftover space when the window is resized
-- Panels can't float outside the window yet
 
 ## Icons
 Each icon is a file in `icons/studio/`, 16 by 16 pixels. The style sheet uses them as masks filled with the text colour, so they can turn orange. Only the shape matters: any colour in the file is ignored, and transparent parts stay empty.

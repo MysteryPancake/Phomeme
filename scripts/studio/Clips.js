@@ -193,7 +193,7 @@ export function createLayer(kind, { id, duration }) {
 }
 
 // Puts each source on its own track, adding tracks if there aren't enough. Returns the new clips.
-// Sources can also have a "kind" to only use one of their files, which is "audio" or "transcript"
+// Sources can also have a "kind" to only use one of their files, see KINDS in Layers.js
 export function placeSources(state, sources, row, time) {
 	return sources.map(function(source, i) {
 		while (state.tracks.length <= row + i) addTrack(state);

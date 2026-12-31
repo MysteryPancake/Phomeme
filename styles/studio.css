@@ -250,6 +250,10 @@ header {
 	mask-image: url("../icons/studio/transcript.svg");
 }
 
+.picture.video {
+	mask-image: url("../icons/studio/video.svg");
+}
+
 .picture.zoom-in {
 	mask-image: url("../icons/studio/zoom-in.svg");
 }
@@ -994,7 +998,69 @@ dialog::backdrop {
 	flex: none;
 }
 
-#addPreset .message {
+#exportPreset fieldset {
+	border-left: 0;
+	border-right: 0;
+	margin: 0;
+	min-width: 0;
+}
+
+#exportPreset .details {
+	align-items: center;
+	display: grid;
+	gap: 8px;
+	grid-template-columns: 74px 1fr;
+}
+
+#exportPreset fieldset > label {
+	align-items: center;
+	display: flex;
+	gap: 8px;
+}
+
+#exportPreset fieldset > label[hidden] {
+	display: none;
+}
+
+#exportPreset .everything {
+	font-weight: 600;
+	margin-top: 14px;
+}
+
+#exportPreset .presets {
+	list-style: none;
+	margin: 8px 0;
+	max-height: 34vh;
+	overflow-y: auto;
+	padding: 0;
+	scrollbar-color: var(--hover) transparent;
+	scrollbar-width: thin;
+}
+
+#exportPreset .recording {
+	align-items: center;
+	display: flex;
+	gap: 8px;
+	padding: 2px 0;
+}
+
+#exportPreset input[type="checkbox"] {
+	flex: none;
+}
+
+#exportPreset .link:disabled {
+	color: #7b868e;
+}
+
+#exportPreset .detail {
+	color: var(--dim);
+	flex: none;
+	font-size: 11px;
+	text-align: right;
+	width: 140px;
+}
+
+#addPreset .message, #exportPreset .message {
 	min-height: 18px;
 	overflow-wrap: anywhere;
 	padding: 6px 18px 0;

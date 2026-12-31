@@ -1,14 +1,14 @@
 // Every file the sessions can use, and how they belong together. It's kept apart from the sessions' states as audio never
 // changes and is too big to copy. Sessions refer to files by their IDs.
 //
-// Audio and transcripts are separate files, which know nothing about each other. The only relation between them is a link,
+// Audio, transcripts and videos are separate files, which know nothing about each other. The only relation between them is a link,
 // which makes a recording out of one file of each kind. This is what design.md calls a hard link. It doesn't matter where
 // the files or the link came from, so imports, presets, sessions and the user all make the same thing
 
 import { removeExtension } from "./Clips.js";
 import { getFileName } from "./FileFinder.js";
 import { areSameTiers } from "./Labels.js";
-import { KINDS } from "./Layers.js";
+import { getLeadKind, KINDS } from "./Layers.js";
 import { GrowingPeaks, Peaks } from "./Peaks.js";
 import { getTiersEnd, getTranscriptLength } from "./Transcripts.js";
 
@@ -18,6 +18,11 @@ function createPeaks(buffer) {
 		channels.push(buffer.getChannelData(i));
 	}
 	return new Peaks(channels);
+}
+
+function getOwnDetails(kind) {
+	if (kind === "audio") return { blob: null, buffer: null, peaks: new GrowingPeaks(), isUnsaved: false };
+	return kind === "video" ? { blob: null } : { tiers: [], importedTiers: [], savedTiers: null };
 }
 
 export class Library {
@@ -34,11 +39,13 @@ export class Library {
 		// Audio also has { blob, buffer, peaks, isUnsaved }. The blob is the original file. The buffer is null until it's first
 		// needed, as decoded audio takes far more memory. Recordings are unsaved, as they aren't in any file yet
 		//
+		// Videos also have { blob }, which is null if it's from a preset. Those are played from their link instead of being downloaded
+		//
 		// Transcripts also have { tiers, importedTiers, savedTiers }, see Transcripts.js. Replace the whole list to change it.
 		// The imported ones are from before the user changed any timing, and the saved ones are from when a session was last saved
 		this.files = new Map();
 		this.links = []; // { id, name, files, isOpen }, where the files are { kind: ID } and it's open if the Files panel shows them
-		this.folders = []; // { id, name, url, order, isOpen }, for presets
+		this.folders = []; // { id, name, author, description, url, order, isOpen }, for presets
 		this.lastId = 0;
 	}
 
@@ -57,8 +64,7 @@ export class Library {
 	}
 
 	add(kind, path, details) {
-		const own = kind === "audio" ? { blob: null, buffer: null, peaks: new GrowingPeaks(), isUnsaved: false } : { tiers: [], importedTiers: [], savedTiers: null };
-		const file = { id: this.createId("file"), kind: kind, name: getFileName(path), path: path, duration: null, status: "ready", progress: 0, problem: null, isListed: false, order: 0, folder: null, ...own, ...details };
+		const file = { id: this.createId("file"), kind: kind, name: getFileName(path), path: path, duration: null, status: "ready", progress: 0, problem: null, isListed: false, order: 0, folder: null, ...getOwnDetails(kind), ...details };
 		this.files.set(file.id, file);
 		return file;
 	}
@@ -71,15 +77,21 @@ export class Library {
 		return this.add("transcript", path, { duration: getTranscriptLength(tiers), tiers: tiers, importedTiers: tiers });
 	}
 
-	// One from a session, which has everything except the audio
+	addVideo(path, blob, duration) {
+		return this.add("video", path, { blob: blob, duration: duration });
+	}
+
+	// One from a session, which has everything except the audio and videos. The length is 0 if it was never known
 	addSaved({ kind, path, duration, tiers, importedTiers }) {
-		if (kind === "audio") return this.add(kind, path, { duration: duration, status: "missing" });
+		if (kind !== "transcript") return this.add(kind, path, { duration: duration || null, status: "missing" });
 		return this.add(kind, path, { duration: duration, status: tiers.length > 0 ? "ready" : "missing", tiers: tiers, importedTiers: importedTiers });
 	}
 
-	// Gives a file its audio. It might not be the same length, if the user chose a different file
-	fill(file, path, blob, buffer) {
-		return Object.assign(file, { path: path, duration: buffer.duration, blob: blob, buffer: buffer, peaks: createPeaks(buffer), status: "ready", problem: null });
+	// Gives a file its audio, or its video if that's what it is. It might not be the same length, if the user chose a different
+	// file. The contents are decoded audio, or what readVideo returns
+	fill(file, path, blob, contents) {
+		const sound = file.kind === "audio" ? { buffer: contents, peaks: createPeaks(contents) } : {};
+		return Object.assign(file, { path: path, duration: contents.duration, blob: blob, ...sound, status: "ready", problem: null });
 	}
 
 	// Throws if the file isn't audio
@@ -92,10 +104,10 @@ export class Library {
 		this.links = this.links.filter((link) => !Object.values(link.files).includes(id));
 	}
 
-	// If a session can't play some audio until it's found
+	// If a session can't play some audio or a video until it's found
 	isMissing(id) {
 		const { kind, status, buffer } = this.get(id);
-		return kind === "audio" && !buffer && ["missing", "failed"].includes(status);
+		return kind !== "transcript" && !buffer && ["missing", "failed"].includes(status);
 	}
 
 	// Changes to timing are only saved inside sessions
@@ -127,30 +139,52 @@ export class Library {
 		}).filter(Boolean);
 	}
 
+	// The one which leads goes first, see Layers.js
 	sort(files) {
-		return [...files].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+		const lead = getLeadKind(Object.fromEntries(files.map((file) => [file.kind, file])));
+		return [...files].sort((a, b) => (b.kind === lead) - (a.kind === lead) || KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
 	}
 
-	// Why files can't be linked, or null if they can
+	// The file which leads the recording this one is in, which can be itself
+	getLead(id) {
+		return this.sort(Object.values(this.getLinked(id)).map((id) => this.get(id)))[0];
+	}
+
+	// Some files and everything linked to them
+	addLinked(files) {
+		return [...new Set(files.flatMap((file) => [file, ...Object.values(this.getLinked(file.id)).map((id) => this.get(id))]))];
+	}
+
+	// Why files can't be linked, or null if they can. Files can be added to those which are already linked, if it has none of that kind
 	getLinkProblem(files) {
 		if (files.length < 2) return "Select the files to link first, such as some audio and its transcript";
-		const linked = files.find((file) => this.getLink(file.id));
-		if (linked) return `${linked.name} is already linked. Unlink it first`;
-		const extra = files.find((file, i) => files.some((other, j) => j < i && other.kind === file.kind));
+		const link = this.getLink(files[0].id);
+		if (link && files.every((file) => this.getLink(file.id) === link)) return "They're already linked";
+		const findExtra = (files) => files.find((file, i) => files.some((other, j) => j < i && other.kind === file.kind));
+		const extra = findExtra(files);
 		if (extra) return `Only one ${extra.kind === "audio" ? "audio file" : extra.kind} can be in a link`;
-		const [lead, ...others] = this.sort(files);
+		const all = this.addLinked(files);
+		if (findExtra(all)) return `${files.find((file) => this.getLink(file.id)).name} is already linked. Unlink it first`;
+		const [lead, ...others] = this.sort(all);
 		const long = others.find((file) => this.isTooLong(file, lead));
 		return long ? `${long.name} is longer than ${lead.name}, so it's probably for something else` : null;
 	}
 
-	// Aligners can disagree slightly about where the audio ends. It can't be checked until both are known
-	isTooLong(transcript, audio) {
-		return audio.duration !== null && getTiersEnd(transcript.tiers) > audio.duration + 1;
+	// Only transcripts can be. Aligners can disagree slightly about where the audio ends. It can't be checked until both are known
+	isTooLong({ kind, tiers }, lead) {
+		return kind === "transcript" && lead.duration !== null && getTiersEnd(tiers) > lead.duration + 1;
 	}
 
-	// Check for problems first. Sessions have to be told afterwards, see followLinks in Layers.js
-	link(files, name = removeExtension(this.sort(files)[0].name)) {
-		const link = { id: this.createId("link"), name: name, files: Object.fromEntries(this.sort(files).map((file) => [file.kind, file.id])), isOpen: false };
+	// Check for problems first. Sessions have to be told afterwards, see followLinks in Layers.js.
+	// Files which were already linked bring everything they were linked to
+	link(files, name = null) {
+		const all = this.sort(this.addLinked(files));
+		const old = this.links.filter((link) => all.some((file) => this.getLink(file.id) === link));
+		const link = {
+			id: this.createId("link"), name: name || (old.length > 0 ? old[0].name : removeExtension(all[0].name)),
+			files: Object.fromEntries(all.map((file) => [file.kind, file.id])), isOpen: old.some((link) => link.isOpen)
+		};
+		this.links = this.links.filter((other) => !old.includes(other));
 		this.links.push(link);
 		return link;
 	}
@@ -162,7 +196,7 @@ export class Library {
 	// What placeSources needs for the recording a file is in. The kind is to only use that part of it
 	getSource(file, kind = null) {
 		const files = this.getLinked(file.id);
-		const [lead] = this.sort(Object.values(files).map((id) => this.get(id)));
+		const lead = this.getLead(file.id);
 		return { name: lead.name, files: files, duration: lead.duration, ...(kind ? { kind: kind } : {}) };
 	}
 }
