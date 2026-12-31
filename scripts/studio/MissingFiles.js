@@ -1,8 +1,8 @@
 // The window which lists missing files, so they can be located
 
 export class MissingFiles {
-	// "getFiles" returns { audio, name, clips } for each missing file. The actions are
-	// { locate(audio), search(), searchRemembered() }
+	// "getFiles" returns { id, name, clips } for each missing file. The actions are
+	// { locate(id), search(), searchRemembered() }
 	constructor(dialog, getFiles, actions) {
 		this.dialog = dialog;
 		this.getFiles = getFiles;
@@ -35,7 +35,7 @@ export class MissingFiles {
 		}
 		this.rememberedButton.classList.toggle("primary", canAsk);
 		this.searchButton.classList.toggle("primary", !canAsk);
-		this.list.replaceChildren(...files.map(({ audio, name, clips }) => {
+		this.list.replaceChildren(...files.map(({ id, name, clips }) => {
 			const item = document.createElement("li");
 			const label = document.createElement("span");
 			label.className = "name";
@@ -47,7 +47,7 @@ export class MissingFiles {
 			const button = document.createElement("button");
 			button.textContent = "Locate...";
 			button.setAttribute("aria-label", `Locate ${name}`);
-			button.addEventListener("click", () => this.actions.locate(audio));
+			button.addEventListener("click", () => this.actions.locate(id));
 			item.append(label, uses, button);
 			return item;
 		}));

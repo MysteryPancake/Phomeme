@@ -11,6 +11,8 @@ export class PresetWindow {
 		this.message = dialog.querySelector(".message");
 		this.link = dialog.querySelector(".link");
 		this.addButton = dialog.querySelector(".add");
+		this.linkButton = dialog.querySelector("[type=submit]");
+		this.isChecking = false; // While a link is being downloaded
 		this.builtIn = [];
 		this.added = this.load();
 		this.indexes = new Map(); // From a preset's link to its index, or to an error message
@@ -22,6 +24,7 @@ export class PresetWindow {
 			e.preventDefault();
 			this.addLink();
 		});
+		this.link.addEventListener("input", () => this.updateLink());
 		this.ready = this.loadBuiltIn();
 	}
 
@@ -56,6 +59,7 @@ export class PresetWindow {
 	async show() {
 		this.message.textContent = "";
 		this.link.value = "";
+		this.updateLink();
 		this.picked.clear();
 		this.opened.clear();
 		this.update();
@@ -78,9 +82,14 @@ export class PresetWindow {
 		this.update();
 	}
 
+	updateLink() {
+		this.linkButton.disabled = this.isChecking || this.link.value.trim() === "";
+	}
+
 	async addLink() {
-		const button = this.dialog.querySelector("[type=submit]");
-		button.disabled = true;
+		if (this.linkButton.disabled) return;
+		this.isChecking = true;
+		this.updateLink();
 		this.message.textContent = "Checking...";
 		try {
 			await this.ready;
@@ -100,7 +109,8 @@ export class PresetWindow {
 		} catch (error) {
 			this.message.textContent = `Couldn't add this link: ${error.message}.`;
 		}
-		button.disabled = false;
+		this.isChecking = false;
+		this.updateLink();
 	}
 
 	// Anything already in the Files panel stays there
@@ -184,6 +194,7 @@ export class PresetWindow {
 		box.checked = recordings.length > 0 && picked.size === recordings.length;
 		box.indeterminate = picked.size > 0 && !box.checked;
 		box.disabled = recordings.length === 0;
+		row.classList.toggle("unavailable", box.disabled);
 		row.title = typeof index === "string" ? `Couldn't open it: ${index}` : [author && `By ${author}`, description].filter(Boolean).join("\n") || name;
 		const arrow = document.createElement("button");
 		arrow.type = "button";

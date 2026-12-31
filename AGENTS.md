@@ -7,25 +7,25 @@ This file describes what the code does today. Read `docs/design.md` for where th
 These notes are for AI tools. `README.md` is for people: don't edit it unless asked. Keep this file up to date when the structure or behaviour described here changes.
 
 ## Three pages
-`studio.html` is intended to replace the other two eventually. Until then `index.html` is the only one which can mix, so keep it working.
+`index.html` is the new editor, called the studio in the code, and is the main page. It is replacing the other two, which were renamed from `index.html` and `editor.html`. `old-mixer.html` is still the only one which can mix, so keep it working.
 
-| | `index.html` | `editor.html` | `studio.html` |
+| | `old-mixer.html` (was `index.html`) | `old-editor.html` (was `editor.html`) | `index.html` (was `studio.html`) |
 |---|---|---|---|
 | What | First prototype, a form which exports an Adobe Audition session | Second prototype, a multitrack editor, unfinished | The new multitrack editor, in progress. Build new features here |
 | Scripts | `scripts/index/` | `scripts/editor/` | `scripts/studio/`, as modules |
 | Style | `styles/index.css` | `styles/editor.css` | `styles/theme.css` and `styles/studio.css` |
 
-`index.html` and `editor.html` share no scripts, only `presets.json` and `icons/`. `studio.html` only shares `presets.json` with them, and has its own icons in `icons/studio/`. Read `docs/studio.md` before changing it.
+`old-mixer.html` and `old-editor.html` share no scripts, only `presets.json` and `icons/`. `index.html` only shares `presets.json` with them, and has its own icons in `icons/studio/`. Read `docs/studio.md` before changing it.
 
 ## Layout
-- `index.html`, `editor.html`, `studio.html`: must stay in the root, GitHub Pages serves them at `https://mysterypancake.github.io/Phomeme`
+- `index.html`, `old-mixer.html`, `old-editor.html`: must stay in the root. GitHub Pages serves `index.html` at `https://mysterypancake.github.io/Phomeme`, and the others by name under it
 - `scripts/lib/`: vendored libraries, don't edit. `midi.js` and `tonal.js` aren't loaded by any page
-- `styles/theme.css`: the look of the new pages, shared by `studio.html` and the test pages
+- `styles/theme.css`: the look of the new pages, shared by `index.html` and the test pages
 - `scripts/psola/`: pitch, stretch and formant shifting library, not used by any of the pages yet. Read `docs/psola.md` before changing it
 - `presets.json`: list of hosted voices, see below
-- `tools/lookup/lookup.json`: maps aligner-specific phoneme symbols to general ones. Loaded by `index.html`. Generated from the text files beside it by `tools/generate-lookup.js`
-- `tools/lookup/phone-dictionary.txt`: loaded by `index.html`. 3.4 MB, one `word PHONE PHONE...` per line. Search it, don't read it whole
-- `tools/adobe/`: ExtendScript (ES3) run inside After Effects. `convert-audition.jsx` is also a download on `index.html`
+- `tools/lookup/lookup.json`: maps aligner-specific phoneme symbols to general ones. Loaded by `old-mixer.html`. Generated from the text files beside it by `tools/generate-lookup.js`
+- `tools/lookup/phone-dictionary.txt`: loaded by `old-mixer.html`. 3.4 MB, one `word PHONE PHONE...` per line. Search it, don't read it whole
+- `tools/adobe/`: ExtendScript (ES3) run inside After Effects. `convert-audition.jsx` is also a download on `old-mixer.html`
 - `tests/psola/`: test page for the PSOLA library, with automatic checks
 - `tests/studio/`: automatic checks for the new editor
 - `tests/formats/`: example alignment files. Read `docs/test-files.md` before relying on them
@@ -35,9 +35,9 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 - Serve the root over HTTP, for example `python -m http.server`. Opening the files directly stops them loading JSON and text files
 - There is no build step or linter. Check changes by using the page in a browser. Only the PSOLA library and the new editor have automatic checks, at `tests/psola/` and `tests/studio/`
 
-There is no `package.json`. The pages use plain script tags, not npm packages. There used to be an Electron desktop app which only opened `editor.html`, but the author removed it.
+There is no `package.json`. The pages use plain script tags, not npm packages. There used to be an Electron desktop app which only opened `old-editor.html`, but the author removed it.
 
-## How index.html works
+## How old-mixer.html works
 Scripts are plain globals loaded in order by `<script>` tags, with no modules.
 
 1. `Main.js` reads the form and fills `inputData` (source) and `outputData` (destination). Each is `{ data, type, file }`
@@ -62,7 +62,7 @@ Words and phonemes use the same code but are scored separately. Phoneme runs sto
 ### Formats
 `Convert.js` contains the format converters. None have automated tests, and only Gentle has been used much.
 
-| Format | Can be uploaded on `index.html` |
+| Format | Can be uploaded on `old-mixer.html` |
 |---|---|
 | Gentle JSON | Yes |
 | Praat TextGrid (WebMAUS) | Yes |
@@ -76,9 +76,9 @@ Voices live in separate repos because the audio is large (Rosen is about 680 MB)
 - https://github.com/MysteryPancake/Phomeme-Rosen
 - https://github.com/MysteryPancake/Phomeme-Kong
 
-`presets.json` links to each repo's `index.json`, an array of `{ name, audio, transcript, video }` URLs (`video` is optional). `studio.html` also accepts more, and lets users add their own presets, see `docs/studio.md`. Transcripts are Gentle JSON. To add a voice, host a repo with an `index.json` and add an entry to `presets.json`.
+`presets.json` links to each repo's `index.json`, an array of `{ name, audio, transcript, video }` URLs (`video` is optional). `index.html` also accepts more, and lets users add their own presets, see `docs/studio.md`. Transcripts are Gentle JSON. To add a voice, host a repo with an `index.json` and add an entry to `presets.json`.
 
-`index.html` loads every transcript of a preset as one source of type `multiple`, and lists the audio files the mix used.
+`old-mixer.html` loads every transcript of a preset as one source of type `multiple`, and lists the audio files the mix used.
 
 ## Old editor status
 `docs/editor-notes.md` covers how the editor works, its shortcuts, known bugs and performance.

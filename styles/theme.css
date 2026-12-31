@@ -1,5 +1,5 @@
 /* Shared by every new page. Greys are for the interface, colour is for what matters: each track has its own,
-and orange means active or changed from the default. Areas are separated by tone and space, not borders */
+orange means active or changed from the default, and red is for recording. Areas are separated by tone and space, not borders */
 :root {
 	--back: #15181b;
 	--panel: #24292d;
@@ -9,6 +9,7 @@ and orange means active or changed from the default. Areas are separated by tone
 	--text: #dde2e5;
 	--dim: #98a3aa;
 	--accent: #ff9a3c;
+	--record: #e5383b;
 	color-scheme: dark;
 }
 

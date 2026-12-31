@@ -107,7 +107,12 @@ export function getTiersEnd(tiers) {
 	return tiers.reduce((end, { labels }) => labels.reduce((last, label) => Math.max(last, label.end), end), 0);
 }
 
-// Finds the only file with the same name as a transcript, ignoring their types. Names like "1.wav" are common,
+// How long a transcript is by itself, when there's no audio to say. The space at the end lets its last label be made longer
+export function getTranscriptLength(tiers) {
+	return getTiersEnd(tiers) + 1;
+}
+
+// Finds the only file with the same name as another, ignoring their types. Names like "1.wav" are common,
 // so if there are several it returns null instead of guessing. Files are anything with a name
 export function findRecording(name, files) {
 	const matches = rankMatches(name, files.map((file) => ({ path: file.name, file: file })));

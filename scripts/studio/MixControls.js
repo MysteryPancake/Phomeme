@@ -1,8 +1,8 @@
 // The volume and panning controls, shared by tracks and clips. Laid out like Audacity's: a dial for panning, then a volume slider.
 // Values appear above while dragging. Double click to reset, or right click to type
 
+import { SILENT } from "./Clips.js";
 import { getDragSpeed, isCtrl } from "./Controls.js";
-import { SILENT } from "./Engine.js";
 
 const RADIUS = 9;
 const SWEEP = 135; // Degrees either side of the top

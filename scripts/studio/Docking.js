@@ -62,9 +62,12 @@ export class Docking {
 		return check(layout) && seen.includes(this.main) && new Set(seen).size === seen.length && seen.every((id) => Object.hasOwn(this.panels, id));
 	}
 
+	onReset() {} // Can be replaced, to reset anything else which counts as the layout
+
 	reset() {
 		this.layout = copy(this.defaultLayout);
 		this.finishChange();
+		this.onReset();
 	}
 
 	/* Finding things in the tree */

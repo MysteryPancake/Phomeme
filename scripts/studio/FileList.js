@@ -1,14 +1,26 @@
-// The list of everything which is loaded: sessions, the audio they can all use, and folders of recordings from presets.
-// Dragging reorders them, and audio can also be dragged to the timeline
+// The list of everything which is loaded: sessions, the audio and transcripts they can all use, and folders of them from presets.
+// Files which are linked are one row, which opens to show them.
+// Dragging reorders them unless they're sorted by a column, and everything except sessions and folders can also be dragged to the timeline
+
+import { getCellText } from "./FileColumns.js";
 
 const DRAG_START = 3; // Pixels before a click becomes a drag
+const NAME_WIDTH = 120; // The narrowest it can be, in pixels
+const COLUMN_GAP = 8; // The style sheet uses the same numbers for these
+const ROW_PADDING = 24;
 
 export class FileList {
-	// "getEntries" returns { id, name, type, contents, details, isMissing, clips, isUnsaved, isShown, isOpen } for each row.
-	// IDs are text. The type is "session", "audio", "folder", or "part" for what's inside a folder. The details are for the tooltip.
+	// The header is where the names of the columns go, which are from FileColumns.js.
+	// "getEntries" returns { id, name, fileName, type, contents, details, isMissing, isUnsaved, isShown, isOpen, depth, kind } for each row,
+	// and whatever else the columns show.
+	// IDs are text. The type is "session", "file", "linked" for files which are linked, "layer" for a file inside one, or "folder".
+	// The kind is "audio" or "transcript", for the picture. Only rows which can open have "isOpen", and the depth is how many
+	// rows it's inside. The details are for the tooltip, and so is the file name, which has its extension.
 	// The actions are { open(ids), toggle(id), startDrag(ids), endDrag(), move(ids, index) }. The index is which row they go before
-	constructor(list, getEntries, actions) {
+	constructor(list, header, columns, getEntries, actions) {
 		this.list = list;
+		this.header = header;
+		this.columns = columns;
 		this.getEntries = getEntries;
 		this.actions = actions;
 		this.entries = [];
@@ -24,6 +36,18 @@ export class FileList {
 		this.addMouse();
 		this.addReordering();
 		this.addKeyboard();
+		// They only fit side by side in a wide panel, so the header follows the rows
+		list.addEventListener("scroll", () => {
+			header.scrollLeft = list.scrollLeft;
+		});
+		header.addEventListener("scroll", () => {
+			list.scrollLeft = header.scrollLeft; // Tab can scroll to a button
+		});
+		columns.onChange(() => {
+			this.showHeader();
+			this.update();
+		});
+		this.showHeader();
 	}
 
 	get items() {
@@ -39,27 +63,53 @@ export class FileList {
 		return this.entries.some((entry) => entry.id === id && entry.type === "folder");
 	}
 
+	showHeader() {
+		const { shown, sort } = this.columns;
+		const focused = this.header.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+		const style = this.header.parentElement.style;
+		style.setProperty("--columns", shown.map(({ width }) => width ? `${width}px` : `minmax(${NAME_WIDTH}px, 1fr)`).join(" "));
+		style.setProperty("--columns-width", `${shown.reduce((total, { width = NAME_WIDTH }) => total + width + COLUMN_GAP, ROW_PADDING - COLUMN_GAP)}px`);
+		this.header.replaceChildren(...shown.map(({ id, label }) => {
+			const button = document.createElement("button");
+			const direction = sort && sort.id === id ? (sort.isDown ? "descending" : "ascending") : null;
+			button.dataset.id = id;
+			button.className = direction || "";
+			button.textContent = label;
+			button.title = `Sort by ${label.toLowerCase()}`;
+			button.setAttribute("aria-label", direction ? `${button.title}, ${direction}` : button.title);
+			button.addEventListener("click", () => this.columns.sortBy(id));
+			return button;
+		}));
+		const button = [...this.header.children].find((button) => button.dataset.id === focused);
+		if (button) button.focus();
+	}
+
 	update() {
+		if (this.dragged) return; // Sorting could rebuild the list, which would interrupt dragging. It updates afterwards
 		this.entries = this.getEntries();
+		const [, ...cells] = this.columns.shown;
 		this.rebuild();
 		this.items.forEach((item, i) => {
-			const { name, type, contents, details, isUnsaved, isShown, isMissing, isOpen, clips } = this.entries[i];
+			const { name, fileName, contents, details, isUnsaved, isShown, isMissing, isOpen } = this.entries[i];
+			if (isOpen !== undefined) item.setAttribute("aria-expanded", isOpen);
 			item.classList.toggle("missing", isMissing);
 			item.classList.toggle("unsaved", isUnsaved);
 			item.classList.toggle("shown", isShown);
 			item.classList.toggle("open", Boolean(isOpen));
-			item.title = details ? `${name}\n${details}` : name;
-			if (type !== "session") item.children[1].textContent = contents;
-			item.lastChild.textContent = clips || "";
+			item.title = [fileName || name, contents, details].filter(Boolean).join("\n");
+			cells.forEach((column, j) => {
+				item.children[j + 1].textContent = getCellText(column, this.entries[i]);
+			});
 		});
 	}
 
 	rebuild() {
-		const key = JSON.stringify(this.entries.map(({ id, name, type }) => [id, name, type]));
+		const count = this.columns.shown.length;
+		const key = JSON.stringify([count, this.entries.map(({ id, name, type, isOpen }) => [id, name, type, isOpen !== undefined])]);
 		// Rebuilding the list would interrupt dragging from it, so only do it when it's different
 		if (key === this.shownKey) return;
 		this.shownKey = key;
-		this.list.replaceChildren(...this.entries.map(function({ id, name, type }) {
+		this.list.replaceChildren(...this.entries.map(function({ id, name, type, isOpen, depth = 0, kind }) {
 			const item = document.createElement("li");
 			item.id = `file-${id}`;
 			item.dataset.id = id;
@@ -67,22 +117,23 @@ export class FileList {
 			item.className = type;
 			const label = document.createElement("span");
 			label.className = "label";
-			const picture = document.createElement("span");
-			picture.className = type === "folder" ? "arrow" : `picture ${type === "session" ? "session" : "waveform"}`;
-			label.append(picture);
+			label.style.paddingLeft = `${depth * 16}px`;
+			const arrow = document.createElement("span");
+			arrow.className = isOpen === undefined ? "space" : "arrow";
+			label.append(arrow);
+			if (type !== "folder") {
+				const picture = document.createElement("span");
+				picture.className = `picture ${type === "session" ? "session" : kind === "transcript" ? "transcript" : "waveform"}`;
+				label.append(picture);
+			}
 			const text = document.createElement("span");
 			text.className = "name";
 			text.textContent = name;
 			label.append(text);
 			item.append(label);
-			if (type === "session") {
-				label.classList.add("wide"); // There's nothing to say about them, so there's more room for the name
-			} else {
-				const contents = document.createElement("span");
-				contents.className = "contents";
-				item.append(contents);
+			for (let i = 1; i < count; i++) {
+				item.append(document.createElement("span")); // The other columns. update() fills these in
 			}
-			item.append(document.createElement("span")); // How many clips there are. update() fills these in
 			return item;
 		}));
 		this.select([...this.selection].filter((id) => this.entries.some((entry) => entry.id === id)));
@@ -126,7 +177,8 @@ export class FileList {
 			const canDrag = id !== null && (wasSelected || Boolean(e.target.closest(".label")));
 			if (id !== null) e.target.closest("li").draggable = canDrag;
 			const isAdding = e.shiftKey || e.ctrlKey || e.metaKey;
-			this.press = { id: id, wasSelected: wasSelected, canBox: !canDrag, moved: false, x: e.clientX, y: e.clientY, startY: this.toListY(e.clientY), startX: e.clientX, kept: isAdding ? [...this.selection] : [] };
+			this.isArrow = Boolean(e.target.closest(".arrow"));
+			this.press = { id: id, wasSelected: wasSelected, canBox: !canDrag, moved: false, x: e.clientX, y: e.clientY, startY: this.toListY(e.clientY), startX: this.toListX(e.clientX), kept: isAdding ? [...this.selection] : [] };
 			if (id === null) {
 				if (!isAdding) this.select([]);
 			} else if (!wasSelected || e.shiftKey) {
@@ -140,7 +192,7 @@ export class FileList {
 			press.x = e.clientX;
 			press.y = e.clientY;
 			if (!press.moved) {
-				if (Math.hypot(press.x - press.startX, this.toListY(press.y) - press.startY) < DRAG_START) return;
+				if (Math.hypot(this.toListX(press.x) - press.startX, this.toListY(press.y) - press.startY) < DRAG_START) return;
 				press.moved = true;
 				list.append(this.box);
 				this.scrollNearEdges();
@@ -152,13 +204,14 @@ export class FileList {
 			this.finish();
 			// Pressing a selected file might have been the start of dragging them all, so this waits until now
 			if (press && press.wasSelected && !press.moved && !e.shiftKey) this.selectWith(press.id, e);
-			// Folders open with one click, unless it was for selecting several things
-			if (press && this.isFolder(press.id) && !press.moved && !e.shiftKey && !e.ctrlKey && !e.metaKey) this.actions.toggle(press.id);
+			// Folders and arrows open with one click, unless it was for selecting several things. The rest of a
+			// recording only selects it, and double clicking opens it in a tab
+			if (press && (this.isFolder(press.id) || this.isArrow) && !press.moved && !e.shiftKey && !e.ctrlKey && !e.metaKey) this.actions.toggle(press.id);
 		});
 		list.addEventListener("pointercancel", () => this.finish());
 		// Capturing the pointer makes this event come from the list, so it uses where it was pressed instead
 		list.addEventListener("dblclick", () => {
-			if (this.lastId !== null && !this.isFolder(this.lastId)) this.actions.open([this.lastId]);
+			if (this.lastId !== null && !this.isFolder(this.lastId) && !this.isArrow) this.actions.open([this.lastId]);
 		});
 		list.addEventListener("dragstart", (e) => {
 			this.press = null;
@@ -174,6 +227,7 @@ export class FileList {
 			this.dragged = null;
 			this.showDropIndex(null);
 			this.actions.endDrag();
+			this.update();
 			if (isDropped) this.actions.move(dragged, dropIndex);
 		});
 	}
@@ -183,6 +237,10 @@ export class FileList {
 		list.addEventListener("dragover", (e) => {
 			if (!this.dragged) return;
 			e.preventDefault();
+			if (this.columns.sort) {
+				e.dataTransfer.dropEffect = "none";
+				return;
+			}
 			e.dataTransfer.dropEffect = "move";
 			this.showDropIndex(this.findDropIndex(e));
 		});
@@ -190,7 +248,7 @@ export class FileList {
 			if (!list.contains(e.relatedTarget)) this.showDropIndex(null);
 		});
 		list.addEventListener("drop", (e) => {
-			if (!this.dragged) return;
+			if (!this.dragged || this.columns.sort) return;
 			e.preventDefault();
 			this.dropIndex = this.findDropIndex(e);
 			this.isDropped = true;
@@ -214,18 +272,21 @@ export class FileList {
 		});
 	}
 
+	toListX(x) {
+		return x - this.list.getBoundingClientRect().left + this.list.scrollLeft;
+	}
+
 	toListY(y) {
 		return y - this.list.getBoundingClientRect().top + this.list.scrollTop;
 	}
 
 	selectBox() {
 		const press = this.press;
-		const bounds = this.list.getBoundingClientRect();
-		const limitX = (x) => Math.max(0, Math.min(bounds.width, x - bounds.left));
-		// The box itself can't make the list longer
+		// The box itself can't make the list longer or wider
 		const last = this.items[this.items.length - 1];
+		const limitX = (x) => Math.max(0, Math.min(Math.max(this.list.clientWidth, last ? last.offsetWidth : 0), x));
 		const lowest = Math.max(this.list.clientHeight, last ? last.offsetTop + last.offsetHeight : 0);
-		const [left, right] = [limitX(press.startX), limitX(press.x)].sort((a, b) => a - b);
+		const [left, right] = [limitX(press.startX), limitX(this.toListX(press.x))].sort((a, b) => a - b);
 		const [top, bottom] = [press.startY, Math.max(0, Math.min(lowest, this.toListY(press.y)))].sort((a, b) => a - b);
 		Object.assign(this.box.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
 		const inside = this.items.filter((item) => item.offsetTop < bottom && item.offsetTop + item.offsetHeight > top);

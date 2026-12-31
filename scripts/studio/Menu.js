@@ -6,9 +6,10 @@ export function closeMenu() {
 	if (!current) return;
 	const { element, owner, previousFocus } = current;
 	current = null;
-	element.remove();
 	if (owner) owner.setAttribute("aria-expanded", false);
+	// Before it's removed, so listeners can tell the focus came from a menu
 	if (previousFocus && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+	element.remove();
 }
 
 // Items are { label, shortcut, action, disabled, checked }, or null for a gap. "checked" is only for things which switch on and off
@@ -70,6 +71,17 @@ export function showMenu(x, y, items, owner = null) {
 	element.style.top = `${Math.max(0, Math.min(y, window.innerHeight - element.offsetHeight - 4))}px`;
 	element.focus({ preventScroll: true });
 	current = { element, owner, previousFocus };
+}
+
+// For a button which opens a menu below it, and closes it if it's already open
+export function toggleMenu(button, items) {
+	if (current && current.owner === button) {
+		closeMenu();
+		return;
+	}
+	const box = button.getBoundingClientRect();
+	showMenu(box.left, box.bottom, items, button);
+	button.setAttribute("aria-expanded", true);
 }
 
 // A row of menus like File and Edit. It takes a Map of buttons to functions which return their items.

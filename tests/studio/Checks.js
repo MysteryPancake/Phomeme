@@ -1,16 +1,27 @@
 // Automatic checks for the parts of the new editor which work without a screen
 
-import { addClip, addGroup, addTrack, clipEnd, findSnap, moveClips, moveTrack, copyClips, detachRange, pasteClips, pasteOnRow, placeFiles, removeGroup, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart, closeGap, cutRange, findGap, getRangeClips, rowToY, setHeight, yToRow } from "../../scripts/studio/Clips.js";
+import { getBoundaries, snapSlip } from "../../scripts/studio/Boundaries.js";
+import { addClip, addGroup, addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, findSnap, moveClips, moveTrack, copyClips, createLayer, detachRange, pasteClips, pasteOnRow, placeSources, removeGroup, reverseClips, rippleCutRange, rippleEdit, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, slipClips, splitClips, trimEnd, trimStart, closeGap, cutRange, findGap, getClipGroups, getHeight, getRangeClips, LAYER_HEIGHT, rowToY, setHeight, toRecordingTime, yToRow } from "../../scripts/studio/Clips.js";
+import { COMMANDS, isAvailable } from "../../scripts/studio/Commands.js";
 import { Engine, MASTER, scheduleClips } from "../../scripts/studio/Engine.js";
+import { findSnapSize, formatBeats, getBand, getBar, getBeat, getTicks, parseSignature, parseTempo, snapToGrid, SNAPS } from "../../scripts/studio/Grid.js";
+import { areSameTiers, findEdge, moveBoundary, resetLabel, stretchWords } from "../../scripts/studio/Labels.js";
+import { canResetLink, canUnlink, extractLayer, extractLayerPart, followLinks, getFileUses, getLayerParts, getSound, linkClips, moveLayerPart, pairLayers, removeLayerPart, resetLinks, splitLayerPart, trimLayerPart, unlinkClips } from "../../scripts/studio/Layers.js";
+import { COLUMNS, FileColumns, getCellText, sortGroups } from "../../scripts/studio/FileColumns.js";
+import { getFileRows } from "../../scripts/studio/FileRows.js";
+import { Library } from "../../scripts/studio/Library.js";
 import { GrowingPeaks, Peaks } from "../../scripts/studio/Peaks.js";
 import { createSession, createState, isUnsaved, Project } from "../../scripts/studio/Project.js";
 import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
-import { COMMANDS, readKeys, Shortcuts } from "../../scripts/studio/Shortcuts.js";
+import { readKeys, Shortcuts } from "../../scripts/studio/Shortcuts.js";
 import { formatTime, parseTime } from "../../scripts/studio/Time.js";
 import { formatPeak, toDecibels } from "../../scripts/studio/Meter.js";
+import { createSound, getBeats, Metronome, SOUNDS } from "../../scripts/studio/Metronome.js";
 import { parsePan, parseVolume } from "../../scripts/studio/MixControls.js";
 import { RecordingSettings } from "../../scripts/studio/RecordingSettings.js";
 import { findFirstLabel, findRecording, readTranscript } from "../../scripts/studio/Transcripts.js";
+import { TimelineInput } from "../../scripts/studio/TimelineInput.js";
+import { TimelineView } from "../../scripts/studio/TimelineView.js";
 import { createWav } from "../../scripts/studio/Wav.js";
 import { Folders } from "../../scripts/studio/Folders.js";
 import { checkLink, describeContents, download, findIndex, isFromPreset, readIndex, readPresets } from "../../scripts/studio/Presets.js";
@@ -30,7 +41,7 @@ function isClose(a, b) {
 // Two tracks, and one 10 second recording placed at 1 second on the first
 function createExample() {
 	const state = createState();
-	const group = addGroup(state, "Voice / 1", "audio1", 10);
+	const group = addGroup(state, "Voice / 1", { audio: "audio1", transcript: "words1" }, 10);
 	addTrack(state);
 	addTrack(state);
 	addClip(state, group, state.tracks[0].id, 1);
@@ -140,9 +151,9 @@ function checkUndo() {
 	project.change((state) => moveClips(state, idsOf(state.clips), 2, 1));
 	const moved = JSON.stringify(project.state);
 	project.undo();
-	const wasUndone = JSON.stringify(project.state) === original && project.isSaved;
+	const wasUndone = JSON.stringify(project.state) === original && !isUnsaved(project.session);
 	project.redo();
-	check("Undo and redo", wasUndone && JSON.stringify(project.state) === moved && !project.isSaved);
+	check("Undo and redo", wasUndone && JSON.stringify(project.state) === moved && isUnsaved(project.session));
 
 	project.open(createExample());
 	project.begin();
@@ -158,7 +169,7 @@ function checkUndo() {
 	project.update((state) => moveClips(state, idsOf(state.clips), 5, 0));
 	project.cancel();
 	project.change(() => {});
-	check("Cancelling or changing nothing adds no undo", JSON.stringify(project.state) === original && project.undoStack.length === 0 && project.isSaved);
+	check("Cancelling or changing nothing adds no undo", JSON.stringify(project.state) === original && project.undoStack.length === 0 && !isUnsaved(project.session));
 }
 
 function checkSessions() {
@@ -186,15 +197,15 @@ function checkSessions() {
 	source.clips[0].track = source.tracks[2].id;
 	const copied = copyClips(source, source.clips);
 	const target = createState();
-	addGroup(target, "Other", "audio9", 3);
+	addGroup(target, "Other", { audio: "audio9" }, 3);
 	const [pasted] = pasteOnRow(target, copied, 4, 0);
 	const group = target.groups.find((other) => other.id === pasted.group);
-	check("Pasting into another project brings the recording", group.audio === "audio1" && group.name === "Voice / 1" && isClose(pasted.start, 4) && target.tracks.length === 1);
+	check("Pasting into another project brings the recording", group.files.audio === "audio1" && group.name === "Voice / 1" && isClose(pasted.start, 4) && target.tracks.length === 1);
 	pasteOnRow(target, copied, 20, 0);
 	check("Pasting again reuses the recording", target.groups.length === 2 && target.clips.length === 2);
 
-	const file = { name: "New", audio: "audio5", duration: 2 };
-	placeFiles(target, [file, file], 1, 0);
+	const file = { name: "New", files: { audio: "audio5" }, duration: 2 };
+	placeSources(target, [file, file], 1, 0);
 	check("A session only gets one group for each file", target.groups.length === 3 && target.clips.length === 4 && target.tracks.length === 3);
 }
 
@@ -232,7 +243,7 @@ async function checkPlayback() {
 	const samples = createNoise(RATE * 2);
 	const createTimeline = function() {
 		const state = createState();
-		const group = addGroup(state, "Noise", "audio1", 2);
+		const group = addGroup(state, "Noise", { audio: "audio1", transcript: "words1" }, 2);
 		addTrack(state);
 		addClip(state, group, state.tracks[0].id, 0.12345678);
 		return state;
@@ -247,6 +258,11 @@ async function checkPlayback() {
 	}
 	difference = largestDifference(await render(state, samples, 2.5), samples, shift);
 	check("Splitting can't be heard", state.clips.length === 6 && difference === 0, `Largest difference ${difference}`);
+
+	const separate = unlinkClips(state, idsOf([state.clips[2]]));
+	linkClips(state, idsOf([...state.clips.filter((clip) => !separate.includes(clip)), ...separate]));
+	difference = largestDifference(await render(state, samples, 2.5), samples, shift);
+	check("Linking can't be heard", state.clips.length === 5 + 1 && state.clips.some((clip) => clip.layers) && difference === 0, `Largest difference ${difference}`);
 
 	difference = largestDifference(await render(state, samples, 1, 0.98765432), samples, shift + Math.round(0.98765432 * RATE));
 	check("Playing from the middle starts in the right place", difference === 0, `Largest difference ${difference}`);
@@ -394,14 +410,46 @@ async function checkSaving() {
 	state.clips[0].start = -1;
 	reverseClips(state, idsOf(state.clips), true);
 	const tiers = [{ name: "words", labels: [{ start: 1, end: 2, label: "hello" }, { start: 2, end: 2.5, label: "you" }] }];
-	const library = { get: () => ({ path: "voices/Voice 1.wav", duration: 10, tiers: tiers }) };
+	const files = {
+		audio1: { kind: "audio", path: "voices/Voice 1.wav", duration: 10 },
+		words1: { kind: "transcript", path: "Voice 1.json", duration: 3.5, tiers: tiers, importedTiers: tiers },
+		audio2: { kind: "audio", path: "Voice 2.wav", duration: 10 },
+		words2: { kind: "transcript", path: "Voice 2.json", duration: 3.5, tiers: tiers, importedTiers: tiers }
+	};
+	const library = { get: (id) => files[id] };
 	const file = createProjectFile(state, library);
 	const opened = await readProjectFile(file);
-	check("Saving and opening gives the same session", JSON.stringify(opened.state) === JSON.stringify(state) && opened.audio.get("audio1").path === "voices/Voice 1.wav" && opened.audio.get("audio1").duration === 10, `${file.size} bytes`);
-	check("Sessions keep their transcripts", JSON.stringify(opened.audio.get("audio1").tiers) === JSON.stringify(tiers));
+	check("Saving and opening gives the same session", JSON.stringify(opened.state) === JSON.stringify(state) && opened.files.get("audio1").path === "voices/Voice 1.wav" && opened.files.get("audio1").duration === 10, `${file.size} bytes`);
+	check("Sessions keep their transcripts, which are separate files", areSameTiers(opened.files.get("words1").tiers, tiers) && opened.files.get("words1").path === "Voice 1.json" && !opened.files.get("audio1").tiers);
+	const lone = createState();
+	addTrack(lone);
+	addClip(lone, addGroup(lone, "a.json", { transcript: "words1" }, 3.5), lone.tracks[0].id, 0);
+	const alone = await readProjectFile(createProjectFile(lone, library));
+	check("Sessions can use transcripts with no audio", alone.files.size === 1 && alone.files.get("words1").kind === "transcript");
+	const edited = moveBoundary(tiers, 2, 1.8).tiers;
+	const both = createProjectFile(state, { get: (id) => id === "words1" ? { ...files.words1, tiers: edited } : files[id] });
+	const { tiers: openedTiers, importedTiers } = (await readProjectFile(both)).files.get("words1");
+	check("Sessions keep changes to timing, and what it was before", areSameTiers(openedTiers, edited) && areSameTiers(importedTiers, tiers) && !(await file.text()).includes("importedTiers"));
+	const mismatched = JSON.parse(await both.text());
+	mismatched.files.words1.importedTiers[0].labels.pop();
+	check("Timing which doesn't match its transcript is refused", await getError(readProjectFile(new Blob([JSON.stringify(mismatched)]))) === "it's damaged");
+	const linked = structuredClone(state);
+	addClip(linked, addGroup(linked, "Voice / 2", { audio: "audio2", transcript: "words2" }, 10), linked.tracks[1].id, 2);
+	const [{ layers }] = linkClips(linked, idsOf(linked.clips));
+	linked.clips[0].isOpen = true;
+	const openedLinked = await readProjectFile(createProjectFile(linked, library));
+	check("Sessions keep linked clips and all of their recordings", JSON.stringify(openedLinked.state.clips) === JSON.stringify(linked.clips) && openedLinked.files.size === 4);
+	let badLayers = 0;
+	const layerDamages = [(layers) => { layers[0].kind = "smell"; }, (layers) => { layers[0].pieces[0].group = 99; }, (layers) => { layers[0].pieces[0].duration = 1000; }, (layers) => { layers.length = 0; }, (layers) => { layers[0].pieces = []; }];
+	for (const damage of layerDamages) {
+		const project = JSON.parse(await createProjectFile(linked, library).text());
+		damage(project.state.clips[0].layers);
+		if (await getError(readProjectFile(new Blob([JSON.stringify(project)]))) === "it's damaged") badLayers++;
+	}
+	check("Damaged layers are refused", layers.length === 4 && badLayers === layerDamages.length, `${badLayers} of ${layerDamages.length} caught`);
 	const unused = structuredClone(state);
-	addGroup(unused, "Unused", "audio2", 5);
-	check("Files without clips aren't saved", (await readProjectFile(createProjectFile(unused, library))).audio.size === 1);
+	addGroup(unused, "Unused", { audio: "audio2" }, 5);
+	check("Files without clips aren't saved", (await readProjectFile(createProjectFile(unused, library))).files.size === 2);
 
 	check("Other files are refused", (await getError(readProjectFile(new Blob(["hello"])))) === "it isn't a Phomeme session" && (await getError(readProjectFile(new Blob(["null"])))) === "it isn't a Phomeme session");
 
@@ -411,6 +459,9 @@ async function checkSaving() {
 		(state) => { state.clips[0].start = null; },
 		(state) => { state.tracks[0].color = 50; },
 		(state) => { state.nextId = 1; },
+		(state) => { state.bpm = 0; },
+		(state) => { state.beats = 2.5; },
+		(state) => { state.beatUnit = 3; },
 		(state) => { state.tracks[0].pan = 200; },
 		(state) => { state.tracks[0].height = 1e9; },
 		(state) => { state.clips[0].pan = "L"; },
@@ -430,7 +481,7 @@ async function checkSaving() {
 	let refused = 0;
 	for (const bad of badTiers) {
 		const project = JSON.parse(await file.text());
-		project.audio.audio1.tiers = bad;
+		project.files.words1.tiers = bad;
 		if (await getError(readProjectFile(new Blob([JSON.stringify(project)]))) === "it's damaged") refused++;
 	}
 	check("Damaged transcripts are refused", refused === badTiers.length, `${refused} of ${badTiers.length} caught`);
@@ -507,7 +558,7 @@ async function checkMeasuring() {
 	const samples = new Float32Array(RATE).fill(0.1);
 	samples[31234] = -0.9;
 	const state = createState();
-	const group = addGroup(state, "Spike", "audio1", 1);
+	const group = addGroup(state, "Spike", { audio: "audio1" }, 1);
 	addTrack(state);
 	addTrack(state);
 	addClip(state, group, state.tracks[1].id, 0);
@@ -601,11 +652,105 @@ function checkDetaching() {
 	check("Detaching a whole clip doesn't split it", describe(pieces) === "1 0 10" && state.clips.length === 1);
 }
 
+// Menus grey out edits which would do nothing
+function checkPossible() {
+	const state = createExample(); // One clip from 1 to 11, using its whole recording
+	const [clip] = state.clips;
+	check("Splitting has to be inside a clip", canSplit(clip, 5) && ![0, 1, 11, 12].some((time) => canSplit(clip, time)));
+	const canTrims = (isStart, times) => times.map((time) => canTrim(state, clip, time, isStart)).join();
+	const whole = [canTrims(true, [0, 1, 5, 11]), canTrims(false, [1, 5, 11, 12])];
+	trimStart(state, clip, 4);
+	trimEnd(state, clip, 6);
+	const hidden = [canTrims(true, [2, 4, 5, 7]), canTrims(false, [3, 5, 6, 8])];
+	check("Trimming has to change the clip", [...whole, ...hidden].join(" ") === "false,false,true,false false,true,false,false true,false,true,false false,true,false,true", [...whole, ...hidden].join(" "));
+	check("Checking doesn't change the clip", clip.start === 4 && clip.duration === 2);
+	const canCut = (start, end, row = 0) => canRippleCutRange(state, { top: row, bottom: row, start: start, end: end });
+	check("Ripple deleting a range needs something in or after it", canCut(1, 2) && canCut(5, 9) && !canCut(6, 9) && !canCut(1, 2, 9));
+}
+
+function checkBoundaries() {
+	const state = createExample(); // One clip from 1 to 11, using its whole recording
+	const [clip] = state.clips;
+	const words = { name: "words", labels: [{ start: 1, end: 2, label: "a" }, { start: 2, end: 4, label: "b" }, { start: 6, end: 8, label: "c" }] };
+	const phones = { name: "phones", labels: [{ start: 1, end: 1.5, label: "x" }, { start: 1.5, end: 2, label: "y" }] };
+	const list = (tiers, includesHidden) => getBoundaries(clip, tiers, includesHidden).map((time) => Number(time.toFixed(6))).join(" ");
+	const whole = list([words]);
+	trimStart(state, clip, 4);
+	trimEnd(state, clip, 8);
+	const [visible, hidden] = [list([words]), list([words], true)];
+	check("Finds where words start and end", whole === "2 3 3 5 7 9" && visible === "5 7" && hidden === "2 3 3 5 7 9", [whole, visible, hidden].join(", "));
+	check("Labels too small to see are left out", getBoundaries(clip, [phones], true, 0.6).length === 0 && getBoundaries(clip, [phones], true, 0.4).length === 4);
+	// It plays from 3 to 7 in the recording, between 4 and 8
+	const slips = [0.9, -1.1, 0.5, 0].map((distance) => snapSlip(clip, getBoundaries(clip, [words], true), distance, 0.2));
+	check("Slipping puts a word at either end of the clip when it's close", slips.join(" ") === "1 -1  ", slips.join(" "));
+	reverseClips(state, idsOf(state.clips), true);
+	check("Finds words in reversed clips", list([words]) === "7 5", list([words]));
+}
+
+function checkSlipping() {
+	const state = createExample();
+	const [clip] = state.clips;
+	const ids = idsOf(state.clips);
+	const describe = () => [clip.start, clip.offset, clip.duration].map((value) => Number(value.toFixed(6))).join(" ");
+	slipClips(state, ids, 1);
+	const whole = describe();
+	trimStart(state, clip, 4);
+	trimEnd(state, clip, 6);
+	const steps = [[1], [-2], [99], [-99]].map(([seconds]) => {
+		slipClips(state, ids, seconds);
+		return describe();
+	});
+	check("Slipping moves the recording but not the clip", whole === "1 0 10" && steps.join(", ") === "4 2 2, 4 4 2, 4 0 2, 4 8 2", steps.join(", "));
+	reverseClips(state, ids, true);
+	slipClips(state, ids, -3);
+	check("Slipping a reversed clip follows the mouse too", describe() === "4 5 2", describe());
+}
+
+function checkGrid() {
+	const waltz = { bpm: 120, beats: 3, beatUnit: 4 };
+	const compound = { bpm: 120, beats: 6, beatUnit: 8 };
+	check("Beats and bars follow the tempo and time signature", isClose(getBeat(waltz), 0.5) && isClose(getBar(waltz), 1.5) && isClose(getBeat(compound), 0.25) && isClose(getBar(compound), 1.5));
+
+	const typed = [["120", 120], ["92.5 bpm", 92.5], ["0", null], ["1000", null], ["fast", null]];
+	check("Reads typed tempos", typed.every(([text, bpm]) => parseTempo(text) === bpm));
+	const signatures = [["3/4", 3, 4], [" 12 / 8 ", 12, 8]].every(([text, beats, unit]) => parseSignature(text, waltz, false).beats === beats && parseSignature(text, waltz, true).beatUnit === unit);
+	const [beatsOnly, unitOnly] = [parseSignature("8", waltz, false), parseSignature("8", waltz, true)];
+	check("Either half of a time signature can be typed", beatsOnly.beats === 8 && beatsOnly.beatUnit === 4 && unitOnly.beats === 3 && unitOnly.beatUnit === 8 && parseSignature("3", waltz, true) === null && parseSignature("33", waltz, false) === null);
+	check("Reads typed time signatures", signatures && ["x", "0/4", "4/3", "33/4", "3.5/4", "3/", ""].every((text) => parseSignature(text, waltz, false) === null));
+
+	const labels = (state, step, times) => times.map((time) => formatBeats(state, time, step)).join(" ");
+	const beats = labels(waltz, 0.5, [0, 0.5, 1, 1.5, 2]);
+	const parts = labels(waltz, 0.125, [0, 0.125, 0.5, 0.875, 1.5]);
+	const bars = labels(waltz, 6, [0, 6, 12]);
+	check("Counts bars and beats", beats === "1 1.2 1.3 2 2.2" && parts === "1 1.1.2 1.2 1.2.4 2" && bars === "1 5 9", `${beats} | ${parts} | ${bars}`);
+
+	// Every zoom from whole hours to single samples
+	const problems = [];
+	for (const state of [waltz, compound, { bpm: 97.3, beats: 7, beatUnit: 8 }, { bpm: 999, beats: 1, beatUnit: 32 }, { bpm: 10, beats: 32, beatUnit: 1 }]) {
+		for (const inBeats of [true, false]) {
+			for (let zoom = 1e-5; zoom < 100; zoom *= 1.3) {
+				const { step, parts } = getTicks(state, zoom, inBeats);
+				if (!(step / zoom >= 80 - 1e-6) || !Number.isInteger(parts) || step / parts / zoom < 11) problems.push(`${JSON.stringify(state)} ${inBeats} ${zoom}: ${step} ${parts}`);
+			}
+		}
+	}
+	check("Labels and lines have enough room at every zoom", problems.length === 0, problems[0] || "");
+	const matched = getTicks(waltz, 0.005, true, getBeat(waltz) / 3);
+	check("The grid shows the lines being snapped to", isClose(matched.step / matched.parts, 0.5 / 3), `${matched.step} / ${matched.parts}`);
+
+	check("Shading follows the time signature", isClose(getBand({ bpm: 120, beats: 4, beatUnit: 4 }), 8) && isClose(getBand(waltz), 4.5) && isClose(getBand(compound), 9));
+
+	check("Snaps to the closest line", isClose(snapToGrid(1.3, 0.5), 1.5) && isClose(snapToGrid(-0.2, 0.5), 0));
+	const ends = [snapToGrid(1.1, 2, 1), snapToGrid(1.9, 2, -Infinity, 1.95), snapToGrid(2, 2, 2), snapToGrid(2, 2, -Infinity, 2)];
+	check("Trimming to the grid can't pass the other end", ends.join(" ") === "2 0 4 0", ends.join(" "));
+	check("Every snap size works", SNAPS.filter(Boolean).every((snap) => findSnapSize(snap.id) === snap && (!snap.getSize || snap.getSize(waltz) > 0)));
+}
+
 function checkRipples() {
 	// Clips which touch, then a gap, and another track which has one clip
 	const create = function() {
 		const state = createState();
-		const group = addGroup(state, "Noise", "audio1", 2);
+		const group = addGroup(state, "Noise", { audio: "audio1" }, 2);
 		const [top, bottom] = [addTrack(state).id, addTrack(state).id];
 		for (const [track, start] of [[top, 0], [top, 2], [top, 4], [top, 8], [bottom, 5]]) {
 			addClip(state, group, track, start);
@@ -628,6 +773,23 @@ function checkRipples() {
 	test("Ripple trimming the start", (state, clips) => rippleTrim(state, idsOf([clips[1]]), 2.5, true), "0-2 2-3.5 3.5-5.5 7.5-9.5 / 5-7");
 	test("Ripple trimming the end", (state, clips) => rippleTrim(state, idsOf([clips[1]]), 2.5, false), "0-2 2-2.5 2.5-4.5 6.5-8.5 / 5-7");
 	test("Ripple trimming outside a clip does nothing", (state, clips) => rippleTrim(state, idsOf([clips[1]]), 5, true), "0-2 2-4 4-6 8-10 / 5-7");
+	test("Ripple editing the end closes the gap", (state, clips) => rippleEdit(state, clips[1], 2.5, false), "0-2 2-2.5 2.5-4.5 6.5-8.5 / 5-7");
+	test("Ripple editing the start leaves the clip where it is", (state, clips) => rippleEdit(state, clips[1], 2.5, true), "0-2 2-3.5 3.5-5.5 7.5-9.5 / 5-7");
+	test("Ripple editing makes room, up to the end of the recording", function(state, clips) {
+		trimEnd(state, clips[1], 3);
+		rippleEdit(state, clips[1], 9, false);
+	}, "0-2 2-4 5-7 9-11 / 5-7");
+	for (const isReversed of [false, true]) {
+		test(`Ripple editing can reveal the start of a clip at 0:00${isReversed ? ", reversed" : ""}`, function(state, clips) {
+			if (isReversed) reverseClips(state, idsOf([clips[0]]), true);
+			rippleEdit(state, clips[0], 1.5, true);
+			rippleEdit(state, clips[0], -1, true);
+		}, "0-1.5 1.5-3.5 3.5-5.5 7.5-9.5 / 5-7");
+	}
+	test("Ripple editing never makes clips overlap", function(state, clips) {
+		clips[2].start = 3;
+		rippleEdit(state, clips[1], 2.5, false);
+	}, "0-2 2-2.5 2.5-4.5 7.5-9.5 / 5-7");
 	test("Ripple paste makes room, splitting what's in the way", (state, clips) => ripplePasteOnRow(state, copyClips(state, [clips[3]]), 3, 0), "0-2 2-3 3-5 5-6 6-8 10-12 / 5-7");
 	test("Ripple paste can add tracks", (state, clips) => ripplePasteOnRow(state, copyClips(state, [clips[3]]), 3, 2), "0-2 2-4 4-6 8-10 / 5-7 / 3-5");
 	test("Ripple duplicate makes room", (state, clips) => ripplePasteClips(state, clips.slice(0, 2), 4), "0-2 2-4 4-6 6-8 8-10 12-14 / 5-7");
@@ -636,13 +798,69 @@ function checkRipples() {
 		rippleRemoveClips(state, idsOf([clips[1]]));
 		ripplePasteOnRow(state, copied, 2, 0);
 	}, "0-2 2-4 4-6 8-10 / 5-7");
+	// The same edits on every track, which act like cutting and joining tape
+	const music = (state) => { state.clips[4].start = 1; };
+	test("Ripple delete can move every track", (state, clips) => rippleRemoveClips(state, idsOf([clips[1]]), true), "0-2 2-4 6-8 / 3-5");
+	test("Ripple delete cuts the start off clips on other tracks", function(state, clips) {
+		music(state);
+		rippleRemoveClips(state, idsOf([clips[0]]), true);
+	}, "0-2 2-4 6-8 / 0-1");
+	test("Ripple delete cuts through the middle of clips on other tracks", function(state, clips) {
+		music(state);
+		trimEnd(state, clips[1], 2.5);
+		rippleRemoveClips(state, idsOf([clips[1]]), true);
+	}, "0-2 3.5-5.5 7.5-9.5 / 1-2 2-2.5");
+	test("Ripple deleting overlapping clips on two tracks cuts the time once", function(state, clips) {
+		clips[4].start = 3;
+		addClip(state, state.groups[0], state.tracks[1].id, 9);
+		rippleRemoveClips(state, idsOf([clips[1], clips[4]]), true);
+	}, "0-2 2-3 5-7 / 6-8");
+	test("Ripple deleting several clips cuts each time from every track", function(state, clips) {
+		clips[4].start = 9;
+		rippleRemoveClips(state, idsOf([clips[0], clips[2]]), true);
+	}, "0-2 4-6 / 5-7");
+	test("Ripple deleting a range can cut the other tracks", (state) => rippleCutRange(state, { top: 0, bottom: 0, start: 1, end: 5.5 }, true), "0-1 1-1.5 3.5-5.5 / 1-2.5");
+	test("Ripple trimming can cut every track", function(state, clips) {
+		music(state);
+		rippleTrim(state, idsOf([clips[1]]), 2.5, true, true);
+	}, "0-2 2-3.5 3.5-5.5 7.5-9.5 / 1-2 2-2.5");
+	test("Ripple editing the end can cut every track", function(state, clips) {
+		music(state);
+		rippleEdit(state, clips[1], 2.5, false, true);
+	}, "0-2 2-2.5 2.5-4.5 6.5-8.5 / 1-2.5");
+	test("Ripple editing the start can cut every track", function(state, clips) {
+		music(state);
+		rippleEdit(state, clips[1], 2.5, true, true);
+	}, "0-2 2-3.5 3.5-5.5 7.5-9.5 / 1-2 2-2.5");
+	test("Ripple editing can add time to every track", function(state, clips) {
+		clips[4].start = 2;
+		trimEnd(state, clips[1], 3);
+		rippleEdit(state, clips[1], 4, false, true);
+	}, "0-2 2-4 5-7 9-11 / 2-3 4-5");
+	test("Ripple editing the start can add time to every track", function(state, clips) {
+		music(state);
+		trimStart(state, clips[1], 3);
+		rippleEdit(state, clips[1], 2.5, true, true);
+	}, "0-2 3-4.5 4.5-6.5 8.5-10.5 / 1-3");
+	test("Ripple paste can add time to every track", function(state, clips) {
+		clips[4].start = 2;
+		ripplePasteOnRow(state, copyClips(state, [clips[3]]), 3, 0, true);
+	}, "0-2 2-3 3-5 5-6 6-8 10-12 / 2-3 5-6");
+	test("Closing a gap can cut every track", (state) => closeGap(state, { track: state.tracks[0].id, start: 6, end: 8 }, true), "0-2 2-4 4-6 6-8 / 5-6");
+	// Which part of each recording is heard at a time
+	const listen = (state, time) => state.tracks.map((track) => state.clips.filter((clip) => clip.track === track.id && clip.start <= time && clipEnd(clip) > time).map((clip) => (clip.offset + (clip.reversed ? clipEnd(clip) - time : time - clip.start)).toFixed(4)).sort().join("+")).join("/");
+	const [before, after] = [create(), create()];
+	for (const state of [before, after]) reverseClips(state, idsOf([state.clips[4]]), true);
+	rippleCutRange(after, { top: 0, bottom: 0, start: 5.3, end: 6.1 }, true);
+	const times = Array.from({ length: 95 }, (value, i) => i / 10 + 0.05);
+	check("Ripple deleting sounds the same as cutting a tape", times.every((time) => listen(after, time) === listen(before, time < 5.3 ? time : time + 0.8)));
 	const usual = COMMANDS.flatMap((command) => command.keys);
 	check("No two commands have the same keys", new Set(usual).size === usual.length);
 }
 
 function checkGaps() {
 	const state = createState();
-	const group = addGroup(state, "Noise", "audio1", 2);
+	const group = addGroup(state, "Noise", { audio: "audio1" }, 2);
 	const [top, bottom] = [addTrack(state).id, addTrack(state).id];
 	for (const [track, start] of [[top, 1], [top, 2.5], [top, 7.1], [top, 9.1], [bottom, 6]]) {
 		addClip(state, group, track, start);
@@ -678,6 +896,59 @@ function checkShortcuts() {
 	check("Shortcuts can be removed and reset", removed && reopened.find("Ctrl+S") === "save" && stored.get("keys") === "{}");
 	stored.set("keys", "{\"save\": 5, \"gone\": [\"Q\"]");
 	check("Damaged shortcuts are ignored", new Shortcuts(storage, "keys").find("Ctrl+S") === "save");
+}
+
+async function checkCommands() {
+	const ids = COMMANDS.map(({ id }) => id);
+	const keys = COMMANDS.flatMap((command) => command.keys);
+	check("Commands have different IDs and keys", new Set(ids).size === ids.length && new Set(keys).size === keys.length);
+
+	const isKnown = (value, options) => value === undefined || options.includes(value);
+	const names = ["id", "group", "label", "name", "keys", "run", "canRun", "isChecked", "where", "usesFiles", "once", "hasButton", "dragging"];
+	const wrong = COMMANDS.filter((command) => typeof command.run !== "function" || !Object.keys(command).every((name) => names.includes(name))
+		|| !isKnown(command.where, ["session", "open", "anywhere"]) || !isKnown(command.dragging, ["edit", "wait", "never", "play", "zoom"]));
+	check("Commands are described properly", wrong.length === 0, wrong.map(({ id }) => id).join());
+
+	const list = (place) => COMMANDS.filter((command) => isAvailable(command, place)).map(({ id }) => id).join();
+	const nothing = { hasSession: false, isFile: false, area: "clips" };
+	check("Without a session, only commands which don't need one work", list(nothing) === "new,open,import,preferences" && list({ ...nothing, area: "files" }) === "delete,selectAll,link,unlink,new,open,import,preferences");
+	const file = list({ hasSession: true, isFile: true, area: "clips" }).split(",");
+	check("Recordings can be played and copied, but not cut", ["playStop", "copy", "selectAll", "undo"].every((id) => file.includes(id)) && ["cut", "delete", "split", "record", "addTrack"].every((id) => !file.includes(id)));
+	check("Everything works in a session", list({ hasSession: true, isFile: false, area: "clips" }) === ids.join());
+
+	const page = new DOMParser().parseFromString(await (await fetch("../../index.html")).text(), "text/html");
+	const absent = COMMANDS.filter(({ id, hasButton }) => hasButton && !page.querySelector(`button[id="${id}"]`)).map(({ id }) => id);
+	check("Commands with a button have one on the page", absent.length === 0, absent.join());
+}
+
+async function checkMetronome() {
+	const waltz = { bpm: 120, beats: 3, beatUnit: 4 };
+	const beats = getBeats(waltz, 0.9, 3).map(({ time, isFirst }) => `${time}${isFirst ? "!" : ""}`).join(" ");
+	check("The metronome finds every beat, and the first of each bar", beats === "1 1.5! 2 2.5", beats);
+	const sounds = SOUNDS.flatMap(({ id }) => [createSound(id, true, RATE), createSound(id, false, RATE)]);
+	check("Every metronome sound works", sounds.every((samples) => samples.length > 0 && samples.every((sample) => Math.abs(sample) <= 0.5 + 1e-6)));
+
+	// Looping an empty project, so only the ticks can be heard. The loop isn't a whole number of beats
+	const project = new Project();
+	const state = createState();
+	addTrack(state);
+	project.open(Object.assign(state, waltz));
+	const context = new OfflineAudioContext(1, RATE * 2, RATE);
+	context.resume = () => {}; // Only allowed once rendering has started
+	const engine = new Engine(context, project, { get: () => ({}) });
+	const stored = new Map([["key", "{\"isOn\": true, \"sound\": \"beep\"}"]]);
+	const storage = { getItem: (key) => stored.get(key), setItem: (key, value) => stored.set(key, value) };
+	engine.metronome = new Metronome(context, engine.output, project, storage, "key");
+	engine.getPart = () => ({ start: 0.4, end: 1.2, repeats: true });
+	engine.play(0.4);
+	const heard = (await context.startRendering()).getChannelData(0);
+	engine.stop();
+	const starts = [];
+	for (let i = 1; i < heard.length; i++) {
+		if (heard[i] !== 0 && (starts.length === 0 || i - starts[starts.length - 1] > RATE * 0.08)) starts.push(i);
+	}
+	const times = starts.map((sample) => (sample / RATE - 0.03).toFixed(2)).join(" ");
+	check("The metronome stays in time while looping", times === "0.10 0.60 0.90 1.40 1.70", times);
 }
 
 async function checkRecording() {
@@ -779,21 +1050,294 @@ async function checkPresets() {
 	check("Downloads which are too big or redirected are stopped", lying === "it's over 2 MB" && honest === lying && redirected.includes("https") && absent === "the file doesn't exist", [lying, honest, redirected, absent].join(", "));
 }
 
+// "ab" and "cd" touch at 2, and "ef" is after a gap
+function checkLabels() {
+	const toLabels = (...labels) => labels.map(([label, start, end]) => ({ start: start, end: end, label: label }));
+	const tiers = [
+		{ name: "words", labels: toLabels(["ab", 1, 2], ["cd", 2, 3], ["ef", 4, 5]) },
+		{ name: "phones", labels: toLabels(["a", 1, 1.5], ["b", 1.5, 2.00000001], ["c", 2, 2.4], ["d", 2.4, 3], ["e", 4, 5]) }
+	];
+	const before = JSON.stringify(tiers);
+	const describe = (tiers) => tiers.map(({ labels }) => labels.map(({ start, end }) => `${parseFloat(start.toFixed(3))}-${parseFloat(end.toFixed(3))}`).join(" ")).join(" | ");
+	const move = (from, to, side) => describe(moveBoundary(tiers, from, to, side).tiers);
+	const expect = (name, result, expected) => check(name, result === expected, result);
+	expect("Words and phonemes which share a boundary move together", move(2, 1.8), "1-1.8 1.8-3 4-5 | 1-1.5 1.5-1.8 1.8-2.4 2.4-3 4-5");
+	expect("Moving a phoneme inside a word leaves the word alone", move(1.5, 1.2), "1-2 2-3 4-5 | 1-1.2 1.2-2 2-2.4 2.4-3 4-5");
+	expect("Labels can't vanish or pass each other", [move(2, 0), move(3, 9)].join(" / "), "1-1.51 1.51-3 4-5 | 1-1.5 1.5-1.51 1.51-2.4 2.4-3 4-5 / 1-2 2-4 4-5 | 1-1.5 1.5-2 2-2.4 2.4-4 4-5");
+	expect("Labels which touch can be separated, but not overlapped", [move(2, 1.8, "end"), move(2, 2.2, "end")].join(" / "), "1-1.8 2-3 4-5 | 1-1.5 1.5-1.8 2-2.4 2.4-3 4-5 / 1-2 2-3 4-5 | 1-1.5 1.5-2 2-2.4 2.4-3 4-5");
+	expect("Labels can't begin before the recording", move(1, -5), "0-2 2-3 4-5 | 0-1.5 1.5-2 2-2.4 2.4-3 4-5");
+
+	const stretch = (from, to, side) => describe(stretchWords(tiers, from, to, side).tiers);
+	expect("Stretching a word spreads out its phonemes, and stretches the word it touches", stretch(2, 1.8), "1-1.8 1.8-3 4-5 | 1-1.4 1.4-1.8 1.8-2.28 2.28-3 4-5");
+	expect("Stretching the end of a word before a gap leaves the others alone", [stretch(3, 3.5), stretch(3, 9)].join(" / "), "1-2 2-3.5 4-5 | 1-1.5 1.5-2 2-2.6 2.6-3.5 4-5 / 1-2 2-4 4-5 | 1-1.5 1.5-2 2-2.8 2.8-4 4-5");
+	expect("Stretching one side separates words which touch", [stretch(2, 1.8, "end"), stretch(2, 2.5, "start"), stretch(2, 2.5, "end")].join(" / "), "1-1.8 2-3 4-5 | 1-1.4 1.4-1.8 2-2.4 2.4-3 4-5 / 1-2 2.5-3 4-5 | 1-1.5 1.5-2 2.5-2.7 2.7-3 4-5 / 1-2 2-3 4-5 | 1-1.5 1.5-2 2-2.4 2.4-3 4-5");
+	expect("Stretching between phonemes moves them as usual", stretch(1.5, 1.2), move(1.5, 1.2));
+	const squashed = stretchWords(tiers, 2, 0).tiers;
+	check("Stretched words can't vanish", squashed.every(({ labels }) => labels.every((label, i) => label.end - label.start > 5e-4 && (i === 0 || label.start >= labels[i - 1].end - 1e-4))), describe(squashed));
+
+	const sides = [1.95, 2.05].map((time) => findEdge(tiers[0].labels, time, 0.1).side).join(" ");
+	check("Finds the edge which is closest to the mouse", sides === "end start" && findEdge(tiers[0].labels, 1.5, 0.1) === null && findEdge(tiers[0].labels, 3.05, 0.1).time === 3 && findEdge(tiers[1].labels, 2.05, 0.1, 0.55) === null, sides);
+
+	let edited = moveBoundary(tiers, 2, 1.8).tiers;
+	edited = moveBoundary(edited, 2.4, 2.1).tiers;
+	edited = moveBoundary(edited, 5, 4.5).tiers;
+	expect("Resetting a word also resets its phonemes, and what touches it", describe(resetLabel(edited, tiers, 0, 1)), "1-2 2-3 4-4.5 | 1-1.5 1.5-2 2-2.4 2.4-3 4-4.5");
+	expect("Resetting a phoneme only affects what touches it", describe(resetLabel(edited, tiers, 1, 4)), "1-1.8 1.8-3 4-5 | 1-1.5 1.5-1.8 1.8-2.1 2.1-3 4-5");
+	// The end of "a" was past 2, so it can't go back without the others
+	let crossed = moveBoundary(tiers, 2.4, 2.9).tiers;
+	crossed = moveBoundary(crossed, 2, 2.8).tiers;
+	crossed = moveBoundary(crossed, 1.5, 2.5).tiers;
+	const safe = resetLabel(crossed, tiers, 1, 2);
+	check("Resetting never makes labels overlap", safe.every(({ labels }) => labels.every((label, i) => label.end > label.start && (i === 0 || label.start >= labels[i - 1].end - 1e-4))), describe(safe));
+	check("Changing the timing never changes the imported timing", JSON.stringify(tiers) === before && !areSameTiers(edited, tiers) && areSameTiers(tiers, JSON.parse(before)));
+
+	const project = new Project(createSession({ ...createState(), tiers: tiers }, (state) => ({ ...state })));
+	project.change((state) => { state.tiers = moveBoundary(state.tiers, 2, 1.8).tiers; });
+	const changed = project.state.tiers !== tiers;
+	project.undo();
+	check("Changes to timing can be undone", changed && project.state.tiers === tiers);
+}
+
+function describeKinds(state, clip) {
+	return getLayerParts(state, clip).map((layer) => layer.kind).join("+");
+}
+
+function checkLinks() {
+	const library = new Library(null);
+	const tiers = [{ name: "words", labels: [{ start: 1, end: 2, label: "hello" }] }];
+	const add = (file) => Object.assign(file, { isListed: true, order: library.files.size });
+	const audio = add(library.add("audio", "Voice.wav", { duration: 10 }));
+	const other = add(library.add("audio", "Other.wav", { duration: 1 }));
+	const words = add(library.addTranscript("words.TextGrid", tiers));
+	const more = add(library.addTranscript("more.json", tiers));
+	check("Any audio can be linked to any transcript, but only one of each", library.getLinkProblem([words, audio]) === null && [[audio], [audio, other], [words, more], [audio, words, more]].every((files) => library.getLinkProblem(files) !== null));
+	check("Transcripts which are too long can't be linked", library.getLinkProblem([Object.assign(other, { duration: 0.5 }), words]) !== null);
+
+	const state = createState();
+	placeSources(state, [library.getSource(audio), library.getSource(words)], 0, 0);
+	const getLinked = (id) => library.getLinked(id);
+	const describe = () => state.clips.map((clip) => describeKinds(state, clip)).join();
+	const getRows = () => getFileRows(library, getFileUses(state), []).flatMap(({ rows }) => rows).map((row) => `${"-".repeat(row.depth)}${row.name}${row.clips || ""}`).join();
+	check("Files are separate rows until they're linked", getRows() === "Voice1,Other,words1,more");
+	const link = library.link([words, audio]);
+	link.isOpen = true;
+	check("Linked files are inside one row", getRows() === "Voice2,-Voice1,-words1,Other,more");
+	check("Linked files can't be linked again", library.getLinkProblem([audio, more]) !== null);
+	followLinks(state, getLinked);
+	check("Linking gives the transcript to clips of the audio, but doesn't give audio to a transcript", describe() === "audio+transcript,transcript");
+	unlinkClips(state, idsOf([state.clips[0]]));
+	placeSources(state, [library.getSource(audio), { ...library.getSource(words), kind: "transcript" }], 0, 50);
+	library.unlink(link);
+	followLinks(state, getLinked);
+	const uses = getFileUses(state);
+	check("Unlinking only leaves transcripts where they were placed by themselves", state.clips.every((clip) => getLayerParts(state, clip).length === 1) && uses.get(audio.id).size === 2 && uses.get(words.id).size === 3 && state.groups.every((group) => Object.keys(group.files).length === 1));
+
+	const soft = createState();
+	placeSources(soft, [{ ...library.getSource(audio), files: { audio: audio.id, transcript: words.id } }], 0, 0);
+	const [clip] = soft.clips;
+	clip.layers = ["audio", "transcript"].map((kind) => createLayer(kind, soft.groups[0]));
+	check("Sessions notice links changing for clips with their own layers", followLinks(soft, getLinked) && describeKinds(soft, clip) === "audio+transcript" && !followLinks(soft, getLinked));
+
+	// Neither needs a screen for this
+	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state: state }, library: library, zoom: 0.01, recording: null });
+	const input = Object.assign(Object.create(TimelineInput.prototype), { project: view.project, view: view, snapsTo: { clips: true, words: true, phonemes: true } });
+	const alone = state.clips.find((clip) => view.getLayers(clip)[0].kind === "transcript" && clip.start === 0);
+	check("Transcripts with no audio can be snapped to", input.getBoundaries(alone).join() === "1,2");
+	check("Audio with no transcript has nothing to snap to", input.getBoundaries(state.clips.find((clip) => view.getLayers(clip)[0].kind === "audio")).length === 0);
+
+	library.link([audio, more]);
+	check("Another transcript can be linked instead", followLinks(state, getLinked) && getFileUses(state).get(more.id).size === 1 && !followLinks(state, getLinked));
+}
+
+function checkColumns() {
+	const stored = new Map();
+	const storage = { getItem: (key) => stored.has(key) ? stored.get(key) : null, setItem: (key, value) => stored.set(key, value) };
+	const columns = new FileColumns(storage, "keys");
+	const describe = ({ shown, sort }) => `${shown.map(({ id }) => id).join()} ${sort ? `${sort.id} ${sort.isDown ? "down" : "up"}` : "none"}`;
+	const steps = [describe(columns)];
+	columns.toggle("size");
+	columns.toggle("contents");
+	for (let i = 0; i < 3; i++) {
+		columns.sortBy("size");
+		steps.push(describe(columns));
+	}
+	check("Only names and formats are shown at first, and clicking a column sorts up, down, then stops", steps.join("; ") === "name,format none; name,format,contents,size size up; name,format,contents,size size down; name,format,contents,size none", steps.join("; "));
+	columns.sortBy("size");
+	const remembered = describe(new FileColumns(storage, "keys"));
+	columns.toggle("size");
+	stored.set("keys", "{\"shown\": 5, \"sort\": {\"id\": \"wrong\"}}");
+	check("Columns are remembered, and damage is ignored", remembered === "name,format,contents,size size up" && describe(new FileColumns(storage, "keys")) === "name,format none", remembered);
+	check("Hiding the column which sorts stops sorting", describe(columns) === "name,format,contents none");
+	columns.toggle("format");
+	check("The format can be hidden", describe(new FileColumns(storage, "keys")) === "name,contents none");
+
+	const library = new Library(null);
+	const folder = { id: "folder", name: "Preset", order: 2, isOpen: true };
+	library.folders.push(folder);
+	const add = (name, order, duration, folder = null) => Object.assign(library.add("audio", name, { duration: duration }), { isListed: true, order: order, folder: folder });
+	add("b10.wav", 1, 5);
+	add("B2.wav", 3, 20);
+	add("a.wav", 4, null);
+	add("z.wav", 5, 9, "folder");
+	add("y.wav", 6, 3, "folder");
+	const list = (sort) => sortGroups(getFileRows(library, new Map(), [], sort), sort).flatMap(({ rows }) => rows).map((row) => row.name).join();
+	check("Files begin in the user's order", list(null) === "b10,Preset,z,y,B2,a", list(null));
+	check("Sorting by name counts numbers, and keeps folders together", list({ id: "name", isDown: false }) === "a,B2,b10,Preset,y,z", list({ id: "name", isDown: false }));
+	check("Files with nothing in a column are last both ways", list({ id: "duration", isDown: false }) === "b10,B2,Preset,y,z,a" && list({ id: "duration", isDown: true }) === "B2,b10,Preset,z,y,a", list({ id: "duration", isDown: true }));
+
+	const row = { name: "a.wav", clips: 0, duration: 61.5, channels: 2, format: "WAV", size: 3 * 1024 * 1024 };
+	const text = COLUMNS.map((column) => getCellText(column, row)).join("|");
+	check("Columns describe files", text === "a.wav|WAV|||1:01.500|Stereo|3.0 MB", text);
+}
+
+// Which sound of which recording is at a time in some layer, or null
+function findSound(state, clip, kind, time) {
+	const parts = getLayerParts(state, clip).filter((layer) => layer.kind === kind).flatMap((layer) => layer.parts);
+	const part = parts.find((part) => time >= part.start && time <= clipEnd(part));
+	return part ? toRecordingTime(part, time) : null;
+}
+
+function checkSilence() {
+	const state = createExample();
+	const [clip] = state.clips;
+	clip.volume = 5;
+	clip.layers = ["audio", "transcript"].map((kind) => createLayer(kind, state.groups[0]));
+	clip.layers[0].pieces[0].volume = -40;
+	const [audio] = unlinkClips(state, idsOf([clip]));
+	const [linked] = linkClips(state, idsOf(state.clips));
+	check("Turning up a clip can't turn on a layer which is off", audio.volume === -40 && linked.volume === -40);
+}
+
+function checkLayers() {
+	let state = createExample();
+	let [clip] = state.clips;
+	trimStart(state, clip, 3);
+	trimEnd(state, clip, 8);
+	check("Clips begin with the audio and transcript of their recording", getLayerParts(state, clip).map((layer) => layer.kind).join() === "audio,transcript" && canUnlink(state, clip));
+
+	// Unlinking and resetting
+	let clips = unlinkClips(state, idsOf([clip]));
+	check("Unlinking gives a clip for each layer, on tracks beside each other", clips.length === 2 && state.clips.length === 2 && clips[0].track === state.tracks[0].id && clips[1].track === state.tracks[1].id);
+	check("Unlinked clips stay in place", clips.every((clip) => isClose(clip.start, 3) && isClose(clip.duration, 5) && isClose(clip.offset, 2)));
+	check("An unlinked transcript is silent, and the audio isn't", getSound(state, clips[0]).length === 1 && getSound(state, clips[1]).length === 0);
+	moveClips(state, idsOf([clips[1]]), 20, 0);
+	trimStart(state, clips[1], 24);
+	check("Unlinked clips can still be trimmed", isClose(clips[1].offset, 3) && isClose(findSound(state, clips[1], "transcript", 24), 3));
+	resetLinks(state, idsOf([clips[1]]));
+	check("Resetting makes a clip whole where it is, and leaves the other alone", !clips[1].layers && isClose(clips[1].start, 24) && isClose(clips[1].duration, 4) && isClose(clips[1].offset, 3) && canResetLink(clips[0]) && state.clips.length === 2);
+	resetLinks(state, idsOf(state.clips));
+	check("Resetting both gives two whole clips", state.clips.every((clip) => !clip.layers && getSound(state, clip).length === 1));
+
+	state = createExample();
+	addClip(state, state.groups[0], state.tracks[1].id, 5);
+	unlinkClips(state, idsOf([state.clips[0]]));
+	check("Unlinking adds a track if the one below is in use", state.tracks.length === 3 && state.clips.some((clip) => clip.track === state.tracks[1].id && clip.layers) && !state.clips.find((clip) => clip.track === state.tracks[2].id).layers);
+
+	// Placing only one layer
+	state = createState();
+	const file = { name: "Voice", files: { audio: "audio1", transcript: "words1" }, duration: 10 };
+	clips = placeSources(state, [{ ...file, kind: "transcript" }, { ...file, kind: "audio" }, file], 0, 2);
+	check("The audio or transcript of a file can be placed by itself", clips.map((clip) => getLayerParts(state, clip).map((layer) => layer.kind).join("+")).join() === "transcript,audio,audio+transcript" && state.groups.length === 1);
+	resetLinks(state, idsOf([clips[0]]));
+	check("Resetting one gives the whole recording", !clips[0].layers && isClose(clips[0].start, 2) && isClose(clips[0].duration, 10));
+
+	// Linking
+	state = createExample();
+	clips = unlinkClips(state, idsOf(state.clips));
+	moveClips(state, idsOf([clips[1]]), 2, 0);
+	let linked = linkClips(state, idsOf(state.clips));
+	check("Linking makes one clip which covers everything", linked.length === 1 && state.clips.length === 1 && isClose(linked[0].start, 1) && isClose(clipEnd(linked[0]), 13));
+	check("Linking keeps things where they are", isClose(findSound(state, linked[0], "audio", 5), 4) && isClose(findSound(state, linked[0], "transcript", 5), 2));
+	const [half] = splitClips(state, idsOf(linked), 6);
+	check("Linked clips are split together", isClose(findSound(state, half, "audio", 8), 7) && isClose(findSound(state, half, "transcript", 8), 5) && half.layers.length === 2);
+	reverseClips(state, idsOf([half]), true);
+	check("Linked clips are reversed together", isClose(findSound(state, half, "audio", clipEnd(half) - 2), 7) && isClose(findSound(state, half, "transcript", clipEnd(half) - 2), 5));
+	moveLayerPart(state, half, 1, 0, 0);
+	check("Editing a layer of a reversed clip keeps its sound", isClose(findSound(state, half, "audio", clipEnd(half) - 2), 7) && isClose(findSound(state, half, "transcript", clipEnd(half) - 2), 5));
+
+	state = createExample();
+	clips = unlinkClips(state, idsOf(state.clips));
+	const pieces = splitClips(state, idsOf([clips[0]]), 6);
+	const third = splitClips(state, idsOf(pieces), 8);
+	moveClips(state, idsOf(third), 1, 0);
+	linked = linkClips(state, idsOf(state.clips));
+	check("A transcript over several clips is cut into one for each", linked.length === 3 && linked.every((clip) => clip.layers.length === 2) && isClose(findSound(state, linked[1], "transcript", 7), 6));
+	const ownTimes = linked.map((clip) => clip.layers.map((layer) => layer.kind).join());
+	check("Transcripts come after their audio", ownTimes.every((kinds) => kinds === "audio,transcript"));
+
+	state = createExample();
+	const second = addGroup(state, "Voice / 2", { audio: "audio2", transcript: "words2" }, 4);
+	addClip(state, second, state.tracks[1].id, 2);
+	state.clips[1].volume = -6;
+	[clip] = linkClips(state, idsOf(state.clips));
+	const rows = pairLayers(getLayerParts(state, clip));
+	check("Different recordings can be linked, each with its own transcript", clip.layers.length === 4 && rows.length === 2 && rows.every((row) => row.audio.parts[0].group === row.transcript.parts[0].group) && getClipGroups(clip).size === 2);
+	check("Linked audio keeps its volume", getSound(state, clip).map((part) => clip.volume + part.volume).join() === "0,-6");
+	check("Several recordings can't be reset", !canResetLink(clip));
+	const copied = copyClips(state, [clip]);
+	const target = createState();
+	const [pasted] = pasteOnRow(target, copied, 0, 0);
+	check("Linked clips bring every recording when pasted", target.groups.length === 2 && [...getClipGroups(pasted)].every((id) => target.groups.some((group) => group.id === id)));
+	removeGroup(state, state.groups[0].id);
+	check("Deleting a recording leaves the rest of a linked clip", state.clips.length === 1 && isClose(clip.start, 2) && isClose(clip.duration, 4) && getClipGroups(clip).size === 1);
+
+	// Single layers
+	state = createExample();
+	[clip] = state.clips;
+	trimEnd(state, clip, 9);
+	moveLayerPart(state, clip, 1, 0, 1);
+	check("Moving a layer leaves the others, and the clip grows to fit", isClose(findSound(state, clip, "audio", 5), 4) && isClose(findSound(state, clip, "transcript", 5), 3) && isClose(clip.start, 1) && isClose(clipEnd(clip), 10));
+	trimEnd(state, clip, 11);
+	check("Trimming can still reveal what a changed clip hides", isClose(clipEnd(clip), 11) && isClose(findSound(state, clip, "transcript", 10.5), 8.5));
+	trimLayerPart(state, clip, 0, 0, 4, true);
+	check("Trimming a layer doesn't trim the others", findSound(state, clip, "audio", 3.9) === null && isClose(findSound(state, clip, "audio", 5), 4) && isClose(findSound(state, clip, "transcript", 3), 1));
+	splitLayerPart(state, clip, 0, 0, 6);
+	check("Splitting a layer doesn't split the others", getLayerParts(state, clip).map((layer) => layer.parts.length).join() === "2,1");
+	removeLayerPart(state, clip, 0, 0);
+	check("Part of a layer can be deleted", findSound(state, clip, "audio", 5) === null && isClose(findSound(state, clip, "audio", 7), 6));
+	const extracted = extractLayerPart(state, clip, 1, 0, 0, 3);
+	check("A layer can be taken out onto another track", state.tracks.length === 4 && extracted.track === state.tracks[3].id && isClose(findSound(state, extracted, "transcript", 5), 3) && clip.layers.length === 1);
+	check("The clip shrinks to what's left", isClose(clip.start, 6) && isClose(findSound(state, clip, "audio", 7), 6));
+	removeLayerPart(state, clip, 0, 0);
+	check("A clip with nothing left is deleted", state.clips.length === 1);
+
+	const project = new Project(createSession(createExample()));
+	const before = getHeight(project.state.tracks[0]);
+	project.change((state) => { state.clips[0].isOpen = true; });
+	check("Opening a clip makes its track taller", getHeight(project.state.tracks[0]) === before + LAYER_HEIGHT * 2);
+	project.change((state) => extractLayer(state, state.clips[0], 1));
+	check("A clip with one layer left closes", getHeight(project.state.tracks[0]) === before && project.state.clips.length === 2);
+	project.undo();
+	project.undo();
+	check("Linking and opening can be undone", getHeight(project.state.tracks[0]) === before && project.state.clips.length === 1 && !project.state.clips[0].layers);
+}
+
 checkEditing();
+checkLinks();
+checkColumns();
+checkSilence();
+	checkLayers();
+checkLabels();
 checkReversing();
 checkCutting();
 checkDetaching();
+checkPossible();
+checkBoundaries();
+checkSlipping();
+checkGrid();
 checkRipples();
 checkGaps();
 checkMeter();
 await checkMeasuring();
 checkShortcuts();
+await checkCommands();
 checkTyping();
 checkUndo();
 checkSessions();
 checkPeaks();
 checkTimes();
 await checkPlayback();
+await checkMetronome();
 await checkRecording();
 await checkFinding();
 await checkFolders();

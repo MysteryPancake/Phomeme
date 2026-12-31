@@ -4,6 +4,7 @@ const LOWEST = -60; // Decibels at the left end
 const HIGHEST = 3;
 const FALL = 30; // Decibels the bars fall each second, so short sounds can be seen
 const NUMBER_WIDTH = 40;
+const NARROW = 100; // Narrower than this, there's no room for the number
 const SCALE_HEIGHT = 13;
 // Where each colour starts
 const COLORS = [[LOWEST, "#4fc76b"], [-18, "#e3c04a"], [-6, "#ee5d50"]];
@@ -57,7 +58,8 @@ export class Meter {
 		const { clientWidth: width, clientHeight: height } = this.canvas;
 		this.canvas.width = Math.round(width * ratio);
 		this.canvas.height = Math.round(height * ratio);
-		const length = width - (this.hasScale ? NUMBER_WIDTH : 0);
+		const hasNumber = this.hasScale && width >= NARROW;
+		const length = width - (hasNumber ? NUMBER_WIDTH : 0);
 		if (length <= 0) return;
 		const context = this.canvas.getContext("2d");
 		context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -91,6 +93,7 @@ export class Meter {
 			context.fillStyle = "rgba(221, 226, 229, 0.7)";
 			if (decibels % step === 0) context.fillText(decibels, toX(decibels), height);
 		}
+		if (!hasNumber) return;
 		context.font = `12px ${font}`;
 		context.textAlign = "right";
 		context.fillStyle = loudest > 0 ? TOO_LOUD_TEXT : "#dde2e5";

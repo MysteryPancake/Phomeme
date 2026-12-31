@@ -1,7 +1,8 @@
 // The Preferences window
 
+import { COMMANDS, getCommand } from "./Commands.js";
 import { showMenu } from "./Menu.js";
-import { COMMANDS, readKeys } from "./Shortcuts.js";
+import { readKeys } from "./Shortcuts.js";
 
 export class Preferences {
 	constructor(dialog, shortcuts, recordingSettings) {
@@ -12,6 +13,7 @@ export class Preferences {
 		this.playsOthers = dialog.querySelector("#playsOthers");
 		this.list = dialog.querySelector("#shortcutList");
 		this.message = dialog.querySelector("#shortcutMessage");
+		this.resetButton = dialog.querySelector("#resetShortcuts");
 		this.waiting = null; // While waiting for keys: { id, index }, where the index is which one gets replaced
 		this.addListeners();
 	}
@@ -33,7 +35,7 @@ export class Preferences {
 	addListeners() {
 		const dialog = this.dialog;
 		dialog.querySelector("#closePreferences").addEventListener("click", () => dialog.close());
-		dialog.querySelector("#resetShortcuts").addEventListener("click", () => {
+		this.resetButton.addEventListener("click", () => {
 			this.stopWaiting();
 			this.shortcuts.resetAll();
 			this.message.textContent = "";
@@ -102,7 +104,7 @@ export class Preferences {
 			const list = [...this.shortcuts.get(id)];
 			list[index] = keys;
 			this.shortcuts.set(id, list);
-			if (other && other !== id) this.message.textContent = `${keys} was moved here from "${COMMANDS.find((command) => command.id === other).label}"`;
+			if (other && other !== id) this.message.textContent = `${keys} was moved here from "${getCommand(other).label}"`;
 		}
 		this.show();
 		this.list.querySelector(`[data-id="${id}"] button`).focus();
@@ -116,6 +118,7 @@ export class Preferences {
 	}
 
 	show() {
+		this.resetButton.disabled = !this.shortcuts.isAnyChanged;
 		const groups = new Map();
 		for (const command of COMMANDS) {
 			groups.set(command.group, [...(groups.get(command.group) || []), command]);

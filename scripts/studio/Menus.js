@@ -1,0 +1,404 @@
+// What's in every menu. Most items are commands, see Commands.js
+
+import { findById, moveTrack } from "./Clips.js";
+import { areSameTiers, resetLabel } from "./Labels.js";
+import { canResetLink, extractLayer } from "./Layers.js";
+import { addMenuBar, showMenu } from "./Menu.js";
+import { findControl } from "./MixControls.js";
+import { getElement } from "./Page.js";
+import { isLink } from "./Presets.js";
+
+export class Menus {
+	constructor(studio) {
+		this.studio = studio;
+		const { project, library, view, engine, input } = studio;
+		Object.assign(this, { project, library, view, engine, input });
+		addMenuBar(new Map([
+			[getElement("fileMenu"), () => this.getFileMenu()],
+			[getElement("editMenu"), () => this.getEditMenu()],
+			[getElement("viewMenu"), () => this.getViewMenu()],
+			[getElement("windowMenu"), () => this.getWindowMenu()]
+		]));
+
+		const menus = {
+			lanes: (e) => this.getLanesMenu(e),
+			ruler: (e) => this.getRulerMenu(e),
+			overview: () => [this.studio.getItem("fit")],
+			headers: (e) => this.getTrackMenu(e),
+			corner: () => [this.getTrackListItem()],
+			filesPanel: (e) => this.getFilesMenu(e),
+			addPreset: (e) => this.studio.presets.window.getMenuItems(e.target),
+			projects: (e) => this.getProjectMenu(e)
+		};
+		window.addEventListener("contextmenu", (e) => {
+			// Text boxes keep the browser's menu, for its copy, paste and spelling
+			if (e.target.closest("input[type=text]:not([readonly])")) return;
+			e.preventDefault();
+			if (this.input.isDragging || this.project.isChanging) return;
+			const control = findControl(e.target);
+			if (control) {
+				showMenu(e.clientX, e.clientY, control.getMenuItems());
+				return;
+			}
+			if (getElement("record").contains(e.target)) {
+				this.studio.recording.showMenu(e.clientX, e.clientY);
+				return;
+			}
+			if (getElement("rippleTool").contains(e.target)) {
+				showMenu(e.clientX, e.clientY, [this.studio.getItem("rippleAll")]);
+				return;
+			}
+			if (getElement("metronome").contains(e.target)) {
+				showMenu(e.clientX, e.clientY, this.studio.playback.getMetronomeMenu());
+				return;
+			}
+			const id = Object.keys(menus).find((id) => getElement(id).contains(e.target));
+			const items = id ? menus[id](e) : [];
+			if (items.length > 0) showMenu(e.clientX, e.clientY, items);
+		});
+	}
+
+	/* Along the top */
+
+	getFileMenu() {
+		return [
+			this.studio.getItem("new"),
+			this.studio.getItem("open"),
+			this.studio.getItem("save"),
+			this.studio.getItem("close"),
+			null,
+			this.studio.getItem("import"),
+			{ label: "Add preset...", action: () => this.studio.presets.window.show() },
+			{ label: "Missing files...", disabled: this.studio.missing.getFiles().length === 0, action: () => this.studio.missing.show() }
+		];
+	}
+
+	getUndoItems() {
+		return [
+			this.studio.getItem("undo"),
+			this.studio.getItem("redo")
+		];
+	}
+
+	getEditMenu() {
+		if (this.studio.tabs.isFile) return this.getFileEditMenu();
+		return [
+			...this.getUndoItems(),
+			null,
+			this.studio.getItem("cut"),
+			this.studio.getItem("copy"),
+			this.studio.getItem("paste"),
+			this.studio.getItem("duplicate"),
+			this.studio.getItem("delete"),
+			this.studio.getItem("selectAll"),
+			null,
+			this.studio.getItem("rippleCut"),
+			this.studio.getItem("ripplePaste"),
+			this.studio.getItem("rippleDuplicate"),
+			this.studio.getItem("rippleDelete"),
+			this.studio.getItem("rippleAll"),
+			null,
+			this.studio.getItem("split"),
+			this.studio.getItem("reverse"),
+			...this.getLinkItems(),
+			null,
+			this.studio.getItem("addTrack"),
+			null,
+			this.studio.getItem("preferences")
+		];
+	}
+
+	// For a recording
+	getFileEditMenu() {
+		const isList = this.studio.area === "files";
+		return [
+			...this.getUndoItems(),
+			null,
+			this.studio.getItem("copy"),
+			this.studio.getItem("delete"),
+			this.studio.getItem("selectAll"),
+			null,
+			this.studio.timing.getResetItem(),
+			null,
+			this.studio.getItem("preferences")
+		];
+	}
+
+	getViewMenu() {
+		return [
+			this.studio.getItem("zoomIn"),
+			this.studio.getItem("zoomOut"),
+			this.studio.getItem("fit"),
+			null,
+			this.studio.getItem("snap"),
+			...this.studio.grid.getSnapsToItems().map((item) => ({ ...item, disabled: !this.studio.tabs.hasSession })),
+			null,
+			this.studio.getItem("beats"),
+			this.studio.getItem("followPlayhead"),
+			this.studio.getItem("continuousScrolling")
+		];
+	}
+
+	// The track list isn't a panel, but it's hidden and shown like one
+	getWindowMenu() {
+		const items = this.studio.docking.getMenuItems();
+		items.splice(items.indexOf(null), 0, this.studio.getItem("trackList"));
+		return items;
+	}
+
+	/* The timeline */
+
+	getLanesMenu(e) {
+		if (this.studio.tabs.isFile) return this.getLabelsMenu(e);
+		const box = getElement("lanes").getBoundingClientRect();
+		const hit = this.view.findClip(e.clientX - box.left, e.clientY - box.top);
+		const track = this.project.state.tracks[this.view.toRow(e.clientY - box.top)];
+		const layer = this.view.findLayer(e.clientX - box.left, e.clientY - box.top);
+		this.studio.activateRow(this.view.toRow(e.clientY - box.top));
+		if (layer) return this.getLayerMenu(layer, this.view.toTime(e.clientX - box.left));
+		const paste = this.studio.getItem("paste");
+		const ripplePaste = this.studio.getItem("ripplePaste");
+		if (this.view.isInRange(e.clientX - box.left, e.clientY - box.top)) {
+			this.studio.selectRange(this.view.range);
+			this.studio.setArea("clips");
+			return [
+				this.studio.getItem("cut"),
+				this.studio.getItem("copy"),
+				paste,
+				ripplePaste,
+				null,
+				this.studio.getItem("loop"),
+				{ label: "Clear range", action: () => this.studio.clearRange() },
+				this.studio.getItem("delete", { label: "Delete range", action: () => this.studio.editing.deleteRange() }),
+				this.studio.getItem("rippleDelete", { label: "Ripple delete range" })
+			];
+		}
+		if (!hit) {
+			const place = this.studio.dropping.getPlace(e);
+			this.studio.select(new Set());
+			if (track) this.studio.selectGap(track.id, this.view.toTime(e.clientX - box.left));
+			return [
+				...(this.view.gap ? [this.studio.getItem("delete", { label: "Delete gap", action: () => this.studio.editing.deleteGap() }), null] : []),
+				paste,
+				ripplePaste,
+				this.studio.getItem("selectAll", { action: () => {
+					this.studio.setArea("clips");
+					this.studio.selectAll();
+				} }),
+				null,
+				this.studio.getItem("addTrack"),
+				this.studio.getItem("import", { action: () => this.studio.files.choose(place) }),
+				null,
+				this.studio.getItem("fit"),
+				...(this.studio.trackList.isHidden ? [this.getTrackListItem()] : [])
+			];
+		}
+		// Right clicking part of the selection affects all of it
+		if (!this.view.selection.has(hit.clip.id)) this.studio.select(new Set([hit.clip.id]));
+		const audio = this.studio.files.getPartAudio(this.view.findPart(hit.clip, this.view.toTime(e.clientX - box.left)));
+		return [
+			...(audio && this.library.isMissing(audio.id) ? [{ label: "Locate file...", action: () => this.studio.missing.locate(audio) }, null] : []),
+			this.studio.getItem("cut"),
+			this.studio.getItem("copy"),
+			paste,
+			ripplePaste,
+			this.studio.getItem("duplicate"),
+			null,
+			this.studio.getItem("split"),
+			this.studio.getItem("trimStart"),
+			this.studio.getItem("trimEnd"),
+			this.studio.getItem("reverse"),
+			null,
+			...this.getLinkItems(),
+			null,
+			{ label: "Open recording", action: () => this.studio.tabs.openClip(hit.clip, this.view.toTime(e.clientX - box.left)) },
+			...this.studio.links.getTranscriptItems(audio),
+			null,
+			{ label: "Show clip settings", disabled: this.studio.docking.isVisible("clip"), action: () => this.studio.docking.open("clip") },
+			this.studio.getItem("delete", { action: () => this.studio.editing.deleteClips() }),
+			this.studio.getItem("rippleDelete")
+		];
+	}
+
+	// For a recording
+	getLabelsMenu(e) {
+		const box = getElement("lanes").getBoundingClientRect();
+		const [x, y] = [e.clientX - box.left, e.clientY - box.top];
+		const audio = this.library.get(this.studio.tabs.current.files.audio);
+		const { tiers, importedTiers } = this.project.state;
+		const found = this.studio.timing.findLabel(x, y);
+		const reset = found && resetLabel(tiers, importedTiers, found.tier, found.index);
+		return [
+			...(audio && this.library.isMissing(audio.id) ? [{ label: "Locate file...", action: () => this.studio.missing.locate(audio) }, null] : []),
+			...(this.view.isInRange(x, y) ? [
+				this.studio.getItem("copy"),
+				this.studio.getItem("loop"),
+				{ label: "Clear range", action: () => this.studio.clearRange() }
+			] : []),
+			this.studio.getItem("selectAll", { action: () => {
+				this.studio.setArea("clips");
+				this.studio.selectAll();
+			} }),
+			null,
+			...(found ? [{ label: `Reset timing of "${tiers[found.tier].labels[found.index].label}"`, disabled: areSameTiers(tiers, reset), action: () => this.project.change((state) => {
+				state.tiers = reset;
+			}) }] : []),
+			...(tiers.length > 0 ? [this.studio.timing.getResetItem(), null] : []),
+			...(audio && this.studio.tabs.current.files.transcript ? [...this.studio.links.getTranscriptItems(audio), null] : []),
+			this.studio.getItem("fit")
+		];
+	}
+
+	getLayerMenu(found, time) {
+		this.studio.selectLayer(found);
+		const { clip, layer } = this.studio.selectedLayer;
+		const only = new Set([clip.id]);
+		return [
+			this.studio.getItem("split", { label: "Split layer at playhead" }),
+			{ label: "Extract layer", action: () => this.studio.editing.changeAndSelect((state) => extractLayer(state, findById(state.clips, clip.id), layer)) },
+			this.studio.getItem("delete", { label: "Delete layer" }),
+			null,
+			{ label: "Unlink", action: () => {
+				this.studio.select(only);
+				this.studio.editing.unlink();
+			} },
+			{ label: "Reset link", disabled: !canResetLink(clip), action: () => {
+				this.studio.select(only);
+				this.studio.editing.resetLink();
+			} },
+			{ label: "Hide layers", action: () => this.studio.editing.toggleLayers(only, false) },
+			null,
+			{ label: `Open ${found.kind}`, action: () => this.studio.tabs.openClip(clip, time, found.bounds, found.kind) }
+		];
+	}
+
+	getLinkItems() {
+		return (this.studio.area === "files" ? ["link", "unlink"] : ["link", "unlink", "resetLink", "showLayers"]).map((id) => this.studio.getItem(id));
+	}
+
+	getRulerMenu(e) {
+		const time = this.input.snapTime(Math.max(0, this.view.toTime(e.clientX - getElement("ruler").getBoundingClientRect().left)), e.altKey);
+		return [
+			{ label: "Play from here", action: () => {
+				this.studio.playback.seek(time);
+				if (!this.engine.playing) this.studio.playback.play();
+			} },
+			{ label: "Move playhead here", action: () => this.studio.playback.seek(time) },
+			null,
+			this.studio.getItem("loop"),
+			{ label: "Clear range", disabled: !this.view.range, action: () => this.studio.clearRange() },
+			null,
+			this.studio.getItem("snap"),
+			this.studio.getItem("beats"),
+			this.studio.getItem("followPlayhead"),
+			this.studio.getItem("fit")
+		];
+	}
+
+	// For menus beside it, where a tick would be unclear
+	getTrackListItem() {
+		return this.studio.getItem("trackList", { label: this.studio.trackList.isHidden ? "Show track list" : "Hide track list", checked: undefined });
+	}
+
+	getTrackMenu(e) {
+		const add = this.studio.getItem("addTrack");
+		const hide = this.getTrackListItem();
+		const found = this.studio.headers.find(e.target);
+		if (!found) return [add, hide];
+		const id = found.id;
+		const tracks = this.project.state.tracks;
+		const row = tracks.findIndex((track) => track.id === id);
+		const clips = this.project.state.clips.filter((clip) => clip.track === id);
+		return [
+			{ label: "Rename", action: () => this.studio.headers.rename(id) },
+			{ label: "Select its clips", disabled: clips.length === 0, action: () => this.studio.select(new Set(clips.map((clip) => clip.id))) },
+			null,
+			{ label: "Move up", disabled: row === 0, action: () => this.project.change((state) => moveTrack(state, id, row - 1)) },
+			{ label: "Move down", disabled: row === tracks.length - 1, action: () => this.project.change((state) => moveTrack(state, id, row + 1)) },
+			null,
+			{ label: "Reset volume", disabled: tracks[row].volume === 0, action: () => this.studio.editing.changeTrack(id, (track) => { track.volume = 0; }) },
+			{ label: "Reset panning", disabled: tracks[row].pan === 0, action: () => this.studio.editing.changeTrack(id, (track) => { track.pan = 0; }) },
+			{ label: "Reset height", disabled: tracks[row].height === undefined, action: () => this.studio.headers.resetHeight(id) },
+			null,
+			add,
+			{ label: "Delete track", action: () => this.studio.editing.deleteTrack(id) },
+			null,
+			hide
+		];
+	}
+
+	getProjectMenu(e) {
+		const create = this.studio.getItem("new");
+		const tab = this.studio.tabs.row.find(e.target);
+		if (!tab) return [create];
+		const close = [
+			{ label: "Close", action: () => this.studio.tabs.close(tab) },
+			{ label: "Close others", disabled: this.studio.tabs.open.length === 1, action: () => this.studio.tabs.closeOthers(tab) }
+		];
+		if (tab.files) return [create, null, ...close];
+		return [
+			create,
+			{ label: "Rename", action: () => this.studio.tabs.row.rename(tab) },
+			{ label: "Save", action: () => this.studio.saving.save(tab) },
+			null,
+			...close
+		];
+	}
+
+	/* The Files panel */
+
+	getFilesMenu(e) {
+		if (getElement("fileColumns").contains(e.target)) return this.studio.files.columns.getMenuItems();
+		const id = this.studio.files.list.getId(e.target);
+		const general = [
+			this.studio.getItem("import"),
+			{ label: "Add preset...", action: () => this.studio.presets.window.show() },
+			this.studio.getItem("selectAll")
+		];
+		if (id === null) return general;
+		if (!this.studio.files.list.selection.has(id)) this.studio.files.list.select([id]);
+		const ids = this.studio.files.list.selection;
+		const end = [null, ...general, null, this.studio.getItem("delete")];
+		const tab = this.studio.tabs.sessions.find((tab) => tab.id === id);
+		if (tab) {
+			return [
+				{ label: "Open", shortcut: "Enter", action: () => this.studio.tabs.openSession(tab) },
+				{ label: "Rename", action: () => {
+					this.studio.tabs.openSession(tab);
+					this.studio.tabs.row.rename(tab);
+				} },
+				{ label: "Save", action: () => this.studio.saving.save(tab) },
+				...end
+			];
+		}
+		const entry = this.studio.files.list.entries.find((entry) => entry.id === id);
+		const files = this.studio.files.getSelected();
+		const failed = files.filter((file) => file.status === "failed" && isLink(file.path));
+		const retry = failed.length > 0 ? [{ label: failed.length === 1 ? "Retry download" : "Retry failed downloads", action: () => this.studio.presets.retry(failed) }] : [];
+		if (entry.type === "folder") {
+			return [
+				{ label: entry.isOpen ? "Close" : "Open", shortcut: "Enter", action: () => this.studio.files.toggleEntry(id) },
+				...retry,
+				...end
+			];
+		}
+		const clips = this.studio.files.getClipsUsing(this.project.state, files.map((file) => file.id));
+		const recordings = files.filter((file) => file.isUnsaved);
+		const missing = files.find((file) => this.library.isMissing(file.id) && file.duration !== null);
+		const canUse = files.some((file) => file.status === "ready" || file.duration !== null);
+		const audio = files.filter((file) => file.kind === "audio");
+		return [
+			...(missing ? [{ label: "Locate file...", action: () => this.studio.missing.locate(missing) }, null] : []),
+			...(recordings.length > 0 ? [{ label: "Save recording...", action: () => this.studio.saving.saveRecordings(recordings) }, null] : []),
+			...(retry.length > 0 ? [...retry, null] : []),
+			...(entry.type === "linked" ? [{ label: "Show files", checked: entry.isOpen, action: () => this.studio.files.toggleEntry(id) }] : []),
+			{ label: "Open", shortcut: "Enter", disabled: !canUse, action: () => this.studio.files.openRecording([id]) },
+			{ label: "Add at playhead", disabled: !this.studio.tabs.hasSession || this.studio.tabs.isFile || !canUse, action: () => this.studio.files.placeEntries([...ids]) },
+			{ label: "Select its clips", disabled: clips.length === 0 || this.studio.tabs.isFile, action: () => this.studio.select(new Set(clips.map((clip) => clip.id))) },
+			null,
+			...this.getLinkItems(),
+			...(audio.length === 1 ? this.studio.links.getTranscriptItems(audio[0]) : []),
+			...end
+		];
+	}
+}

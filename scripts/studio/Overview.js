@@ -1,7 +1,6 @@
 // A small picture of the whole timeline with a box around what's visible.
 // Drag the box to scroll, drag its ends to zoom, or press elsewhere to jump there
 
-const HANDLE_WIDTH = 5;
 const HANDLE_REACH = 9; // How close to an end counts as grabbing it
 const SMALLEST_BOX = 24; // The box stays big enough to grab when zoomed in far
 
@@ -21,7 +20,7 @@ export class Overview {
 	}
 
 	// Clips are { start, length, row, color, background, getPeak }. getPeak returns the loudest value between two
-	// points of the clip, from 0 to 1
+	// points of the clip, from 0 to 1. Clips with no sound have "boxes" instead, which are the { start, end } of each word
 	setClips(clips, rows) {
 		this.clips = clips;
 		this.rows = Math.max(1, rows);
@@ -124,6 +123,14 @@ export class Overview {
 			context.fillStyle = clip.background;
 			context.fillRect(x, middle - size / 2, width, size);
 			context.fillStyle = clip.color;
+			if (clip.boxes) {
+				for (const { start, end } of clip.boxes) {
+					const left = Math.round(this.margin + start * this.scale);
+					// With a gap between words, unless they're too small
+					context.fillRect(left, middle - size / 4, Math.max(1, Math.round(this.margin + end * this.scale) - left - 1), size / 2);
+				}
+				continue;
+			}
 			for (let i = 0; i < width; i++) {
 				const peak = Math.max(1, Math.min(1, clip.getPeak(i / width, (i + 1) / width)) * size);
 				context.fillRect(x + i, middle - peak / 2, 1, peak);
@@ -144,15 +151,9 @@ export class Overview {
 		context.drawImage(this.picture, 0, 0);
 		context.setTransform(ratio, 0, 0, ratio, 0, 0);
 		const box = this.getBox();
-		context.fillStyle = "rgba(21, 24, 27, 0.65)";
-		context.fillRect(this.margin, 0, box.start - this.margin, height);
-		context.fillRect(box.end, 0, this.width - box.end, height);
-		context.fillStyle = "rgba(255, 255, 255, 0.1)";
+		context.fillStyle = "rgba(255, 255, 255, 0.2)";
 		context.fillRect(box.start, 0, box.end - box.start, height);
 		context.fillStyle = "#ff9a3c";
 		context.fillRect(Math.round(this.margin + playhead * this.scale), 0, 1, height);
-		context.fillStyle = "#dde2e5";
-		context.fillRect(box.start, 0, HANDLE_WIDTH, height);
-		context.fillRect(box.end - HANDLE_WIDTH, 0, HANDLE_WIDTH, height);
 	}
 }

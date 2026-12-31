@@ -1,11 +1,11 @@
 # Editor notes
 
-What an AI learned from reading `scripts/editor/Editor.js` and using `editor.html` in December 2026. It describes the existing prototype. `studio.html` is its replacement, see `studio.md`.
+What an AI learned from reading `scripts/editor/Editor.js` and using `old-editor.html` in December 2026. It describes the existing prototype. `index.html` is its replacement, see `studio.md`.
 
 ## What it was going for
 A small Audacity or Audition for the browser, with the voice material in a sidebar.
 
-- **Start screen:** "Add a Voice Bank" then "Step 2: Destination", the same source and destination idea as `index.html`. Only the first half leads anywhere
+- **Start screen:** "Add a Voice Bank" then "Step 2: Destination", the same source and destination idea as `old-mixer.html`. Only the first half leads anywhere
 - **Sidebar:** sessions, imported files, recordings, mixdowns and presets. Drag a file onto a track, or double-click it to add it at the playhead
 - **Session tabs:** several sessions can be open at once
 - **Overview bar:** shows the whole session. Drag the box to scroll, drag its ends to zoom

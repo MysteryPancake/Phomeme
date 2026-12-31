@@ -3,7 +3,7 @@
 What the author's earlier pitch and MIDI experiments (2018 to 2021) show. They are on the author's own drive, not in this repo. Measurements are from December 2026, using the converters and mixer in `scripts/index/`.
 
 ## MIDI and WAV markers already mix
-The author ran `speechToSpeech` from Node on MIDI files and on drum recordings with labelled markers. Both still work when given parsed data: `new Midi(bytes)` with type `midi`, or `new WaveFile(bytes)` with type `cues`. `index.html` just has no way to upload them.
+The author ran `speechToSpeech` from Node on MIDI files and on drum recordings with labelled markers. Both still work when given parsed data: `new Midi(bytes)` with type `midi`, or `new WaveFile(bytes)` with type `cues`. `old-mixer.html` just has no way to upload them.
 
 **Markers:** three WAVs with 18, 1255 and 587 markers all converted, and the times checked matched the files. Mixing one drum recording onto another, using the labels Kick, Snare and HiHat, placed all 1255 clips. This is a real example of labels which aren't speech.
 

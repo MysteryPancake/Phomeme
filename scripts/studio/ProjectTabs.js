@@ -1,9 +1,10 @@
-// The row of open sessions. They can be dragged to reorder them
+// The row of open sessions and recordings. They can be dragged to reorder them
 
 const DRAG_START = 4; // Pixels before a click becomes a drag
 
 export class ProjectTabs {
-	// The actions are { show(tab), close(tab), rename(tab, name), move(tab, index) }. Closing only hides a session, which stays in the Files panel
+	// The actions are { show(tab), close(tab), rename(tab, name), move(tab, index) }. Closing only hides it, as everything stays in the Files panel.
+	// Tabs with "files" are recordings or single files, which can't be renamed
 	constructor(list, actions) {
 		this.list = list;
 		this.actions = actions;
@@ -71,6 +72,9 @@ export class ProjectTabs {
 		button.setAttribute("role", "tab");
 		const name = document.createElement("span");
 		name.className = "name";
+		if (tab.files) {
+			button.append(document.createElement("span")); // Its picture, which update() chooses
+		}
 		button.append(name);
 		// Keep the focus where it was, so Space still plays afterwards. This also stops the middle button scrolling
 		holder.addEventListener("mousedown", (e) => {
@@ -95,7 +99,7 @@ export class ProjectTabs {
 	rename(tab) {
 		const holder = this.holders.get(tab);
 		const button = holder.firstChild;
-		if (button.hidden) return;
+		if (button.hidden || tab.files) return;
 		const input = document.createElement("input");
 		input.type = "text";
 		input.value = tab.name;
@@ -123,8 +127,8 @@ export class ProjectTabs {
 		return [...this.holders.keys()].find((tab) => this.holders.get(tab).contains(target));
 	}
 
-	// Takes a function which says if a tab has unsaved changes
-	update(tabs, active, isUnsaved) {
+	// Takes a function which describes a tab, as { name, isUnsaved, picture }. The picture is only for recordings
+	update(tabs, active, describe) {
 		for (const [tab, holder] of this.holders) {
 			if (tabs.includes(tab)) continue;
 			holder.remove();
@@ -135,9 +139,11 @@ export class ProjectTabs {
 			const holder = this.holders.get(tab);
 			if (this.list.children[i] !== holder) this.list.insertBefore(holder, this.list.children[i] || null);
 			const button = holder.firstChild;
-			button.firstChild.textContent = tab.name;
-			button.title = isUnsaved(tab) ? `${tab.name} (unsaved)` : tab.name;
-			button.classList.toggle("unsaved", isUnsaved(tab));
+			const { name, isUnsaved, picture } = describe(tab);
+			button.querySelector(".name").textContent = name;
+			if (tab.files) button.firstChild.className = `picture ${picture}`;
+			button.title = isUnsaved ? `${name} (unsaved)` : name;
+			button.classList.toggle("unsaved", isUnsaved);
 			button.setAttribute("aria-selected", tab === active);
 			holder.classList.toggle("shown", tab === active);
 		});

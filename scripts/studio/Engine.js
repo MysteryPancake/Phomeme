@@ -1,10 +1,12 @@
 // Plays the project
 
+import { combineMix, SILENT } from "./Clips.js";
+import { getSound } from "./Layers.js";
+
 const LOOK_AHEAD = 3; // Seconds of looping to schedule in advance. Browsers slow timers to one a second in hidden tabs
 const SHORTEST_LOOP = 0.01; // Seconds
 
 export const MASTER = "master"; // The key for the level of everything together
-export const SILENT = -40; // The bottom of the volume sliders, in decibels, means off
 
 export function gainFromDecibels(decibels) {
 	return decibels <= SILENT ? 0 : Math.pow(10, decibels / 20);
@@ -59,7 +61,7 @@ function setClip(nodes, clip) {
 
 // Everything about the clips which can't be changed without starting them again
 function getTiming(clips) {
-	return JSON.stringify(clips.map((clip) => [clip.id, clip.group, clip.track, clip.start, clip.offset, clip.duration, clip.reversed]));
+	return JSON.stringify(clips.map((clip) => [clip.id, clip.group, clip.track, clip.start, clip.offset, clip.duration, clip.reversed, clip.layers]));
 }
 
 // Browsers can't play backwards, so reversed clips need a reversed copy of the whole recording.
@@ -93,7 +95,7 @@ function createTracks(context, state, output = context.destination) {
 // Works on an OfflineAudioContext too, for exporting
 export function scheduleClips(context, state, library, from, when, until = Infinity, tracks = createTracks(context, state)) {
 	const rate = context.sampleRate;
-	const audioOf = new Map(state.groups.map((group) => [group.id, group.audio]));
+	const audioOf = new Map(state.groups.map((group) => [group.id, group.files.audio]));
 	const sources = [];
 	const clips = new Map();
 	// Only use whole samples. Otherwise the browser would read between them, which changes the sound
@@ -101,28 +103,31 @@ export function scheduleClips(context, state, library, from, when, until = Infin
 	// Times which are already whole samples can be off by a tiny amount, which shouldn't round up to the next one
 	const whenSample = Math.ceil(when * rate - 0.001);
 	const untilSample = Math.round(until * rate);
-	for (const clip of state.clips) {
-		const { buffer } = library.get(audioOf.get(clip.group));
-		if (!buffer) continue; // The file is missing
-		const start = Math.round(clip.start * rate);
-		const end = Math.min(untilSample, Math.round((clip.start + clip.duration) * rate));
+	const addPart = function(clip, part) {
+		const { buffer } = library.get(audioOf.get(part.group));
+		if (!buffer) return null; // The file is missing
+		const start = Math.round(part.start * rate);
+		const end = Math.min(untilSample, Math.round((part.start + part.duration) * rate));
 		// Rounding the difference means both halves of a split clip round the same way, so they join perfectly.
 		// Reversed clips count from the end of the recording instead, and theirs is the sum which splitting doesn't change
-		const position = clip.reversed ? start + Math.round(buffer.duration * rate) - Math.round((clip.offset + clip.start + clip.duration) * rate) :
-			Math.max(0, start + Math.round((clip.offset - clip.start) * rate));
+		const position = part.reversed ? start + Math.round(buffer.duration * rate) - Math.round((part.offset + part.start + part.duration) * rate) :
+			Math.max(0, start + Math.round((part.offset - part.start) * rate));
 		// A located file can be shorter than the original, so a reversed clip might begin before there's any sound
 		const skip = Math.max(0, fromSample - start, -position);
-		if (start + skip >= end) continue;
+		if (start + skip >= end) return null;
 		const source = context.createBufferSource();
-		source.buffer = clip.reversed ? getReversed(buffer) : buffer;
+		source.buffer = part.reversed ? getReversed(buffer) : buffer;
 		const nodes = { gain: context.createGain(), panner: null, output: tracks.get(clip.track).input };
 		source.connect(nodes.gain).connect(nodes.output);
-		setClip(nodes, clip);
-		clips.set(clip.id, nodes);
+		setClip(nodes, combineMix(clip, part));
 		// Dividing isn't exact, and playing even slightly too long adds a whole sample, which doubles up where clips touch.
 		// Asking for a quarter of a sample less still plays every sample
 		source.start((whenSample + start + skip - fromSample) / rate, (position + skip) / rate, (end - start - skip - 0.25) / rate);
 		sources.push(source);
+		return nodes;
+	};
+	for (const clip of state.clips) {
+		clips.set(clip.id, getSound(state, clip).map((part) => ({ part: part, nodes: addPart(clip, part) })));
 	}
 	return { sources: sources, clips: clips, startTime: whenSample / rate };
 }
@@ -141,6 +146,7 @@ export class Engine {
 		this.canMeasure = false;
 		this.measureFrom = 0;
 		this.recordingTrack = null; // The ID of a silent track. Edits to clips wait while recording, as restarting would put it out of time
+		this.metronome = null; // Can be replaced. Starts and stops along with this
 		project.onChange(() => this.update());
 	}
 
@@ -169,6 +175,7 @@ export class Engine {
 			this.addPasses();
 			this.playing.timer = setInterval(() => this.addPasses(), 250);
 		}
+		if (this.metronome) this.metronome.start(() => this.playing.passes);
 		return from;
 	}
 
@@ -226,6 +233,7 @@ export class Engine {
 	addPass(from, when) {
 		const { part, state, tracks, passes } = this.playing;
 		const pass = scheduleClips(this.context, state, this.library, from, when, part ? part.end : Infinity, tracks);
+		pass.from = from;
 		pass.endTime = part ? pass.startTime + part.end - from : Infinity;
 		passes.push(pass);
 	}
@@ -246,6 +254,7 @@ export class Engine {
 	stop() {
 		if (!this.playing) return;
 		clearInterval(this.playing.timer);
+		if (this.metronome) this.metronome.stop();
 		for (const source of this.playing.passes.flatMap((pass) => pass.sources)) {
 			source.stop();
 		}
@@ -286,8 +295,9 @@ export class Engine {
 		this.silenceRecordingTrack();
 		for (const clip of state.clips) {
 			for (const pass of this.playing.passes) {
-				const nodes = pass.clips.get(clip.id);
-				if (nodes) setClip(nodes, clip);
+				for (const { part, nodes } of pass.clips.get(clip.id) || []) {
+					if (nodes) setClip(nodes, combineMix(clip, part));
+				}
 			}
 		}
 	}
