@@ -40,7 +40,7 @@ export const detectionDefaults = {
 	trackSwitchCost: 0.1 // Cost of changing between pitched and unpitched
 };
 
-const MARGIN = 0.1; // Extra seconds to look at around each part, as a method needs to see what's nearby
+export const MARGIN = 0.1; // Extra seconds to look at around each part, as a method needs to see what's nearby
 
 function isSame(a, b) {
 	return Object.keys(Object.assign({}, a, b)).every(function(key) {
@@ -54,7 +54,7 @@ function lastOf(list) {
 
 // Two methods can put their peaks on different sides of where they meet, leaving a gap which isn't a whole period.
 // Joins them if the voice carries on, so the seam isn't heard as noise
-function joinChains(before, after) {
+export function joinChains(before, after) {
 	const period = (lastOf(before) - before[before.length - 2] + after[1] - after[0]) / 2;
 	const gap = after[0] - lastOf(before);
 	if (gap > period * 1.6) return false;
@@ -62,48 +62,87 @@ function joinChains(before, after) {
 	return true;
 }
 
+export function findMethod(id) {
+	const method = methods.find(function(method) {
+		return method.id === id;
+	});
+	if (!method) throw new Error(`Unknown pitch detection method: ${id}`);
+	return method;
+}
+
+// Only the peaks between two positions. A single one has no pitch
+export function cropChains(chains, start, end) {
+	return chains.map(function(chain) {
+		return chain.filter(function(peak) {
+			return peak >= start && peak < end;
+		});
+	}).filter(function(chain) {
+		return chain.length > 1;
+	});
+}
+
+// Parts are { start, end, settings }. They never overlap or leave gaps, and are sorted by time. These never change them in place.
+// This returns parts with different settings between two positions. Settings left out stay as they were
+export function changeParts(parts, settings, start, end) {
+	if (end <= start) return parts;
+	const changed = [];
+	function add(start, end, settings) {
+		if (end <= start) return;
+		const previous = lastOf(changed);
+		if (previous && isSame(previous.settings, settings)) {
+			previous.end = end;
+		} else {
+			changed.push({ start: start, end: end, settings: settings });
+		}
+	}
+	for (const part of parts) {
+		add(part.start, Math.min(part.end, start), part.settings);
+		add(Math.max(part.start, start), Math.min(part.end, end), Object.assign({}, part.settings, settings));
+		add(Math.max(part.start, end), part.end, part.settings);
+	}
+	return changed;
+}
+
+// The settings between two positions. Any which vary are left out
+export function getSharedSettings(parts, start, end) {
+	const inside = parts.filter(function(part) {
+		return part.start < end && part.end > start;
+	});
+	const shared = {};
+	for (const key in detectionDefaults) {
+		const value = inside.length > 0 ? inside[0].settings[key] : detectionDefaults[key];
+		if (inside.every((part) => part.settings[key] === value)) shared[key] = value;
+	}
+	return shared;
+}
+
+// The parts which cover everything between two positions. The first and last reach as far as they're needed, and no parts means the defaults
+export function cropParts(parts, start, end) {
+	if (parts.length === 0) return [{ start: start, end: end, settings: detectionDefaults }];
+	return parts.map(function(part, i) {
+		return {
+			start: i === 0 ? start : Math.max(start, part.start),
+			end: i === parts.length - 1 ? end : Math.min(end, part.end),
+			settings: part.settings
+		};
+	}).filter((part) => part.end > part.start);
+}
+
 export class Detection {
 	constructor(audio, settings) {
 		this.audio = audio;
 		this.cache = [];
-		// Parts never overlap or leave gaps, and are sorted by time
 		this.parts = [{ start: 0, end: audio.length, settings: Object.assign({}, detectionDefaults, settings) }];
 	}
 
 	// Changes the settings between two positions, or everywhere. Settings left out stay as they were
 	set(settings, start = 0, end = this.audio.length) {
-		const first = Math.max(0, Math.round(start));
-		const last = Math.min(this.audio.length, Math.round(end));
-		if (last <= first) return;
-		const parts = [];
-		function add(start, end, settings) {
-			if (end <= start) return;
-			const previous = lastOf(parts);
-			if (previous && isSame(previous.settings, settings)) {
-				previous.end = end;
-			} else {
-				parts.push({ start: start, end: end, settings: settings });
-			}
-		}
-		for (const part of this.parts) {
-			add(part.start, Math.min(part.end, first), part.settings);
-			add(Math.max(part.start, first), Math.min(part.end, last), Object.assign({}, part.settings, settings));
-			add(Math.max(part.start, last), part.end, part.settings);
-		}
-		this.parts = parts;
+		this.parts = changeParts(this.parts, settings, Math.max(0, Math.round(start)), Math.min(this.audio.length, Math.round(end)));
 	}
 
 	// The settings between two positions. Any which vary are left out
 	get(start = 0, end = this.audio.length) {
-		const inside = this.parts.filter(function(part) {
-			return part.start < end && part.end > start;
-		});
-		const shared = {};
-		for (const key in inside[0].settings) {
-			const value = inside[0].settings[key];
-			if (inside.every((part) => part.settings[key] === value)) shared[key] = value;
-		}
-		return shared;
+		return getSharedSettings(this.parts, start, end);
 	}
 
 	// Detecting is slow, so reuse earlier results which cover this part
@@ -112,22 +151,13 @@ export class Detection {
 			return entry.start <= part.start && entry.end >= part.end && isSame(entry.settings, part.settings);
 		});
 		if (!found) {
-			const method = methods.find(function(method) {
-				return method.id === part.settings.method;
-			});
-			if (!method) throw new Error(`Unknown pitch detection method: ${part.settings.method}`);
+			const method = findMethod(part.settings.method);
 			const margin = MARGIN * this.audio.sampleRate;
 			const audio = this.audio.slice(part.start - margin, part.end + margin);
 			found = Object.assign({ chains: method.find(audio, part.settings) }, part);
 			this.cache.push(found);
 		}
-		return found.chains.map(function(chain) {
-			return chain.filter(function(peak) {
-				return peak >= part.start && peak < part.end;
-			});
-		}).filter(function(chain) {
-			return chain.length > 1;
-		});
+		return cropChains(found.chains, part.start, part.end);
 	}
 
 	// Returns a list of chains, each with the position of every peak in one stretch of voice

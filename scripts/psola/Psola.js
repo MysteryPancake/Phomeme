@@ -45,14 +45,23 @@ function mixToMono(channels) {
 			mono[i] += channel[i] / channels.length;
 		}
 	}
-	// A constant offset would hide which side the peaks are on
+	return mono;
+}
+
+function findOffset(mono) {
 	let average = 0;
 	for (const value of mono) {
 		average += value / mono.length;
 	}
-	return mono.map(function(value) {
-		return value - average;
-	});
+	return average;
+}
+
+// One channel for finding the pitch. A constant offset would hide which side the peaks are on, so it's taken away.
+// Part of a recording should use the offset of all of it
+export function prepareMono(channels, offset = null) {
+	const mono = mixToMono(channels);
+	const found = offset ?? findOffset(mono);
+	return { offset: found, samples: mono.map((value) => value - found) };
 }
 
 // Decides how far each grain reaches, using the smaller of the original and new spacing.
@@ -93,13 +102,38 @@ function addPart(result, samples, interpolator, grain, part, shape) {
 	}
 }
 
+// Makes the new audio from marks which were already found. The settings are in renderDefaults
+export function renderMarks(source, marks, settings) {
+	const options = Object.assign({}, renderDefaults, settings);
+	const total = source[0].length;
+	const start = Math.max(0, Math.round(options.start));
+	const end = Math.min(total, Math.round(options.end === undefined ? total : options.end));
+	if (end <= start) return { channels: source.map(() => new Float32Array(0)), grains: [] };
+	const grains = planGrains(marks, start, end, options);
+	measureGrains(grains, options.formants);
+	const shape = windows[options.window];
+	const length = Math.round((end - start) * options.stretch);
+	const normal = createInterpolator(options.interpolation);
+	const shifted = options.formants > 1 ? createInterpolator(options.interpolation, options.formants) : normal;
+	const channels = source.map(function(samples) {
+		const result = new Float32Array(length);
+		for (const grain of grains) {
+			for (const part of grain.parts) {
+				addPart(result, samples, grain.kind === Kind.VOICED ? shifted : normal, grain, part, shape);
+			}
+		}
+		return result;
+	});
+	return { channels: channels, grains: grains };
+}
+
 export class Psola {
 	// "channels" is an array with one Float32Array per channel, "detection" is described in Detection.js
 	constructor(channels, sampleRate, detection) {
 		this.channels = channels;
 		this.sampleRate = sampleRate;
 		this.length = channels[0].length;
-		this.mono = mixToMono(channels);
+		this.mono = prepareMono(channels).samples;
 		this.detection = new Detection(new VoiceAudio(this.mono, sampleRate), detection);
 		this.updateMarks();
 	}
@@ -116,25 +150,6 @@ export class Psola {
 
 	// Returns the new audio, and the grains used to make it
 	render(settings) {
-		const options = Object.assign({}, renderDefaults, settings);
-		const start = Math.max(0, Math.round(options.start));
-		const end = Math.min(this.length, Math.round(options.end === undefined ? this.length : options.end));
-		if (end <= start) return { channels: this.channels.map(() => new Float32Array(0)), grains: [] };
-		const grains = planGrains(this.marks, start, end, options);
-		measureGrains(grains, options.formants);
-		const shape = windows[options.window];
-		const length = Math.round((end - start) * options.stretch);
-		const normal = createInterpolator(options.interpolation);
-		const shifted = options.formants > 1 ? createInterpolator(options.interpolation, options.formants) : normal;
-		const channels = this.channels.map(function(samples) {
-			const result = new Float32Array(length);
-			for (const grain of grains) {
-				for (const part of grain.parts) {
-					addPart(result, samples, grain.kind === Kind.VOICED ? shifted : normal, grain, part, shape);
-				}
-			}
-			return result;
-		});
-		return { channels: channels, grains: grains };
+		return renderMarks(this.channels, this.marks, settings);
 	}
 }

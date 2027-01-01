@@ -74,6 +74,8 @@ export const COMMANDS = [
 	{ id: "beats", group: "View", label: "Bars and beats on or off", name: "Bars and beats", keys: [], once: true, run: (studio) => studio.grid.toggleBeats(), isChecked: (studio) => studio.view.showsBeats },
 	{ id: "followPlayhead", group: "View", label: "Follow playhead on or off", name: "Follow playhead", keys: ["F"], where: "open", once: true, run: (studio) => studio.playback.toggleFollowing(), isChecked: (studio) => studio.view.followsPlayhead },
 	{ id: "continuousScrolling", group: "View", label: "Continuous scrolling on or off", name: "Continuous scrolling", keys: [], where: "open", once: true, run: (studio) => studio.playback.toggleScrolling(), isChecked: (studio) => studio.view.scrollsContinuously },
+	{ id: "pitch", group: "View", label: "Show or hide pitch", name: "Pitch", keys: ["P"], where: "open", once: true, run: (studio) => studio.pitch.toggle(), isChecked: (studio) => studio.view.showsPitch },
+	{ id: "spectrogram", group: "View", label: "Show or hide the spectrogram", name: "Spectrogram", keys: ["Shift+D"], where: "open", once: true, run: (studio) => studio.spectrogramSplit.toggle(), canRun: (studio) => studio.tabs.isFile, isChecked: (studio) => studio.view.showsSpectrogram },
 	{ id: "trackList", group: "View", label: "Show or hide the track list", name: "Track list", keys: [], once: true, run: (studio) => studio.trackList.toggle(), isChecked: (studio) => !studio.trackList.isHidden },
 
 	{ id: "new", group: "Project", label: "New", keys: ["Alt+N", "Ctrl+N"], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.tabs.create() },

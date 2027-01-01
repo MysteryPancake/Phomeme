@@ -3,6 +3,7 @@ import { createInterpolator, resampleBlock } from "../audio/Resample.js";
 import { clipEnd, SILENT } from "./Clips.js";
 import { isSilenced, scheduleClips } from "./Engine.js";
 import { getClipFiles } from "./Recordings.js";
+import { findRuns } from "./Shifter.js";
 import { encodeSamples, wavHeader } from "./Wav.js";
 
 export function planAudio(state, library, { start, end, rate, outputRate, isFloat, quality, mode = "stereo", format = "wav", bitrate }) {
@@ -45,7 +46,9 @@ function outputChannels(mix, mode) {
 
 export async function* renderAudio(plan, library, signal, onProgress = () => {}) {
 	signal.throwIfAborted();
-	const blocks = renderMix(plan, library, signal, onProgress);
+	const { state } = plan;
+	const sounds = findRuns(state).size > 0 ? await library.shifter.prepare(state, signal, plan.quality) : new Map();
+	const blocks = renderMix(plan, library, sounds, signal, onProgress);
 	if (plan.format === "mp3") {
 		yield* encodeMp3(plan, blocks, signal);
 	} else {
@@ -80,7 +83,7 @@ async function* encodeMp3({ outputRate, bitrate }, blocks, signal) {
 }
 
 // Limit temporary buffers to a few seconds. Each chunk begins at an absolute output frame.
-async function* renderMix(plan, library, signal, onProgress) {
+async function* renderMix(plan, library, sounds, signal, onProgress) {
 	const { state, first, frames, length, rate, outputRate, quality } = plan;
 	const speed = rate / outputRate;
 	const interpolator = rate === outputRate ? null : createInterpolator(quality, speed);
@@ -93,7 +96,7 @@ async function* renderMix(plan, library, signal, onProgress) {
 		const from = Math.max(0, Math.floor(offset * speed) - padding);
 		const until = Math.min(frames, Math.ceil((offset + count) * speed) + padding);
 		const context = new OfflineAudioContext(2, until - from, rate);
-		scheduleClips(context, state, library, (first + from) / rate, 0, (first + until) / rate);
+		scheduleClips(context, state, library, (first + from) / rate, 0, (first + until) / rate, undefined, (clip) => sounds.get(clip.id));
 		const mix = await context.startRendering();
 		signal.throwIfAborted();
 		yield outputChannels(mix, plan.mode).map((samples) => {

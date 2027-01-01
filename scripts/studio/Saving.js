@@ -8,6 +8,7 @@ import { followGroups, getFileUses, getLeadKind } from "./Recordings.js";
 import { count, getElement, isTyping } from "./Page.js";
 import { isUnsaved } from "./Project.js";
 import { createProjectFile, readProjectFile } from "./ProjectFile.js";
+import { areSameDetection } from "./PitchDetection.js";
 import { createTab } from "./Tab.js";
 
 const FILE_TYPE = { description: "Phomeme session", accept: { "application/x-phomeme": [".phomeme"] } };
@@ -50,7 +51,7 @@ export class Saving {
 			if (file) await this.open(file, null);
 		});
 		window.addEventListener("beforeunload", (e) => {
-			if (this.studio.recording.isOn || this.studio.tabs.sessions.some((tab) => isUnsaved(tab.session)) || this.library.listed.some((file) => file.isUnsaved || this.library.isTimingUnsaved(file))) e.preventDefault();
+			if (this.studio.recording.isOn || this.studio.tabs.sessions.some((tab) => isUnsaved(tab.session)) || this.library.listed.some((file) => file.isUnsaved || this.library.isEditUnsaved(file))) e.preventDefault();
 		});
 	}
 
@@ -117,7 +118,7 @@ export class Saving {
 			for (const file of files) {
 				if (file.kind === "audio" && file.blob) await this.studio.files.prepare(file);
 			}
-			this.studio.setStatus(`Opened ${file.name}${different.length > 0 ? `. It had different groups or timing for ${different.join(", ")}, but what was already loaded was kept` : ""}`);
+			this.studio.setStatus(`Opened ${file.name}${different.length > 0 ? `. It had different groups, timing or pitch detection for ${different.join(", ")}, but what was already loaded was kept` : ""}`);
 			const missing = files.filter((file) => this.studio.missing.getFiles().includes(file)).length;
 			if (missing > 0) this.studio.missing.window.show(`${tab.name} uses ${missing === 1 ? "a file which isn't" : `${missing} files which aren't`} loaded. Locate one, or choose a folder to look for them all.`);
 		} catch (error) {
@@ -155,6 +156,18 @@ export class Saving {
 			const file = loaded || this.studio.files.add(this.library.addSaved(details));
 			files.set(id, file);
 			if (file.duration === null) file.duration = details.duration || null;
+			if (file.kind === "audio") {
+				const { detection = [] } = details;
+				if (areSameDetection(file.detection, detection)) {
+					file.savedDetection = file.detection;
+				} else if (file.detection.length === 0) {
+					file.savedDetection = detection;
+					this.studio.pitch.set(file, detection);
+				} else {
+					isChanged = true;
+					if (detection.length > 0) different.add(file.name);
+				}
+			}
 			if (file.kind !== "transcript") continue;
 			const { tiers, importedTiers } = details;
 			// If only one of them has changes to the timing, those are used
@@ -199,7 +212,7 @@ export class Saving {
 	// Returns whether it was saved
 	async save(tab = this.studio.tabs.current) {
 		if (tab.files) {
-			this.studio.setStatus("Changes to timing are saved in the sessions which use this recording");
+			this.studio.setStatus("Changes to timing and pitch detection are saved in the sessions which use this recording");
 			return false;
 		}
 		if (isTyping(document.activeElement)) document.activeElement.blur(); // Applies it, as it could be the name
@@ -224,7 +237,7 @@ export class Saving {
 
 	async writeSession(tab, fileName) {
 		const state = tab.session.state;
-		const saved = [...getFileUses(state).keys()].map((id) => this.library.get(id)).filter((file) => file.kind === "transcript").map((file) => [file, file.tiers]);
+		const saved = [...getFileUses(state).keys()].map((id) => this.library.get(id)).map((file) => ({ file: file, tiers: file.tiers, detection: file.detection }));
 		const blob = createProjectFile(state, this.library);
 		if (tab.handle) {
 			await writeFile(tab.handle, blob);
@@ -232,8 +245,11 @@ export class Saving {
 			download(blob, fileName);
 		}
 		// It may have been edited while saving, so this remembers what was saved
-		tab.session.saved = saved.every(([file, tiers]) => file.tiers === tiers) ? state : null;
-		for (const [file, tiers] of saved) file.savedTiers = tiers;
+		tab.session.saved = saved.every(({ file, tiers, detection }) => file.tiers === tiers && file.detection === detection) ? state : null;
+		for (const { file, tiers, detection } of saved) {
+			if (file.kind === "transcript") file.savedTiers = tiers;
+			if (file.kind === "audio") file.savedDetection = detection;
+		}
 		tab.isNew = false;
 		this.studio.update();
 	}

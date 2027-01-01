@@ -47,7 +47,7 @@
 					<input type="text" id="beatUnit" class="time" aria-label="Length of a beat" autocomplete="off" spellcheck="false">
 				</div>
 				<button id="snap" class="icon" title="Snap to grid" aria-label="Snap to grid" aria-pressed="false"><span class="picture snap"></span></button>
-				<button id="snapSize" title="Snapping" aria-label="Snapping" aria-haspopup="menu" aria-expanded="false"><span></span></button>
+				<button id="snapSize" class="dropdown" title="Snapping" aria-label="Snapping" aria-haspopup="menu" aria-expanded="false"><span></span></button>
 			</div>
 			<canvas id="meter" aria-label="Level"></canvas>
 			<input type="file" id="projectFile" accept=".phomeme" tabindex="-1" aria-label="Session file">
@@ -73,6 +73,23 @@
 					<label class="field">Start <input type="text" id="clipStart" class="time" autocomplete="off" spellcheck="false"></label>
 					<label class="field">Length <input type="text" id="clipLength" class="time" autocomplete="off" spellcheck="false"></label>
 					<label class="tick"><input type="checkbox" id="clipReversed">Reverse</label>
+					<details id="clipAdvanced">
+						<summary>Advanced</summary>
+						<div class="settings">
+							<label class="tick" title="Fades from each peak of the voice to the next, instead of repeating the nearest one. Only matters once the pitch, stretch or formants are changed"><input type="checkbox" id="clipBlend">Smoothing</label>
+							<div class="field" title="How the edges of each peak fade. Only matters once the pitch, stretch or formants are changed">Window <button id="clipWindow" class="dropdown" aria-label="Window" aria-haspopup="menu" aria-expanded="false"><span></span></button></div>
+							<button id="openDetection" title="Open this part of the recording, to change how its pitch is found">Pitch detection...</button>
+						</div>
+					</details>
+				</div>
+				<div id="detectionSettings" class="settings" hidden>
+					<p class="title">Pitch detection</p>
+					<p id="detectionScope"></p>
+					<div class="field" title="How the pitch is found. Try another if the line jumps around">Method <button id="detectionMethod" class="dropdown" aria-label="Method" aria-haspopup="menu" aria-expanded="false"><span></span></button></div>
+					<label class="field" title="Nothing lower than this counts as a voice. Raise it if the line drops by an octave">Lowest <input type="text" id="detectionLowest" class="time" autocomplete="off" spellcheck="false"></label>
+					<label class="field" title="Nothing higher than this counts as a voice. Lower it if the line jumps up by an octave">Highest <input type="text" id="detectionHighest" class="time" autocomplete="off" spellcheck="false"></label>
+					<label class="field" title="Anything quieter than this has no pitch, compared to the loud parts">Silence <input type="text" id="detectionSilence" class="time" autocomplete="off" spellcheck="false"></label>
+					<button id="detectionReset">Reset</button>
 				</div>
 			</div>
 			<div id="sentencePanel" class="panel">
@@ -115,6 +132,7 @@
 						<div id="lanesWindow">
 							<canvas id="lanes" aria-label="Tracks and clips"></canvas>
 							<div id="playheadLine"></div>
+							<div id="spectrogramEdge" title="Drag to resize, double click to reset" hidden></div>
 						</div>
 					</div>
 				</div>
@@ -129,6 +147,10 @@
 					<button class="tab" role="tab" id="mouseTab" aria-controls="mouseSettings" aria-selected="false" tabindex="-1">Mouse shortcuts</button>
 				</div>
 				<div class="windowBody" id="audioSettings" role="tabpanel" aria-labelledby="audioTab">
+					<h2>Playback</h2>
+					<div class="settings">
+						<div class="field" title="How to read between samples while playing, for clips whose pitch, stretch or formants were changed. Exports have their own"><span id="playbackQualityLabel">Interpolation</span><button id="playbackQuality" class="dropdown" aria-haspopup="menu" aria-expanded="false" aria-labelledby="playbackQualityLabel playbackQualityName"><span id="playbackQualityName"></span></button></div>
+					</div>
 					<h2>Recording</h2>
 					<div class="settings">
 						<div class="field"><span id="inputDeviceLabel">Input device</span><button id="inputDevice" aria-haspopup="menu" aria-labelledby="inputDeviceLabel inputDeviceName"><span id="inputDeviceName"></span></button></div>
@@ -254,7 +276,7 @@
 					</select>
 					<label for="audioRate">Sample rate</label>
 					<select id="audioRate"></select>
-					<label for="audioQuality">Resampling</label>
+					<label for="audioQuality" title="How to read between samples, for clips whose pitch, stretch or formants were changed and for changing the sample rate. Playback has its own in Preferences">Interpolation</label>
 					<select id="audioQuality"></select>
 					<label for="wavDepth">Bit depth</label>
 					<select id="wavDepth">

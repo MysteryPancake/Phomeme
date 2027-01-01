@@ -2,7 +2,7 @@
 // Pictures are decoded before they're needed and drawn on a canvas, see FrameCache.js. Anything that can't read uses a video element, which
 // has to seek at every cut, so it can miss short clips
 
-import { clipEnd, toRecordingTime } from "./Clips.js";
+import { clipEnd, getStretch, toRecordingTime } from "./Clips.js";
 import { isSilenced } from "./Engine.js";
 import { FrameCache } from "./FrameCache.js";
 import { getClipFiles } from "./Recordings.js";
@@ -36,7 +36,7 @@ export function getPicture(state, library, time) {
 		const file = library.get(video);
 		const position = toRecordingTime(clip, time);
 		if (file.duration && (clip.reversed ? position > file.duration : position >= file.duration)) continue;
-		picture = { file, time: position, reversed: Boolean(clip.reversed), origin: clip.start - clip.offset };
+		picture = { file, time: position, reversed: Boolean(clip.reversed), speed: 1 / getStretch(clip), origin: clip.start - clip.offset * getStretch(clip) };
 		best = index;
 	}
 	return picture;
@@ -56,7 +56,7 @@ export function getPictures(state, library, from, to) {
 		const first = getPicture(nearby, library, start);
 		const picture = first || getPicture(nearby, library, last); // Reversed clips can begin after the end of the video
 		if (!picture) continue;
-		const length = (last - start) * (picture.reversed ? -1 : 1);
+		const length = (last - start) * picture.speed * (picture.reversed ? -1 : 1);
 		pictures.push({ file: picture.file, from: first ? picture.time : picture.time - length, to: first ? picture.time + length : picture.time });
 	}
 	return pictures;
@@ -236,7 +236,7 @@ export class VideoPanel {
 
 	updateElement(picture) {
 		const { engine } = this.studio;
-		const { file, time, reversed } = picture;
+		const { file, time, reversed, speed } = picture;
 		const video = this.video;
 		const source = getSource(file);
 		if (source !== this.source) {
@@ -264,6 +264,7 @@ export class VideoPanel {
 		// A small jump within the same file can be an intentional cut, even inside the drift tolerance
 		const continuous = playing && !video.paused && this.origin === picture.origin;
 		this.origin = picture.origin;
+		if (video.playbackRate !== speed) video.playbackRate = speed;
 		if (Math.abs(time - video.currentTime) > (continuous ? MAX_DRIFT : 0.0001)) {
 			video.currentTime = time;
 		}

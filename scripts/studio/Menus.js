@@ -159,6 +159,9 @@ export class Menus {
 			...this.studio.grid.getSnapsToItems().map((item) => ({ ...item, disabled: !this.studio.tabs.hasSession })),
 			null,
 			this.studio.getItem("beats"),
+			this.studio.getItem("pitch"),
+			this.studio.getItem("spectrogram"),
+			this.studio.spectrogramSplit.getScaleItem(),
 			this.studio.getItem("followPlayhead"),
 			this.studio.getItem("continuousScrolling")
 		];
@@ -276,9 +279,11 @@ export class Menus {
 		const [x, y] = [e.clientX - box.left, e.clientY - box.top];
 		const audio = this.library.get(this.studio.tabs.current.files.audio);
 		const { tiers } = this.project.state;
+		const isOnSpectrogram = y > this.view.scroller.clientHeight - this.view.spectrogramHeight;
 		const rename = this.studio.timing.getRenameItem(x, y);
 		const reset = this.studio.timing.getLabelResetItem(x, y);
 		return [
+			...(isOnSpectrogram ? [this.studio.spectrogramSplit.getScaleItem(), null] : []),
 			...this.getLocateItems(this.studio.tabs.current.files),
 			...(this.view.isInRange(x, y) ? [
 				this.studio.getItem("copy"),

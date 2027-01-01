@@ -10,7 +10,11 @@ import { areSameTiers } from "./Labels.js";
 import { getLeadKind, KINDS } from "./Recordings.js";
 import { GrowingPeaks, Peaks } from "./Peaks.js";
 import { isLink } from "./Presets.js";
+import { PitchLines } from "./PitchLines.js";
+import { Shifter } from "./Shifter.js";
+import { Spectrogram } from "./Spectrogram.js";
 import { getTiersEnd, getTranscriptLength } from "./Transcripts.js";
+import { VoiceWorker } from "./VoiceWorker.js";
 import { createWav } from "./Wav.js";
 import { readAdpcm } from "./WavReader.js";
 
@@ -23,7 +27,7 @@ function createPeaks(buffer) {
 }
 
 function getOwnDetails(kind) {
-	if (kind === "audio") return { blob: null, buffer: null, channels: null, peaks: new GrowingPeaks(), isUnsaved: false };
+	if (kind === "audio") return { blob: null, buffer: null, channels: null, peaks: new GrowingPeaks(), isUnsaved: false, detection: [], savedDetection: null };
 	return kind === "video" ? { blob: null } : { tiers: [], importedTiers: [], savedTiers: null };
 }
 
@@ -55,6 +59,10 @@ export function getTranscriptKey({ path, importedTiers }) {
 export class Library {
 	constructor(context) {
 		this.context = context;
+		const voices = new VoiceWorker();
+		this.pitchLines = new PitchLines(voices);
+		this.spectrogram = new Spectrogram();
+		this.shifter = new Shifter(this, voices); // The sound of clips which were stretched or had their pitch changed
 		// Files are { id, kind, name, path, duration, status, progress, problem, isListed, order, folder }
 		// The path is how sessions refer to it, which is a link for files from presets. The name is from the path until the user changes it
 		// The duration is null until it's known
@@ -66,6 +74,9 @@ export class Library {
 		//
 		// Audio also has { blob, buffer, channels, peaks, isUnsaved }. The blob is the original file. The buffer is null until it's first
 		// needed, as decoded audio takes far more memory, and can be dropped again. Then it still knows the number of channels. Recordings are unsaved, as they aren't in any file yet
+		//
+		// Audio also has { detection, savedDetection }, which are the pitch detection settings of each part of it and those from when a session
+		// was last saved. See PitchDetection.js. Replace the whole list to change it. It's empty if nothing was changed
 		//
 		// Videos also have { blob }, which is null if it's from a preset. Those are played from their link instead of being downloaded
 		//
@@ -111,8 +122,8 @@ export class Library {
 	}
 
 	// One from a session, which has everything except the audio and videos. The length is 0 if it was never known
-	addSaved({ kind, path, name = getFileName(path), duration, tiers, importedTiers }) {
-		if (kind !== "transcript") return this.add(kind, path, { name: name, duration: duration || null, status: "missing" });
+	addSaved({ kind, path, name = getFileName(path), duration, tiers, importedTiers, detection = [] }) {
+		if (kind !== "transcript") return this.add(kind, path, { name: name, duration: duration || null, status: "missing", ...(kind === "audio" ? { detection: detection, savedDetection: detection } : {}) });
 		return this.add(kind, path, { name: name, duration: duration, status: tiers.length > 0 ? "ready" : "missing", tiers: tiers, importedTiers: importedTiers });
 	}
 
@@ -151,8 +162,9 @@ export class Library {
 		return kind !== "transcript" && !buffer && ["missing", "failed"].includes(status);
 	}
 
-	// Changes to timing and text are only saved inside sessions
-	isTimingUnsaved({ kind, tiers, importedTiers, savedTiers }) {
+	// Changes to timing, text and pitch detection are only saved inside sessions
+	isEditUnsaved({ kind, tiers, importedTiers, savedTiers, detection, savedDetection }) {
+		if (kind === "audio") return detection !== savedDetection && detection.length > 0;
 		return kind === "transcript" && tiers !== savedTiers && !areSameTiers(tiers, importedTiers);
 	}
 

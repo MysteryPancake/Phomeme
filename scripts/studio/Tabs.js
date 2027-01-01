@@ -1,6 +1,6 @@
 // Which sessions and recordings are open, and which one is on screen
 
-import { removeExtension, toRecordingTime } from "./Clips.js";
+import { getSourceEnd, removeExtension, toRecordingTime } from "./Clips.js";
 import { getLeadKind } from "./Recordings.js";
 import { getElement, getPicture, isTyping } from "./Page.js";
 import { createState, isUnsaved, Project } from "./Project.js";
@@ -54,7 +54,7 @@ export class Tabs {
 
 	isUnsaved(tab) {
 		if (!tab.files) return isUnsaved(tab.session);
-		return Boolean(tab.files.transcript) && this.library.isTimingUnsaved(this.library.get(tab.files.transcript));
+		return Object.values(tab.files).some((id) => this.library.isEditUnsaved(this.library.get(id)));
 	}
 
 	// Files have their name without its extension, and recordings have the name of their group
@@ -196,7 +196,7 @@ export class Tabs {
 		const ids = Object.values(files);
 		let tab = this.fileTabs.find((tab) => ids.length === Object.keys(tab.files).length && ids.every((id) => Object.values(tab.files).includes(id)));
 		if (!tab) {
-			tab = createFileTab({ ...this.library.getSource(file), files: files, ...(isAlone ? { duration: file.duration } : {}) }, this.library.get(files.transcript));
+			tab = createFileTab({ ...this.library.getSource(file), files: files, ...(isAlone ? { duration: file.duration } : {}) }, this.library.get(files.transcript), this.library.get(files.audio));
 			this.fileTabs.push(tab);
 		}
 		if (!this.open.includes(tab)) this.open.push(tab);
@@ -209,8 +209,8 @@ export class Tabs {
 		const position = toRecordingTime(clip, time);
 		this.openFile(this.library.get(files[getLeadKind(files)]), Object.keys(files).length === 1);
 		this.studio.playback.seek(position);
-		const length = clip.duration * 1.2;
-		this.view.setView(clip.offset - clip.duration * 0.1, length / this.view.width);
+		const length = getSourceEnd(clip) - clip.offset;
+		this.view.setView(clip.offset - length * 0.1, length * 1.2 / this.view.width);
 	}
 
 	// The tabs which show a file, by itself or in a recording

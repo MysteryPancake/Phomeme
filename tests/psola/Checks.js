@@ -1,9 +1,10 @@
 // Automatic checks using made up voices, where the right answer is known
 
 import { Psola, windowNames } from "../../scripts/psola/Psola.js";
-import { detectionDefaults, methods } from "../../scripts/psola/Detection.js";
+import { changeParts, detectionDefaults, getSharedSettings, methods } from "../../scripts/psola/Detection.js";
 import { createInterpolator, interpolations } from "../../scripts/audio/Resample.js";
 import { Kind } from "../../scripts/psola/PitchMarks.js";
+import { getNeeded, VoiceRegions } from "../../scripts/psola/VoiceRegions.js";
 
 const sampleRate = 44100;
 
@@ -171,6 +172,59 @@ function findFormant(samples, low, high) {
 }
 
 // Returns a list of { name, passed, detail }
+// Only searching the parts of a recording which are used
+function checkRegions(check) {
+	const glide = createVowel(4, (x) => 110 + 60 * x);
+	const whole = new Psola([glide], sampleRate);
+	const renderPart = function(regions, samples, start, end, settings = {}) {
+		const { first, last } = getNeeded(start, end, samples.length, sampleRate);
+		return regions.render([samples.slice(first, last)], first, { ...settings, start: start, end: end }).channels[0];
+	};
+	const regions = new VoiceRegions([glide], sampleRate);
+	const { loudness, smallLoudness, polarity } = whole.detection.audio;
+	const same = regions.measurements;
+	check("Measuring a recording gives the same answers without searching it", same.loudness === loudness && same.polarity === polarity && Math.abs(same.smallLoudness - smallLoudness) < 1e-6, `${same.smallLoudness} and ${smallLoudness}`);
+	const [partStart, partEnd] = [50000, 70000];
+	const untouched = largestDifference(renderPart(regions, glide, partStart, partEnd), glide.slice(partStart, partEnd));
+	check("Part of a recording matches the original if nothing is shifted", untouched < 1e-5, `Largest difference: ${untouched.toExponential(1)}`);
+	const searched = regions.getSearched(detectionDefaults).reduce((total, part) => total + part.end - part.start, 0);
+	check("Only the part which is used is searched, with some padding", searched < partEnd - partStart + 0.21 * sampleRate, `${(searched / sampleRate).toFixed(2)} of ${glide.length / sampleRate} seconds`);
+	const findNearest = (peak) => whole.detection.findChains().flat().reduce((best, other) => Math.min(best, Math.abs(other - peak)), Infinity);
+	const furthest = Math.max(...regions.getSearched(detectionDefaults)[0].chains.flat().map(findNearest));
+	check("Searching part of a recording finds the same peaks", furthest < 2, `Furthest: ${furthest.toFixed(2)} samples`);
+	renderPart(regions, glide, 100000, 110000);
+	const before = regions.getSearched(detectionDefaults).length;
+	renderPart(regions, glide, 60000, 105000);
+	const chains = regions.getSearched(detectionDefaults)[0].chains;
+	const gaps = chains.flatMap((chain) => chain.slice(1).map((peak, j) => peak - chain[j]));
+	const steps = gaps.slice(1).map((gap, j) => Math.abs(gap / gaps[j] - 1));
+	check("Parts which were searched separately join without a jump", before === 2 && regions.getSearched(detectionDefaults).length === 1 && chains.length === 1 && Math.max(...steps) < 0.03, `${chains.length} chains, largest change ${(Math.max(...steps) * 100).toFixed(1)}%`);
+	const settled = JSON.stringify(regions.getSearched(detectionDefaults));
+	renderPart(regions, glide, 52000, 90000);
+	check("Nothing is searched twice", JSON.stringify(regions.getSearched(detectionDefaults)) === settled);
+	const higher = renderPart(regions, glide, partStart, partEnd, { pitch: 1.5, stretch: 2 });
+	const expected = 1.5 * (110 + 60 * (partStart + partEnd) / 2 / glide.length);
+	const wrong = cents(middlePitch(higher), expected);
+	check("Part of a recording can be shifted and stretched", higher.length === (partEnd - partStart) * 2 && wrong < 15, `Off by ${wrong.toFixed(1)} cents`);
+
+	// Making a clip slightly longer, again and again
+	const steady = new VoiceRegions([glide], sampleRate);
+	for (let i = 0; i < 20; i++) renderPart(steady, glide, 50000, 60000 + i * 130);
+	check("Tiny pieces join without losing peaks", steady.getSearched(detectionDefaults).length === 1 && steady.getSearched(detectionDefaults)[0].chains.length === 1);
+
+	const yin = { ...detectionDefaults, method: "yin" };
+	const parts = changeParts(changeParts([{ start: 0, end: glide.length, settings: detectionDefaults }], yin, 60000, 80000), { maxPitch: 400 }, 70000, glide.length);
+	check("Settings can be changed for part of a recording", parts.map(({ start, settings }) => `${start} ${settings.method} ${settings.maxPitch}`).join() === "0 peaks 600,60000 yin 600,70000 yin 400,80000 peaks 400");
+	check("Settings are shared if they're the same everywhere", getSharedSettings(parts, 60000, 80000).method === "yin" && getSharedSettings(parts, 60000, 80000).maxPitch === undefined && getSharedSettings([], 0, 1).method === "peaks");
+	const mixed = new VoiceRegions([glide], sampleRate);
+	const { first, last } = getNeeded(50000, 75000, glide.length, sampleRate);
+	// Methods can put their peaks on different parts of a period, which moves the one on each side of where they meet
+	const found = mixed.findPitch([glide.slice(first, last)], first, { start: 50000, end: 75000, detection: parts });
+	const errors = found.times.map((time, i) => Math.abs(cents(found.pitches[i], 110 + 60 * time * sampleRate / glide.length)));
+	const jumps = found.times.slice(1).map((time, i) => (time - found.times[i]) * found.pitches[i]);
+	check("The pitch of each part is found with its own settings", mixed.searches.size === 3 && errors.filter((error) => error > 30).length <= 2 * (parts.length - 1) && Math.max(...jumps) < 1.3, `${errors.filter((error) => error > 30).length} of ${errors.length} wrong, longest gap ${Math.max(...jumps).toFixed(2)} periods`);
+}
+
 export function runChecks() {
 	const results = [];
 	function check(name, passed, detail) {
@@ -357,5 +411,6 @@ export function runChecks() {
 		return Math.abs(grain.parts[0].source - burstStart) < 0.006 * sampleRate;
 	});
 	check("Stretching never repeats the start of a \"t\"", caught && repeats.length === 0, `${caught ? "Found" : "Missed"} the burst, ${repeats.length} repeat(s)`);
+	checkRegions(check);
 	return results;
 }

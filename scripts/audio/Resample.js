@@ -127,8 +127,9 @@ export function resampleBlock(samples, interpolator, speed, inputStart, outputSt
 	return output;
 }
 
-// Removes frequencies above the cutoff, which is a fraction of the sample rate
-export function lowPass(samples, cutoff) {
+// Removes frequencies above the cutoff, which is a fraction of the sample rate. A step above 1 only works out every second sample,
+// or every third and so on, which is that much faster
+export function lowPass(samples, cutoff, step = 1) {
 	const reach = Math.ceil(3 / cutoff);
 	// Both sides of the filter are the same, so only store one and add the samples in pairs
 	const weights = new Float64Array(reach + 1);
@@ -139,9 +140,9 @@ export function lowPass(samples, cutoff) {
 	}
 	const padded = new Float32Array(samples.length + reach * 2);
 	padded.set(samples, reach);
-	const result = new Float32Array(samples.length);
+	const result = new Float32Array(Math.ceil(samples.length / step));
 	for (let i = 0; i < result.length; i++) {
-		const center = i + reach;
+		const center = i * step + reach;
 		let total = padded[center] * weights[0];
 		for (let j = 1; j <= reach; j++) {
 			total += (padded[center - j] + padded[center + j]) * weights[j];

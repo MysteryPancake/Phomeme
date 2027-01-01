@@ -1,7 +1,7 @@
 // Reads and writes sessions as .phomeme files, which are JSON. They refer to audio and videos by their paths, and don't contain them.
 // Transcripts are small and can't be recognised by their length, so they're included
 
-import { findById, getContentLength, LOUDEST, MIN_DURATION, SMALLEST_TRACK, TALLEST_TRACK, TRACK_COLORS } from "./Clips.js";
+import { findById, getContentLength, getStretch, LONGEST_STRETCH, LOUDEST, MIN_DURATION, SHORTEST_STRETCH, SMALLEST_TRACK, TALLEST_TRACK, TRACK_COLORS, WIDEST_FORMANTS, WIDEST_PITCH } from "./Clips.js";
 import { getFileName } from "./FileFinder.js";
 import { BEAT_UNITS, FASTEST, MOST_BEATS, SLOWEST } from "./Grid.js";
 import { areSameTiers, haveSameLabels } from "./Labels.js";
@@ -9,6 +9,8 @@ import { KINDS } from "./Recordings.js";
 import { getUsedSentences } from "./Sentences.js";
 import { HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
 import { areTiers } from "./Transcripts.js";
+import { isDetection } from "./PitchDetection.js";
+import { windowNames } from "../psola/Psola.js";
 
 export function createProjectFile(state, library) {
 	// Files whose clips were all deleted aren't needed any more, so they shouldn't be reported missing later
@@ -16,9 +18,10 @@ export function createProjectFile(state, library) {
 	const groups = state.groups.filter((group) => used.has(group.id));
 	const files = {};
 	for (const id of groups.flatMap((group) => Object.values(group.files))) {
-		const { kind, name, path, duration, tiers, importedTiers } = library.get(id);
+		const { kind, name, path, duration, tiers, importedTiers, detection = [] } = library.get(id);
 		// The name is only there if the user changed it
 		files[id] = { kind: kind, path: path, ...(name !== getFileName(path) ? { name: name } : {}), duration: duration || 0, ...(kind === "transcript" ? { tiers: tiers } : {}) };
+		if (kind === "audio" && detection.length > 0) files[id].detection = detection;
 		// The labels from they were edited are only there if they're different
 		if (kind === "transcript" && !areSameTiers(tiers, importedTiers)) files[id].importedTiers = importedTiers;
 	}
@@ -26,8 +29,8 @@ export function createProjectFile(state, library) {
 	return new Blob([json], { type: "application/json" });
 }
 
-function isFile({ kind, path, name = "", duration, tiers, importedTiers = tiers }) {
-	return KINDS.includes(kind) && typeof path === "string" && typeof name === "string" && isNumber(duration, 0) && (kind !== "transcript" || (areTiers(tiers) && areTiers(importedTiers) && haveSameLabels(tiers, importedTiers)));
+function isFile({ kind, path, name = "", duration, tiers, importedTiers = tiers, detection = [] }) {
+	return KINDS.includes(kind) && typeof path === "string" && typeof name === "string" && isNumber(duration, 0) && isDetection(detection) && (kind !== "transcript" || (areTiers(tiers) && areTiers(importedTiers) && haveSameLabels(tiers, importedTiers)));
 }
 
 function isGroup({ name, files, duration }, all) {
@@ -70,13 +73,15 @@ function check(state, files) {
 		state.clips.every(function(clip) {
 			const group = groups.get(clip.group);
 			return group && (clip.kind === undefined || (KINDS.includes(clip.kind) && group.files[clip.kind])) && (clip.link === undefined || (Number.isInteger(clip.link) && isNumber(clip.link, 1, state.nextId - 1))) && tracks.has(clip.track) && isNumber(clip.start) && isNumber(clip.offset, 0) && isNumber(clip.volume, -Infinity, LOUDEST) && isNumber(clip.pan, -100, 100) && [undefined, true].includes(clip.reversed) &&
+				isNumber(getStretch(clip), SHORTEST_STRETCH, LONGEST_STRETCH) && isNumber(clip.pitch ?? 1, 1 / WIDEST_PITCH, WIDEST_PITCH) && isNumber(clip.formants ?? 1, 1 / WIDEST_FORMANTS, WIDEST_FORMANTS) &&
+				[undefined, false].includes(clip.blend) && (clip.window === undefined || windowNames.includes(clip.window)) &&
 				(clip.sentence === undefined || (sentences.has(clip.sentence) && Array.isArray(clip.parts) && clip.parts.length > 0 && clip.parts.every(Number.isInteger))) &&
-				isNumber(clip.duration, MIN_DURATION / 2, getContentLength(state, clip) - clip.offset + 1e-6);
+				isNumber(clip.duration, MIN_DURATION / 2, (getContentLength(state, clip) - clip.offset + 1e-6) * getStretch(clip));
 		});
 }
 
-// Returns the state, and a Map of file IDs to { kind, path, name, duration, tiers, importedTiers }. Only transcripts have the last two,
-// and only files which were renamed have a name
+// Returns the state, and a Map of file IDs to { kind, path, name, duration, tiers, importedTiers, detection }. Only transcripts have tiers,
+// only audio whose pitch detection was changed has the last, and only files which were renamed have a name
 export async function readProjectFile(blob) {
 	let project = null;
 	try {

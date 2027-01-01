@@ -27,7 +27,8 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 - `scripts/lib/`: vendored libraries, don't edit. `midi.js` and `tonal.js` aren't loaded by any page. The studio's MP3 export worker loads `lamejs.js`, and `VideoReader.js` loads `mediabunny.js`. Keep its licence beside it
 - `styles/theme.css`: the look of the new pages, shared by `index.html` and the test pages
 - `scripts/audio/Resample.js`: interpolation and sample rate conversion shared by the studio audio exporter and PSOLA
-- `scripts/psola/`: pitch, stretch and formant shifting library, not used by any of the pages yet. Read `docs/psola.md` before changing it
+- `scripts/audio/Spectrum.js`: draws spectrograms, for `scripts/studio/Spectrogram.js`. Single view has one below the waveform
+- `scripts/psola/`: pitch, stretch and formant shifting library. `scripts/studio/VoiceWorker.js` runs it in a worker, for `Shifter.js`, which makes the sound of clips whose pitch, length or formants were changed, and `PitchLines.js`, which finds the peaks and pitch to draw. Pitch detection settings belong to recordings, see "Peaks, pitch lines and detection" in `docs/studio.md`. Read `docs/psola.md` before changing it
 - `presets.json`: list of hosted voices, see below
 - `tools/lookup/lookup.json`: maps aligner-specific phoneme symbols to general ones. Loaded by `old-mixer.html`. Generated from the text files beside it by `tools/generate-lookup.js`
 - `tools/lookup/phone-dictionary.txt`: loaded by `old-mixer.html`. 3.4 MB, one `word PHONE PHONE...` per line. Search it, don't read it whole

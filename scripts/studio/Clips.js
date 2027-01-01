@@ -1,5 +1,7 @@
 // Edits to the project's state. These don't know about the screen, so they can be tested alone
 
+import { renderDefaults } from "../psola/Psola.js";
+
 export const MIN_DURATION = 0.001;
 export const SILENT = -40; // The lowest volume, in decibels, means off
 // There's meant to be no limit, but the browser's audio can't hold numbers much bigger than a clip and its track both at this
@@ -9,14 +11,36 @@ export function clipEnd(clip) {
 	return clip.start + clip.duration;
 }
 
+// How much longer a clip is than the part of the recording it uses. Clips only have a stretch or pitch once it's changed
+export function getStretch(clip) {
+	return clip.stretch ?? 1;
+}
+
+// Where that part ends in the recording. It begins at clip.offset
+export function getSourceEnd(clip) {
+	return clip.offset + clip.duration / getStretch(clip);
+}
+
+// If a clip can't play its recording as it is. The other settings from getSound do nothing by themselves
+export function isShifted(clip) {
+	return clip.stretch !== undefined || clip.pitch !== undefined || clip.formants !== undefined;
+}
+
+// The PSOLA settings of a clip, see renderDefaults in Psola.js. Clips only have those which were changed.
+// The interpolation isn't here, as it's for everything
+export function getSound({ stretch = 1, pitch = 1, formants = 1, blend = renderDefaults.blend, window = renderDefaults.window }) {
+	return { stretch, pitch, formants, blend, window };
+}
+
 // Which time in the recording is heard at a time in the project. Reversed clips play the same part of it, backwards
 export function toRecordingTime(clip, time) {
-	return clip.offset + (clip.reversed ? clipEnd(clip) - time : time - clip.start);
+	return clip.offset + (clip.reversed ? clipEnd(clip) - time : time - clip.start) / getStretch(clip);
 }
 
 // The opposite
 export function fromRecordingTime(clip, time) {
-	return clip.reversed ? clipEnd(clip) - (time - clip.offset) : clip.start + (time - clip.offset);
+	const distance = (time - clip.offset) * getStretch(clip);
+	return clip.reversed ? clipEnd(clip) - distance : clip.start + distance;
 }
 
 // The part of a clip between two times, without moving its sound
@@ -229,17 +253,13 @@ export function moveClips(state, ids, seconds, rows, visible = 0.1) {
 	state.clips = state.clips.filter((clip) => !ids.has(clip.id)).concat(moving);
 }
 
-// Clips stay on the same bar and beat, so their times change. Their lengths don't, as they can't be stretched yet.
-// Once they can, this should stretch them by the same ratio. Sentences move as a whole, or their words would overlap or spread out
+// Clips stay on the same bars and beats, so they're stretched to match
 export function setTempo(state, bpm, visible = 0.1) {
 	const ratio = state.bpm / bpm;
 	state.bpm = bpm;
-	const firsts = new Map();
-	for (const { sentence, start } of state.clips) {
-		if (sentence) firsts.set(sentence, Math.min(start, firsts.get(sentence) ?? Infinity));
-	}
 	for (const clip of state.clips) {
-		const start = clip.sentence ? clip.start + firsts.get(clip.sentence) * (ratio - 1) : clip.start * ratio;
+		const start = clip.start * ratio;
+		changeStretch(clip, getStretch(clip) * ratio);
 		// Like when moving them, clips which begin before 0 can't end up completely hidden
 		clip.start = clip.start < 0 ? Math.max(start, Math.min(clip.start, Math.min(visible, clip.duration) - clip.duration)) : start;
 	}
@@ -252,18 +272,23 @@ export function getContentLength(state, { group }) {
 
 // How much of that comes after the part a clip uses
 function getHiddenEnd(state, clip) {
-	return Math.max(0, getContentLength(state, clip) - clip.offset - clip.duration);
+	return Math.max(0, getContentLength(state, clip) - getSourceEnd(clip));
+}
+
+// How much longer a clip could be made by trimming one of its ends, in the project's time
+function getSpare(state, clip, isStart) {
+	return (isStart === Boolean(clip.reversed) ? getHiddenEnd(state, clip) : clip.offset) * getStretch(clip);
 }
 
 // Trimming reveals or hides more of the recording, without moving its sound
 export function trimStart(state, clip, time) {
-	const hidden = clip.reversed ? getHiddenEnd(state, clip) : clip.offset;
+	const hidden = getSpare(state, clip, true);
 	const start = clamp(time, Math.max(Math.min(0, clip.start), clip.start - hidden), clipEnd(clip) - MIN_DURATION);
 	Object.assign(clip, getPart(clip, start, clipEnd(clip)));
 }
 
 export function trimEnd(state, clip, time) {
-	const longest = clip.duration + (clip.reversed ? clip.offset : getHiddenEnd(state, clip));
+	const longest = clip.duration + getSpare(state, clip, false);
 	const duration = clamp(Math.max(0, time) - clip.start, MIN_DURATION, longest);
 	Object.assign(clip, getPart(clip, clip.start, clip.start + duration));
 }
@@ -311,6 +336,78 @@ export function canTrim(state, clip, time, isStart) {
 	return Math.abs(trimmed.duration - clip.duration) > 1e-6;
 }
 
+/* Stretching keeps the same part of the recording, and changes how long it takes. It never changes the pitch */
+
+export const SHORTEST_STRETCH = 0.1;
+export const LONGEST_STRETCH = 10;
+export const WIDEST_PITCH = 4; // Ratio, up or down. This is two octaves
+export const WIDEST_FORMANTS = 2;
+
+// Undoing a change by hand can leave a tiny difference, which would still have to be processed
+function setRatio(clip, name, value) {
+	if (Math.abs(value - 1) < 1e-6) delete clip[name];
+	else clip[name] = value;
+}
+
+// The start stays where it is
+function changeStretch(clip, stretch) {
+	const length = clip.duration / getStretch(clip);
+	setRatio(clip, "stretch", clamp(stretch, Math.max(SHORTEST_STRETCH, Math.min(1, MIN_DURATION / length)), LONGEST_STRETCH));
+	clip.duration = length * getStretch(clip);
+}
+
+// Gives clips the same stretch. Those which touch, or are from the same sentence, still follow each other afterwards
+export function stretchClips(state, ids, stretch) {
+	ids = linkedIds(state, ids);
+	const last = new Map(); // The clip before on each track, with where it used to end
+	for (const clip of state.clips.filter((clip) => ids.has(clip.id)).sort((a, b) => a.start - b.start)) {
+		const before = last.get(clip.track);
+		last.set(clip.track, { clip: clip, end: clipEnd(clip) });
+		const gap = before ? clip.start - before.end : 0;
+		const isFollowing = before && (Math.abs(gap) < 0.0015 || (clip.sentence && clip.sentence === before.clip.sentence));
+		if (isFollowing) clip.start = clipEnd(before.clip) + gap;
+		changeStretch(clip, stretch);
+	}
+}
+
+// Stretches a clip so one end reaches a time, and the other stays still. Linked clips stretch by the same ratio from the same place
+export function stretchEdge(state, held, time, isStart) {
+	const members = held.link ? state.clips.filter((clip) => clip.link === held.link) : [held];
+	const still = isStart ? clipEnd(held) : held.start;
+	const limits = members.map((clip) => [SHORTEST_STRETCH / getStretch(clip), LONGEST_STRETCH / getStretch(clip)]);
+	// Like trimming, this can't hide more of it before 0
+	const reached = isStart ? Math.max(Math.min(0, held.start), time) : time;
+	const ratio = clamp((isStart ? still - reached : reached - still) / held.duration, Math.max(...limits.map(([low]) => low), MIN_DURATION / Math.min(...members.map((clip) => clip.duration))), Math.min(...limits.map(([, high]) => high)));
+	for (const clip of members) {
+		const start = still + (clip.start - still) * ratio;
+		changeStretch(clip, getStretch(clip) * ratio);
+		clip.start = start;
+	}
+}
+
+// The pitch is a ratio, so 2 is an octave up
+export function shiftPitch(state, ids, pitch) {
+	for (const clip of state.clips) {
+		if (ids.has(clip.id)) setRatio(clip, "pitch", clamp(pitch, 1 / WIDEST_PITCH, WIDEST_PITCH));
+	}
+}
+
+// Moves the resonances of the voice without changing the pitch, so 2 sounds like a throat half as long
+export function shiftFormants(state, ids, formants) {
+	for (const clip of state.clips) {
+		if (ids.has(clip.id)) setRatio(clip, "formants", clamp(formants, 1 / WIDEST_FORMANTS, WIDEST_FORMANTS));
+	}
+}
+
+// How peaks are joined, as "blend" or "window"
+export function setSoundOption(state, ids, name, value) {
+	for (const clip of state.clips) {
+		if (!ids.has(clip.id)) continue;
+		if (value === renderDefaults[name]) delete clip[name];
+		else clip[name] = value;
+	}
+}
+
 // Clips which were never reversed don't have the property
 export function reverseClips(state, ids, isReversed) {
 	for (const clip of state.clips) {
@@ -328,7 +425,7 @@ export function reverseClips(state, ids, isReversed) {
 export function slipClips(state, ids, seconds) {
 	for (const clip of state.clips) {
 		if (!ids.has(clip.id)) continue;
-		clip.offset = clamp(clip.offset + (clip.reversed ? seconds : -seconds), 0, clip.offset + getHiddenEnd(state, clip));
+		clip.offset = clamp(clip.offset + (clip.reversed ? seconds : -seconds) / getStretch(clip), 0, clip.offset + getHiddenEnd(state, clip));
 	}
 }
 
@@ -612,7 +709,7 @@ export function rippleTrim(state, ids, time, isStart, allTracks = false) {
 export function rippleEdit(state, clip, time, isStart, allTracks = false) {
 	const [start, end] = [clip.start, clipEnd(clip)];
 	if (isStart) {
-		const hidden = clip.reversed ? getHiddenEnd(state, clip) : clip.offset;
+		const hidden = getSpare(state, clip, true);
 		Object.assign(clip, getPart(clip, clamp(time, start - hidden, end - MIN_DURATION), end));
 	} else {
 		trimEnd(state, clip, time);

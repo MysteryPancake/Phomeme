@@ -3,6 +3,7 @@
 export const MOUSE = [
 	{ id: "splitWord", label: "Split out a word or phoneme", gesture: "Drag", alone: "Use no keys", keys: ["Shift"] },
 	{ id: "splitPiece", label: "Split out the selected time", gesture: "Drag", keys: ["Shift"] },
+	{ id: "stretchClip", label: "Stretch a clip at its edge", gesture: "Drag", keys: ["Shift"] },
 	{ id: "stretchWord", label: "Stretch a word at its boundary", gesture: "Drag", scope: "boundary", keys: ["Shift"] },
 	{ id: "separateLabels", label: "Separate touching words", gesture: "Drag", scope: "boundary", keys: ["Ctrl"] },
 	{ id: "ignoreSnap", label: "Ignore snapping", gesture: "Click or drag", keys: ["Alt"] },

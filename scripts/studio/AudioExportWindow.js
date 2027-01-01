@@ -3,6 +3,7 @@ import { planAudio, renderAudio } from "./AudioExport.js";
 import { getEnd } from "./Clips.js";
 import { addCloseButton, getElement } from "./Page.js";
 import { getClipFiles } from "./Recordings.js";
+import { findRuns } from "./Shifter.js";
 import { download } from "./Saving.js";
 import { formatTime } from "./Time.js";
 
@@ -76,7 +77,7 @@ export class AudioExportWindow {
 		const bitrate = Number(this.bitrate.value);
 		const isFloat = this.depth.value === "32";
 		for (const select of this.dialog.querySelectorAll("select")) select.disabled = Boolean(this.controller);
-		this.quality.disabled = Boolean(this.controller) || rate === outputRate;
+		this.quality.disabled = Boolean(this.controller) || (rate === outputRate && findRuns(state).size === 0);
 		this.button.disabled = Boolean(this.controller);
 		if (this.controller) return;
 		try {

@@ -2,15 +2,17 @@
 
 import { COMMANDS, getCommand } from "./Commands.js";
 import { MOUSE } from "./MouseBindings.js";
-import { showMenu } from "./Menu.js";
+import { showMenu, toggleMenu } from "./Menu.js";
 import { addCloseButton } from "./Page.js";
 import { listenForKeys } from "./Shortcuts.js";
 
 export class Preferences {
-	constructor(dialog, shortcuts, recordingSettings) {
+	constructor(dialog, shortcuts, recordingSettings, playbackSettings) {
 		this.dialog = dialog;
 		this.shortcuts = shortcuts;
 		this.recordingSettings = recordingSettings;
+		this.playbackSettings = playbackSettings;
+		this.playbackQuality = dialog.querySelector("#playbackQuality");
 		this.inputDevice = dialog.querySelector("#inputDevice");
 		this.playsOthers = dialog.querySelector("#playsOthers");
 		this.tabs = [...dialog.querySelectorAll('[role="tab"]')];
@@ -32,6 +34,7 @@ export class Preferences {
 		this.message.textContent = "";
 		this.show();
 		this.showRecording();
+		this.showPlayback();
 		this.dialog.showModal();
 		this.dialog.querySelector('[aria-selected="true"]').focus();
 	}
@@ -73,6 +76,7 @@ export class Preferences {
 			this.message.textContent = "";
 			this.show();
 		});
+		this.playbackQuality.addEventListener("click", () => toggleMenu(this.playbackQuality, this.playbackSettings.getMenuItems()));
 		this.inputDevice.addEventListener("click", async () => {
 			this.message.textContent = "";
 			try {
@@ -118,6 +122,10 @@ export class Preferences {
 	showRecording() {
 		this.inputDevice.firstElementChild.textContent = this.recordingSettings.device.label;
 		this.playsOthers.checked = this.recordingSettings.playsOthers;
+	}
+
+	showPlayback() {
+		this.playbackQuality.firstElementChild.textContent = this.playbackSettings.label;
 	}
 
 	stopWaiting() {

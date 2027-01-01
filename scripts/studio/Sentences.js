@@ -20,7 +20,7 @@ import { getWordKey, LONGEST_JOIN } from "../mixing/Corpus.js";
 import { readNumber } from "../mixing/Guesser.js";
 import { DEFAULTS, describeRuns, findAlternatives, findBest, finish, getRuns } from "../mixing/Search.js";
 import { UNKNOWN } from "../mixing/Symbols.js";
-import { clipEnd, findById, fromRecordingTime, linkedIds, MIN_DURATION, toRecordingTime, useGroup } from "./Clips.js";
+import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, linkedIds, MIN_DURATION, toRecordingTime, useGroup } from "./Clips.js";
 
 const SAME_TIME = 1e-6;
 const TOUCHING = 0.0015; // Seconds. Clips and labels this close have nothing between them
@@ -111,7 +111,7 @@ export function getPartSpans(state, sentence) {
 // If a clip still plays exactly what its parts say
 function isMatching(clip, parts) {
 	const [first, last] = [parts.get(clip.parts[0]), parts.get(clip.parts[clip.parts.length - 1])];
-	return Boolean(first && last) && !clip.reversed && isSameTime(clip.offset, first.start) && isSameTime(clip.offset + clip.duration, last.end);
+	return Boolean(first && last) && !clip.reversed && isSameTime(clip.offset, first.start) && isSameTime(getSourceEnd(clip), last.end);
 }
 
 function getParts(sentence) {
@@ -297,8 +297,10 @@ function place(state, sentence, layout, start, track) {
 		const ids = run.map((part) => part.id);
 		const [first, last] = [run[0], run[run.length - 1]];
 		const same = layout.clips.find((clip) => clip.parts.join() === ids.join());
-		const { volume, pan, link } = find(first) || { volume: 0, pan: 0 };
-		add(same || { id: state.nextId++, group: first.group, track: track, start: 0, offset: first.start, duration: last.end - first.start, volume: volume, pan: pan, sentence: sentence.id, parts: ids, ...(link ? { link: link } : {}) }, getGap(first));
+		const old = find(first) || { volume: 0, pan: 0 };
+		const { volume, pan } = old;
+		const kept = Object.fromEntries(["stretch", "pitch", "formants", "blend", "window", "link"].filter((name) => old[name] !== undefined).map((name) => [name, old[name]]));
+		add(same || { id: state.nextId++, group: first.group, track: track, start: 0, offset: first.start, duration: (last.end - first.start) * getStretch(old), volume: volume, pan: pan, sentence: sentence.id, parts: ids, ...kept }, getGap(first));
 		run = null;
 	};
 	for (const part of sentence.words.flatMap((word) => word.parts)) {
@@ -402,7 +404,7 @@ function readRange(source, group, from, to) {
 
 // What a clip from a sentence says after being edited by hand, as { word, part }. The word is the same object for parts of the same one
 function readEdited(clip, owners, read) {
-	const [from, to] = [clip.offset, clip.offset + clip.duration];
+	const [from, to] = [clip.offset, getSourceEnd(clip)];
 	const found = [];
 	const add = (start, end) => readRange(read(clip.group), clip.group, start, end).forEach((word) => found.push({ word: word, part: word.parts[0] }));
 	let last = from;
@@ -469,7 +471,7 @@ export function joinClips(state, ids, read) {
 		};
 		for (const clip of clips) {
 			const isWhole = old && (clip.reversed || (isMatching(clip, parts) && clip.parts.every((id) => uses.get(id)?.length === 1)));
-			const found = !old ? readRange(read(clip.group), clip.group, clip.offset, clip.offset + clip.duration).map((word) => ({ word: word, part: word.parts[0] })) :
+			const found = !old ? readRange(read(clip.group), clip.group, clip.offset, getSourceEnd(clip)).map((word) => ({ word: word, part: word.parts[0] })) :
 				isWhole ? clip.parts.map((id) => owners.get(id)).filter(Boolean) : readEdited(clip, owners, read);
 			clip.sentence = sentence.id;
 			clip.parts = found.map(({ word, part }, i) => {

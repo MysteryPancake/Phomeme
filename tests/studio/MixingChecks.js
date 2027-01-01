@@ -229,12 +229,18 @@ function checkSentences(check, symbols) {
 	setPronunciation(state, sentence.id, 0, null, voices);
 	check("Words know if they only sound similar", getWordStatus(addSentence(state, "the", state.tracks[1].id, 0, voices).words[0]) !== "found");
 
+	({ state, sentence } = create());
+	setTempo(state, 60);
+	setPronunciation(state, sentence.id, 0, ["B", "AA", "B"], voices);
+	const stretched = getSentenceClips(state, sentence.id);
+	check("Changing a word keeps the stretch of the sentence", isTidy(state, sentence) && stretched.every((clip) => near(clip.stretch, 2)), stretched.map((clip) => clip.stretch).join());
+
 	// Everywhere else
 	({ state, sentence } = create());
 	const spans = getPartSpans(state, sentence);
 	check("Words know where they are", near(spans.get(sentence.words[1].parts[0].id).start, 5.2) && near(spans.get(sentence.words[4].parts[0].id).end, 6.4));
 	setTempo(state, 240);
-	check("The tempo moves a sentence as a whole", isTidy(state, sentence) && near(getSentenceClips(state, sentence.id)[0].start, 2.5));
+	check("The tempo moves and stretches a sentence as a whole", isTidy(state, sentence) && getSentenceClips(state, sentence.id).every((clip) => near(clip.stretch, 0.5)) && near(getSentenceClips(state, sentence.id)[0].start, 2.5));
 	const pasted = pasteClips(state, structuredClone(getSentenceClips(state, sentence.id)), 20);
 	check("Copies are separate sentences", state.sentences.length === 2 && pasted.every((clip) => clip.sentence === state.sentences[1].id) && setSentenceText(state, pasted[0].sentence, "jeff", voices) && getSentenceClips(state, sentence.id).length === 2);
 	const [part] = pasteClips(state, structuredClone(getSentenceClips(state, sentence.id).slice(0, 1)), 30);

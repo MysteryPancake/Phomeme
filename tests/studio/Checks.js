@@ -1,6 +1,17 @@
 // Automatic checks for the parts of the new editor which work without a screen
 
 import { getBoundaries, snapSlip } from "../../scripts/studio/Boundaries.js";
+import { setSoundOption, shiftFormants, fromRecordingTime, getSourceEnd, shiftPitch, stretchClips, stretchEdge } from "../../scripts/studio/Clips.js";
+import { findRuns, Shifter } from "../../scripts/studio/Shifter.js";
+import { areSameDetection, changeDetection, isDetection, PitchDetection } from "../../scripts/studio/PitchDetection.js";
+import { PlaybackSettings } from "../../scripts/studio/PlaybackSettings.js";
+import { drawSpectrum, Fourier, getScaleLines, LOWEST, HIGHEST, toFrequency, toHeight } from "../../scripts/audio/Spectrum.js";
+import { getMoments } from "../../scripts/studio/Spectrogram.js";
+import { PitchLines } from "../../scripts/studio/PitchLines.js";
+import { VoiceWorker } from "../../scripts/studio/VoiceWorker.js";
+import { detectionDefaults } from "../../scripts/psola/Detection.js";
+import { formatPitch, formatStretch, parsePitch, parseStretch, ShiftControls } from "../../scripts/studio/MixControls.js";
+import { createVowel } from "../psola/Checks.js";
 import { addClip, addGroup, addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, findSnap, moveClips, moveTrack, copyClips, linkClips, LOUDEST, unlinkClips, trimLinked, removeClips, detachRange, pasteClips, pasteOnRow, placeSources, removeGroup, reverseClips, setTempo, rippleCutRange, rippleEdit, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, slipClips, splitClips, trimEnd, trimStart, closeGap, cutRange, findGap, getRangeClips, rowToY, setHeight, toRecordingTime, yToRow } from "../../scripts/studio/Clips.js";
 import { COMMANDS, isAvailable } from "../../scripts/studio/Commands.js";
 import { gainFromDecibels, Engine, MASTER, scheduleClips } from "../../scripts/studio/Engine.js";
@@ -76,6 +87,324 @@ function createExample() {
 
 function idsOf(clips) {
 	return new Set(clips.map((clip) => clip.id));
+}
+
+function checkStretching() {
+	let state = createExample();
+	let clip = state.clips[0];
+	stretchEdge(state, clip, 21, false);
+	check("Stretching the end keeps the start and the recording", isClose(clip.start, 1) && isClose(clip.duration, 20) && isClose(clip.stretch, 2) && isClose(getSourceEnd(clip), 10));
+	check("Stretched clips convert times both ways", isClose(toRecordingTime(clip, 11), 5) && isClose(fromRecordingTime(clip, 5), 11));
+	const [right] = splitClips(state, idsOf(state.clips), 5);
+	check("Splitting a stretched clip joins up exactly", isClose(right.offset, 2) && isClose(getSourceEnd(clip), 2) && isClose(clipEnd(right), 21));
+	trimEnd(state, clip, 9);
+	check("Trimming a stretched clip reveals more at the same stretch", isClose(clip.duration, 8) && isClose(getSourceEnd(clip), 4));
+	trimEnd(state, clip, 99);
+	check("Stretched clips can't be trimmed past the recording", isClose(clip.duration, 20));
+	trimStart(state, right, 3);
+	check("Trimming the start of a stretched clip keeps the sound in place", isClose(right.start, 3) && isClose(right.offset, 1));
+	slipClips(state, idsOf([right]), -2);
+	check("Slipping stops at the end of a stretched recording", isClose(right.offset, 1) && isClose(getSourceEnd(right), 10));
+	slipClips(state, idsOf([right]), 1);
+	check("Slipping follows the mouse in a stretched clip", isClose(right.offset, 0.5));
+	stretchEdge(state, clip, 11, false);
+	check("Stretching back to the original length leaves nothing to process", clip.stretch === undefined && isClose(clip.duration, 10));
+	stretchEdge(state, clip, 6, true);
+	check("Stretching the start keeps the end", isClose(clip.start, 6) && isClose(clipEnd(clip), 11) && isClose(clip.stretch, 0.5) && clip.offset === 0);
+	stretchEdge(state, clip, 99, true);
+	check("Stretching has a limit", isClose(clip.stretch, 0.1) && isClose(clipEnd(clip), 11), clip.stretch);
+
+	state = createExample();
+	clip = state.clips[0];
+	clip.reversed = true;
+	stretchEdge(state, clip, 21, false);
+	trimStart(state, clip, 5);
+	check("Reversed clips can be stretched and trimmed", isClose(clip.offset, 0) && isClose(getSourceEnd(clip), 8) && isClose(toRecordingTime(clip, 5), 8));
+
+	state = createExample();
+	const [second] = splitClips(state, idsOf(state.clips), 4);
+	stretchClips(state, idsOf(state.clips), 1.5);
+	check("Stretching several clips keeps them touching", isClose(state.clips[0].duration, 4.5) && isClose(second.start, 5.5) && isClose(clipEnd(second), 16));
+	shiftPitch(state, idsOf([second]), 2);
+	check("Changing the pitch keeps the length", second.pitch === 2 && state.clips[0].pitch === undefined && isClose(clipEnd(second), 16));
+	shiftPitch(state, idsOf([second]), 1);
+	check("The original pitch isn't saved", !("pitch" in second));
+
+	state = createExample();
+	const other = { ...state.clips[0], id: state.nextId++, track: state.tracks[1].id };
+	state.clips.push(other);
+	linkClips(state, idsOf(state.clips));
+	stretchEdge(state, state.clips[0], 6, false);
+	check("Linked clips stretch together", isClose(other.duration, 5) && isClose(other.stretch, 0.5));
+
+	const controls = new ShiftControls({}, () => {});
+	controls.show(2, 1.5, 0.5);
+	check("Pitch shows semitones and stretch shows a percentage", controls.pitch.number.value === "+12 st" && controls.stretch.number.value === "150%" && controls.formants.number.value === "-12 st");
+	check("Reads typed pitches and stretches", parsePitch("-3.5 st") === -3.5 && parsePitch(formatPitch(7)) === 7 && parsePitch("up") === null && parseStretch("80%") === -20 && parseStretch(formatStretch(5)) === 5 && parseStretch("-5") === null);
+}
+
+function checkSpectrogram() {
+	const size = 2048;
+	const tone = Float32Array.from({ length: RATE }, (_, i) => Math.sin(2 * Math.PI * 1000 * i / RATE));
+	const powers = new Float64Array(size / 2);
+	new Fourier(size).addPowers(tone, 1000, powers);
+	const loudest = powers.indexOf(Math.max(...powers));
+	check("Spectrograms find the frequency of a tone", Math.abs(loudest * RATE / size - 1000) < RATE / size && powers[loudest] > 0.5 && powers[loudest] <= 1.01, `${(loudest * RATE / size).toFixed(0)} Hz, ${powers[loudest].toFixed(2)}`);
+	const rows = 200;
+	const getRows = (samples, sampleRate, moments) => {
+		const pixels = drawSpectrum(samples, sampleRate, moments, moments.length, rows);
+		return moments.map((_, column) => Array.from({ length: rows }, (_, row) => [0, 1, 2].reduce((sum, part) => sum + pixels[(row * moments.length + column) * 4 + part], 0)));
+	};
+	const places = [8000, 22050, 44100, 48000, 96000].flatMap((sampleRate) => [100, 300, 1000, 3000, 7000, 15000].filter((pitch) => pitch < sampleRate * 0.45).map((pitch) => {
+		const [column] = getRows(Float32Array.from({ length: sampleRate }, (_, i) => 0.1 * Math.sin(2 * Math.PI * pitch * i / sampleRate)), sampleRate, [sampleRate / 2]);
+		const most = Math.max(...column);
+		return { error: (column.indexOf(most) + column.lastIndexOf(most)) / 2 - rows * (1 - toHeight(pitch)), brightness: most };
+	}));
+	const brightness = places.map(({ brightness }) => brightness);
+	check("Tones are level with the pitch line at every sample rate", places.every(({ error }) => Math.abs(error) < 4), places.map(({ error }) => error.toFixed(1)).join());
+	check("Tones are as bright at every frequency", Math.max(...brightness) - Math.min(...brightness) < 60, brightness.join());
+	const notes = getScaleLines("cents", 0.05);
+	check("The musical scale has a line on every C", notes.length === 9 && notes[2].label === "C4" && Math.abs(notes[2].frequency - 261.63) < 0.01);
+	check("Notes are never too close together", [0.03, 0.1, 0.3, 0.6].every((gap) => getScaleLines("cents", gap).every(({ frequency }, i, lines) => i === 0 || toHeight(frequency) - toHeight(lines[i - 1].frequency) >= gap - 1e-9)));
+	const click = new Float32Array(RATE);
+	click[RATE / 2] = 1;
+	const hop = RATE / 1000;
+	const clicks = getRows(click, RATE, Array.from({ length: 81 }, (_, i) => RATE / 2 + (i - 40) * hop));
+	const [high, low] = [10000, 100].map((pitch) => clicks.filter((column) => column[Math.round(rows * (1 - toHeight(pitch)))] > 0).length);
+	check("High sounds are sharper in time than low ones", high <= 8 && low > 30 && low < 60, `${high} and ${low} ms`);
+	check("The bottom is the lowest frequency, and the top is the highest", isClose(toHeight(LOWEST), 0) && isClose(toHeight(HIGHEST), 1) && isClose(toFrequency(toHeight(440)), 440));
+	// Every sample is its own number, to see where moments were read from
+	const count = Float32Array.from({ length: 3000000 }, (_, i) => i);
+	const isRead = [32, 256, 4096].every((hop) => {
+		const { samples, moments } = getMoments([count], 1, hop, 1000);
+		const perColumn = moments.length / 256;
+		return [0, 100, 255].every((column) => {
+			const middle = samples[moments[column * perColumn]];
+			return middle >= (256 + column) * hop && middle < (257 + column) * hop;
+		});
+	});
+	check("Each column is read from its own time at every zoom", isRead);
+	const view = Object.assign(Object.create(TimelineView.prototype), {
+		isSingle: true, showsSpectrogram: true, spectrogramShare: 0.5, scroller: { clientHeight: 500 },
+		project: { state: { clips: [{ id: 1 }] } }, getFiles: () => ({ audio: "a" }), getAudio: () => ({ isMissing: false })
+	});
+	const getHeights = (...shares) => shares.map((share) => Object.assign(view, { spectrogramShare: share }).spectrogramHeight);
+	const heights = getHeights(0, 0.5, 1);
+	check("Neither the waveform or spectrogram can be resized away", heights[0] > 0 && heights[1] === 250 && heights[2] < 500, heights.join());
+	const context = new OffscreenCanvas(100, 100).getContext("2d");
+	const searched = [];
+	Object.assign(view, { showsPitch: true, spectrogramScale: "cents", scroll: 0, library: { spectrogram: { draw() {} }, pitchLines: { find: () => [searched.push(view.zoom)].slice(1) } } });
+	for (const zoom of [0.01, 0.4]) Object.assign(view, { zoom: zoom }).drawSpectrogram(context, { start: 0, offset: 0, duration: 100 }, {}, "#ffffff", 0, 100, 0, 100);
+	check("The pitch line is hidden when it's too squashed to read", searched.join() === "0.01", searched.join());
+	check("Only single view has a spectrogram, and it can be hidden", Object.assign(view, { isSingle: false }).spectrogramHeight === 0 && Object.assign(view, { isSingle: true, showsSpectrogram: false }).spectrogramHeight === 0);
+}
+
+function checkDetection() {
+	const part = changeDetection([], { method: "yin" }, 1, 2, 5);
+	check("Pitch detection can change for part of a recording", part.length === 3 && part[1].start === 1 && part[1].end === 2 && part[1].settings.method === "yin" && part[2].settings.method === "peaks" && part[2].end === 5);
+	check("Resetting pitch detection leaves nothing to save", changeDetection(part, detectionDefaults, 0, Infinity, 5).length === 0);
+	const [pushed] = changeDetection([], { minPitch: 500 }, 0, Infinity, 5);
+	const [lowered] = changeDetection([pushed], { maxPitch: 90 }, 0, Infinity, 5);
+	check("The lowest and highest pitch push each other", pushed.settings.maxPitch === 750 && lowered.settings.minPitch === 60 && lowered.settings.maxPitch === 90);
+	const broken = [{ start: 0, end: 1, settings: { ...detectionDefaults, method: "guess" } }];
+	// Opening sessions which use the same audio. What's already loaded is only replaced if it has no changes
+	const library = new Library(new OfflineAudioContext(1, 1, RATE));
+	const file = library.addAudio("Voice.wav", new Blob(), new AudioBuffer({ length: 5 * RATE, sampleRate: RATE }));
+	file.isListed = true;
+	const tab = createFileTab(library.getSource(file), undefined, file);
+	const studio = { library: library, project: null, view: {}, files: { markUnsaved() {} }, fileGroups: { apply() {} }, tabs: { getFileTabs: () => [tab], getProject: (tab) => new Project(tab.session) } };
+	studio.pitch = Object.assign(Object.create(PitchDetection.prototype), { studio: studio });
+	const saving = Object.assign(Object.create(Saving.prototype), { studio: studio, library: library });
+	const open = (detection) => saving.addSessionFiles(createState(), new Map([["a", { kind: "audio", path: "Voice.wav", duration: 5, detection: detection }]]));
+	const added = open(part);
+	check("Opening a session brings its pitch detection", !added.isChanged && areSameDetection(file.detection, part) && !library.isEditUnsaved(file) && tab.session.state.detection === file.detection && tab.session.undoStack.length === 1);
+	check("Opening the same session again changes nothing", !open(structuredClone(part)).isChanged && tab.session.undoStack.length === 1);
+	const clash = open(changeDetection([], { method: "dio" }, 0, 5, 5));
+	check("Pitch detection which is already loaded is kept", clash.isChanged && clash.different.join() === "Voice.wav" && areSameDetection(file.detection, part));
+
+	check("Impossible pitch detection is refused", isDetection(part) && isDetection([]) && !isDetection(broken) && !isDetection([part[0], part[2]]) && !isDetection([{ start: 0, end: 1 }].map((item) => ({ ...item, settings: { method: "yin" } }))));
+}
+
+async function checkShifting() {
+	const voice = createVowel(3, () => 150);
+	const buffer = new AudioBuffer({ length: voice.length, sampleRate: RATE });
+	buffer.copyToChannel(Float32Array.from(voice), 0);
+	const file = { name: "Voice", buffer: buffer, blob: {} };
+	const library = { get: () => file, isMissing: () => false };
+	const voices = new VoiceWorker();
+	library.shifter = new Shifter(library, voices);
+	const problems = [];
+	library.shifter.onProblem = (file, problem) => problems.push(problem);
+	const state = createState();
+	addTrack(state);
+	addClip(state, addGroup(state, "Voice", { audio: "audio1" }, 3), state.tracks[0].id, 0.5);
+	check("Unchanged clips aren't processed", findRuns(state).size === 0);
+	stretchClips(state, idsOf(state.clips), 2);
+	shiftPitch(state, idsOf(state.clips), 1.5);
+	const render = async (state) => {
+		await library.shifter.prepare(state, new AbortController().signal);
+		const context = new OfflineAudioContext(1, 7 * RATE, RATE);
+		scheduleClips(context, state, library, 0, 0);
+		return (await context.startRendering()).getChannelData(0);
+	};
+	check("It knows what still has to be made", !library.shifter.isReady(state) && library.shifter.countReady(state) === 0);
+	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state }, library: library, recording: null, runs: findRuns(state) });
+	const early = view.getWave(state.clips[0]);
+	const whole = await render(state);
+	const ready = view.getWave(state.clips[0]);
+	ready.peaks.read(ready.toSample(3), ready.toSample(3.1));
+	const loudest = whole.slice(3 * RATE, 3.1 * RATE).reduce((most, value) => Math.max(most, value), 0);
+	check("Waveforms show the recording until the shifted sound is ready", early.buffer === buffer && isClose(early.toSample(2.5), RATE) && isClose(early.toTime(RATE), 2.5));
+	check("Waveforms then show what's heard", ready.buffer !== buffer && Math.abs(ready.peaks.high - loudest) < 0.01 && Math.abs(ready.buffer.getChannelData(0)[Math.round(ready.toSample(3))] - whole[3 * RATE]) < 1e-6 && isClose(ready.toTime(ready.toSample(3)), 3), `${ready.peaks.high.toFixed(3)} and ${loudest.toFixed(3)}`);
+	// Dots have to be on the peaks, so they're higher than the sound a quarter of a period away
+	const isOnPeaks = ({ buffer, marks }) => {
+		const samples = buffer.getChannelData(0);
+		const quarter = Math.round(RATE / 225 / 4);
+		const inside = marks.filter((mark) => mark > RATE / 10 && mark < samples.length - RATE / 10);
+		return inside.length > 500 && inside.every((mark) => [-quarter, quarter].every((by) => Math.abs(samples[Math.round(mark)]) > Math.abs(samples[Math.round(mark) + by])));
+	};
+	check("Shifted clips know where their new peaks are", isOnPeaks(ready), ready.marks.length);
+	const backwards = structuredClone(state);
+	backwards.clips[0].reversed = true;
+	await library.shifter.prepare(backwards, new AbortController().signal);
+	check("Reversed clips do too", isOnPeaks(Object.assign(Object.create(TimelineView.prototype), { project: { state: backwards }, library: library, recording: null, runs: findRuns(backwards) }).getWave(backwards.clips[0])));
+	// The closest match of the sound with itself, moved by about one period
+	const match = (samples, start, length) => {
+		let best = 0;
+		let lowest = Infinity;
+		for (let lag = Math.round(RATE / 400); lag < RATE / 100; lag++) {
+			let difference = 0;
+			for (let i = start; i < start + length; i++) difference += Math.abs(samples[i] - samples[i + lag]);
+			if (difference < lowest * 0.9) [lowest, best] = [difference, lag];
+		}
+		return RATE / best;
+	};
+	const pitch = match(whole, 3 * RATE, 4000);
+	const last = whole.findLastIndex((value) => Math.abs(value) > 0.001) / RATE;
+	check("Shifted clips play higher and for longer", Math.abs(pitch - 225) < 3 && last > 6.4 && last <= 6.5 && problems.length === 0 && library.shifter.isReady(state), `${pitch.toFixed(1)} Hz until ${last.toFixed(2)} s ${problems}`);
+	splitClips(state, idsOf(state.clips), 2.345);
+	const split = await render(state);
+	check("Splitting a shifted clip can't be heard", findRuns(state).size === 2 && split.every((value, i) => Math.abs(value - whole[i]) < 1e-6));
+	state.clips.forEach((clip) => clip.reversed = true);
+	check("Reversed clips only join if they carry on backwards", new Set(findRuns(state).values()).size === 2);
+
+	const mono = { start: 0, end: 7, rate: RATE, outputRate: RATE, isFloat: true, mode: "left" };
+	state.clips.forEach((clip) => delete clip.reversed);
+	const fresh = { get: library.get };
+	fresh.shifter = new Shifter(fresh, new VoiceWorker());
+	const plan = planAudio(state, { get: () => ({ ...file, status: "ready" }) }, mono);
+	const chunks = [];
+	for await (const chunk of renderAudio(plan, fresh, new AbortController().signal)) chunks.push(chunk);
+	const exported = new Float32Array(await new Blob(chunks.slice(1)).arrayBuffer());
+	const difference = exported.reduce((most, value, i) => Math.max(most, Math.abs(value - whole[i])), 0);
+	check("Exporting waits for shifted clips, and matches playback", exported.length === whole.length && difference < 1e-5, difference);
+
+	const better = planAudio(state, { get: () => ({ ...file, status: "ready" }) }, { ...mono, quality: "sinc64" });
+	const used = [];
+	const spy = { get: library.get, shifter: { prepare: (state, signal, interpolation) => {
+		used.push(interpolation);
+		return library.shifter.prepare(state, signal, interpolation);
+	} } };
+	for await (const chunk of renderAudio(better, spy, new AbortController().signal)) chunks.push(chunk);
+	const [run] = findRuns(state).values();
+	check("Exports have their own interpolation", used.join() === "sinc64" && library.shifter.find(run, "sinc64") && library.shifter.find(run) !== library.shifter.find(run, "sinc64"));
+	const memory = new Map();
+	const storage = { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };
+	new PlaybackSettings(storage, "quality").setInterpolation("linear");
+	const remembered = new PlaybackSettings(storage, "quality").interpolation;
+	memory.set("quality", '{"interpolation":"magic"}');
+	check("Playback quality is remembered, and damage is ignored", remembered === "linear" && new PlaybackSettings(storage, "quality").interpolation === "sinc16");
+	const crowded = new Shifter(library, voices, 1);
+	const waiting = crowded.prepare(state, new AbortController().signal, "sinc64");
+	const finish = crowded.finish;
+	crowded.finish = function(...details) {
+		finish.apply(this, details);
+		this.update(state);
+	};
+	check("Sounds for an export aren't forgotten before it's done", (await waiting).size === 2 && crowded.exporting.size === 0);
+
+	const limited = new Shifter(library, voices, 1);
+	await limited.prepare(state, new AbortController().signal);
+	limited.update(state);
+	const kept = limited.made.size;
+	stretchClips(state, idsOf(state.clips), 1);
+	shiftPitch(state, idsOf(state.clips), 1);
+	limited.update(state);
+	check("Sounds which aren't used any more are forgotten", kept === 1 && limited.made.size === 0, `${kept}, ${limited.made.size}`);
+
+	// The other settings. Each changes the sound, and only if something else is shifted
+	const sounds = structuredClone(state);
+	setSoundOption(sounds, idsOf(sounds.clips), "blend", false);
+	setSoundOption(sounds, idsOf(sounds.clips), "window", "triangle");
+	check("Smoothing and windows do nothing to unchanged clips", findRuns(sounds).size === 0);
+	shiftFormants(sounds, idsOf(sounds.clips), 1.2);
+	const sound = [...findRuns(sounds).values()][0];
+	check("Changing formants uses every setting", sound.formants === 1.2 && sound.blend === false && sound.window === "triangle" && sound.pitch === 1);
+	const keys = new Set([library.shifter.getKey(sound), ...[["formants", 1.3], ["blend", true], ["window", "hann"]].map(([name, value]) => library.shifter.getKey({ ...sound, [name]: value })), library.shifter.getKey(sound, "linear")]);
+	check("Each setting makes a new sound", keys.size === 5);
+	const rough = await render(sounds);
+	check("Clips with other settings can be heard", rough.some((value) => Math.abs(value) > 0.01) && problems.length === 0, problems.join());
+	setSoundOption(sounds, idsOf(sounds.clips), "blend", true);
+	setSoundOption(sounds, idsOf(sounds.clips), "window", "hann");
+	shiftFormants(sounds, idsOf(sounds.clips), 1);
+	check("The usual settings aren't saved", JSON.stringify(sounds) === JSON.stringify(state));
+
+	// Changing how the pitch is found for part of the recording only affects clips which use it
+	const shiftedPart = { ...sound, start: 0, end: 1 };
+	const plain = library.shifter.getKey(shiftedPart);
+	file.detection = changeDetection([], { method: "yin" }, 2, 3, 3);
+	const elsewhere = library.shifter.getKey(shiftedPart);
+	file.detection = changeDetection([], { method: "yin" }, 0.5, 3, 3);
+	check("Changing the detection of one part keeps the sound of the others", plain === elsewhere && library.shifter.getKey(shiftedPart) !== plain);
+	file.detection = [];
+
+	const lines = new PitchLines(voices);
+	const line = { ...file, duration: 3 };
+	const findAll = async (start, end) => {
+		for (let i = 0; i < 20; i++) {
+			lines.begin();
+			const found = lines.find(line, start, end);
+			if (lines.wanted.length === 0) return found;
+			await lines.search();
+		}
+		return null;
+	};
+	const first = await findAll(1, 1.2);
+	check("The pitch line is the pitch of the voice", first.length === 1 && first[0].pitches.length > 25 && first[0].pitches.every((pitch) => Math.abs(pitch - 150) < 2), first[0].pitches.length);
+	check("Only what's on screen is searched", lines.getLine(line).pieces.length === 1 && isClose(lines.getLine(line).pieces[0].end, 1.2));
+	const all = await findAll(0, 9);
+	const gaps = all.flatMap(({ times }) => times.slice(1).map((time, i) => time - times[i]));
+	check("Pieces of the pitch line join", all.length === 1 && lines.getLine(line).pieces.length === 1 && Math.max(...gaps) < 1.6 / 150, `${all.length} pieces, longest gap ${Math.max(...gaps).toFixed(4)}`);
+	line.detection = changeDetection([], { minPitch: 200 }, 0, 3, 3);
+	lines.begin();
+	check("Changing the detection finds the line again", lines.find(line, 0, 1).length === 0 && lines.wanted.length === 1);
+
+	// Playing while a clip's sound isn't ready
+	const engine = { plays: 0 };
+	const project = { state: state, isChanging: false, onChange() {} };
+	const realContext = new OfflineAudioContext(2, 1, RATE);
+	realContext.resume = () => {};
+	const real = new Engine(realContext, project, library);
+	real.play = (from) => {
+		engine.plays++;
+		return from;
+	};
+	real.stop = () => {};
+	Engine.prototype.play.call(real, 0);
+	const next = structuredClone(state);
+	project.state = next;
+	stretchClips(next, idsOf(next.clips), 1.25);
+	real.update();
+	const playsBefore = engine.plays;
+	await library.shifter.prepare(next, new AbortController().signal);
+	real.update();
+	check("Playback carries on until a change is ready to be heard", playsBefore === 0 && engine.plays === 1, `${playsBefore}, ${engine.plays}`);
+	library.shifter.interpolation = "linear";
+	real.update();
+	const playsWaiting = engine.plays;
+	await library.shifter.prepare(next, new AbortController().signal);
+	real.update();
+	check("Changing the playback quality works while playing", playsWaiting === 1 && engine.plays === 2, `${playsWaiting}, ${engine.plays}`);
 }
 
 function checkEditing() {
@@ -603,6 +932,21 @@ async function checkSaving() {
 	const unused = structuredClone(state);
 	addGroup(unused, "Unused", { audio: "audio2" }, 5);
 	check("Files without clips aren't saved", (await readProjectFile(createProjectFile(unused, library))).files.size === 2);
+	const stretched = structuredClone(state);
+	stretchClips(stretched, idsOf(stretched.clips), 1.7);
+	shiftPitch(stretched, idsOf(stretched.clips), 0.8);
+	const openedStretched = await readProjectFile(createProjectFile(stretched, library));
+	check("Saving keeps the stretch and pitch of clips", stretched.clips.length > 0 && JSON.stringify(openedStretched.state.clips) === JSON.stringify(stretched.clips));
+	shiftFormants(stretched, idsOf(stretched.clips), 1.5);
+	setSoundOption(stretched, idsOf(stretched.clips), "blend", false);
+	const detection = changeDetection([], { method: "yin", maxPitch: 300 }, 1, 2, 10);
+	const withDetection = { get: (id) => library.get(id).kind === "audio" ? { ...library.get(id), detection: detection } : library.get(id) };
+	const openedSound = await readProjectFile(createProjectFile(stretched, withDetection));
+	const audioFile = [...openedSound.files.values()].find(({ kind }) => kind === "audio");
+	check("Saving keeps formants, smoothing and pitch detection", JSON.stringify(openedSound.state) === JSON.stringify({ ...stretched, groups: openedSound.state.groups }) && areSameDetection(audioFile.detection, detection));
+	check("Files with the usual pitch detection don't mention it", !("detection" in [...opened.files.values()].find(({ kind }) => kind === "audio")));
+	stretched.clips[0].stretch = 0;
+	check("Impossible stretches are refused", await getError(readProjectFile(createProjectFile(stretched, library))) === "it's damaged");
 
 	check("Other files are refused", (await getError(readProjectFile(new Blob(["hello"])))) === "it isn't a Phomeme session" && (await getError(readProjectFile(new Blob(["null"])))) === "it isn't a Phomeme session");
 
@@ -1024,7 +1368,7 @@ function checkTempo() {
 	const x = view.toX(clip.start);
 	project.change((state) => setTempo(state, 60));
 	const [slower, slowerEarly] = project.state.clips;
-	check("Clips stay on their beat when the tempo changes", isClose(slower.start, 2) && slower.duration === 10 && slower.offset === 0, slower.start);
+	check("Clips stay on their beat and stretch to match when the tempo changes", isClose(slower.start, 2) && isClose(slower.duration, 20) && isClose(slower.stretch, 2) && slower.offset === 0, slower.start);
 	check("Slowing down never hides a clip before the start", clipEnd(slowerEarly) > 0.09, clipEnd(slowerEarly));
 	check("Clips, the playhead and range stay still on screen when the tempo changes", isClose(view.toX(slower.start), x) && isClose(view.toX(view.playhead), x) && isClose(view.range.end, 6));
 	project.undo();
@@ -2329,6 +2673,9 @@ async function checkVideos() {
 	check("The Video panel knows when it's waiting for the video", buffers({}) && buffers({ networkState: 1, seeking: true }) && buffers({ readyState: 2, networkState: 1, paused: false }));
 	check("The Video panel isn't waiting once there's a picture, or if none is coming", !buffers({ readyState: 2 }) && !buffers({ readyState: 3, paused: false }) && !buffers({ networkState: 1 }) && !buffers({ error: {} }) && !buffers({ readyState: 2, paused: false, ended: true }));
 	const picture = (time) => getPicture(state, library, time);
+	const slow = { ...state, clips: [{ ...alone, start: 0, offset: 0, duration: 0.2, stretch: 2 }] };
+	const [slowed] = getPictures(slow, library, 0, 0.1);
+	check("Pictures follow a stretched clip", slowed && slowed.from === 0 && Math.abs(slowed.to - 0.0495) < 1e-9, slowed && slowed.to);
 	const top = state.clips[0];
 	Object.assign(top, { start: 2, offset: 4, duration: 2 });
 	check("The highest video wins and starts at its trim", picture(2).file === video && picture(2).time === 4);
@@ -2536,6 +2883,10 @@ await checkTimelineTiming();
 checkEdgeClicks();
 checkReversing();
 checkCutting();
+checkStretching();
+checkDetection();
+checkSpectrogram();
+await checkShifting();
 checkDetaching();
 checkPossible();
 checkBoundaries();

@@ -1,6 +1,6 @@
 # PSOLA library
 
-`scripts/psola/` changes the pitch, length and formants of a voice separately. The studio shares its resampling code but doesn't use pitch or formant shifting yet. `docs/design.md` has the reasoning behind it.
+`scripts/psola/` changes the pitch, length and formants of a voice separately. The studio uses it for clips and for drawing the pitch, see "Pitch and stretching" in `studio.md`. `docs/design.md` has the reasoning behind it.
 
 It uses JavaScript modules, unlike the older scripts, so it has no globals. Only `Psola.js` needs importing:
 
@@ -14,9 +14,20 @@ The pitch detection can be changed for the whole recording or any part of it, fo
     voice.setDetection({ method: "yin", maxPitch: 300 }, 44100, 88200);
     voice.detection.parts; // Every part, as { start, end, settings }
 
+`Psola` searches the whole recording, which takes about 1.5 seconds for 40 seconds of sound. `VoiceRegions` only searches the parts which are rendered, and remembers them. It measures the whole recording first, which is much faster, as how loud the voice is, which way up it is and its constant offset can't be judged from one phoneme:
+
+    const regions = new VoiceRegions([samples], sampleRate);
+    const { first, last } = getNeeded(start, end, samples.length, sampleRate);
+    const result = regions.render([samples.slice(first, last)], first, { start: start, end: end, pitch: 1.5 });
+
+    const { times, pitches } = regions.findPitch([samples.slice(first, last)], first, { start: start, end: end });
+
+Both can also have `detection`, a list of parts like the one above, and each combination of settings is remembered separately. Parts which touch are joined, the same way as two detection methods. Pieces under 0.1 seconds are searched again with some of what's beside them, as they could have a single peak, which would be lost. Where two methods meet, they can put their peaks on different parts of a period, so the pitch can jump for one period there.
+
 | File | Job |
 |---|---|
 | `Psola.js` | The class above. Sizes the windows and adds the grains together |
+| `VoiceRegions.js` | The same for only parts of a recording |
 | `Detection.js` | The list of methods, and which part of the recording uses which. Joins the voice where two methods meet |
 | `VoiceAudio.js` | Prepares a recording for detection, shared by every method |
 | `PeakFinder.js` | Finds the peaks of the voice, see below |
@@ -81,6 +92,21 @@ Praat 6.1.55 (a speech analysis program, not used by Phomeme) was the answer key
 - pYIN needed a strong bias towards voice. Without it, it treated about half of the speech as noise
 - ZCR counts harmonics as extra crossings. Lowering the highest pitch to just above the voice helps it
 - Praat isn't always right, so treat this as a comparison, not a score to maximise
+
+## Where marks land in each period
+Marks should be on the same part of every period, or peaks won't line up when clips are joined. This measured it on the first 40 seconds (after the first 5) of 8 Rosen poems, against where the vocal cords close. That was estimated from the LPC residual, which was within 0.05 periods of the answer on made up vowels. Real speech has no answer key, so only compare the rows:
+
+| Marks | Within a tenth of a period of the usual place | In stretches of voice which are mostly in the wrong place | Change in pitch between periods |
+|---|---|---|---|
+| Peak matching | 63% | 9% | 32 cents |
+| The deepest dips near those marks, as in the paper below | 69% | 5% | 85 cents |
+| Moving the marks towards those dips, then settling with a `hold` of 0.2 | 66% | 5% | 35 cents |
+
+- The third isn't used yet. It fixes about half of the misplaced stretches, and the pitch stays nearly as steady
+- The usual place was the same in all 8 poems, 0.08 to 0.14 periods after the vocal cords close, and they all had the same polarity. No other speaker was tested
+- Raising `hold` alone barely helps. Raising `heightReward` to 0.3 helps, but loses about 10% of the marks
+- The DK Rap has too much music for the estimate to be trusted
+- Dips were found the way "An Efficient and Robust Pitch Marking Algorithm on the Speech Waveform for TD-PSOLA" (Chalamandaris and others) does it, but with our periods instead of its three pitch trackers
 
 ## Interpolation
 Pitch and formant shifts read between samples. `interpolation` chooses how, from `interpolations` in `scripts/audio/Resample.js`, sorted from fastest to slowest and also grouped by `quality`. Pass the method to each `render`. The studio uses the same list for WAV and MP3 exports when converting the mix to a different sample rate.

@@ -39,26 +39,25 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- Option types a symbol there, so `readKeys` doesn't recognise Alt+N or Alt+W
 
 ## Pitch and stretching
-- [ ] Pitch modification **(author)**
-	- The library in `scripts/psola/` does this, but the studio does not use it yet. See `psola.md`
-- [ ] Stretching clips by Shift+dragging their edges
-	- Shift-dragging a word boundary changes transcript timing only. Audio clips should also stretch to fit when a label's timing is corrected, see "Correcting a boundary" in `design.md`
-- [ ] Stretching clips to match when the tempo changes **(author)**
-	- `setTempo` in `Clips.js` keeps them on their beat, but their lengths stay the same. Speeding up can make them overlap, and slowing down leaves gaps
-- [ ] Formant shifting, and settings for pitch detection, window function and interpolation
-	- See "Pitch correction and stretching" in `design.md`
+- [ ] Stretching clips to fit when a label's timing is corrected
+	- See "Correcting a boundary" in `design.md`
+- [ ] Hearing alternatives for a sentence with the pitch, stretch and formants they'll have
+- [ ] Listen to shifted clips from real recordings
+	- Nobody has listened yet. Searching 9 seconds of Rosen in word-sized pieces found the same pitch as searching it whole, apart from 1 period in 432. Rougher voices could be worse
+- [ ] Saving pitch detection settings in presets
+- [ ] Settings for how easily the detected pitch can jump or switch off
+	- Only some detection methods use them, see `trackJumpCost` in `Detection.js`
 - [ ] A piano roll with pitch boxes, for any tuning system
 	- See "Pitch boxes" and "Tuning systems" in `design.md`. How it opens isn't decided
 - [ ] An STFT or other frequency based method, after PSOLA
 	- It needs good formant control: shifted voices must not sound like chipmunks
-- [ ] Run the PSOLA library in a worker
-	- Analysing 40 seconds takes about 1.5 seconds, so long recordings will briefly freeze the page
 - [ ] Maybe mirroring a note around another one, as a small piano roll feature
 	- From the author's `noteinversion` experiment
 
 ## Audio
 - [ ] Crossfading **(author)**
 	- See "Crossfades" in `design.md`. The PSOLA library also can't line up the peaks of two clips yet
+	- Before that, move marks towards the deepest dips so they land on the same part of each period. About 9% of the voice is in stretches where they don't, see "Where marks land in each period" in `psola.md`
 - [ ] Automatic click and pop removal **(author)**
 - [ ] Audio effects such as normalization or silence removal **(author)**
 

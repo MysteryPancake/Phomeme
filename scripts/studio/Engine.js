@@ -1,6 +1,7 @@
 // Plays the project
 
 import { SILENT } from "./Clips.js";
+import { findRuns } from "./Shifter.js";
 
 const LOOK_AHEAD = 3; // Seconds of looping to schedule in advance. Browsers slow timers to one a second in hidden tabs
 const SHORTEST_LOOP = 0.01; // Seconds
@@ -60,7 +61,7 @@ function setClip(nodes, clip) {
 
 // Everything about the clips which can't be changed without starting them again
 function getTiming(state) {
-	return JSON.stringify(state.clips.map((clip) => [clip.id, clip.track, clip.group, clip.kind, clip.offset, clip.start, clip.duration, clip.reversed]));
+	return JSON.stringify(state.clips.map((clip) => [clip.id, clip.track, clip.group, clip.kind, clip.offset, clip.start, clip.duration, clip.reversed, clip.stretch, clip.pitch, clip.formants, clip.blend, clip.window]));
 }
 
 // Browsers can't play backwards, so reversed clips need a reversed copy of the whole recording.
@@ -91,8 +92,9 @@ function createTracks(context, state, output = context.destination) {
 }
 
 // Schedules every clip between two times in the project, starting at "when" in the context's time.
-// Works on an OfflineAudioContext too, for exporting
-export function scheduleClips(context, state, library, from, when, until = Infinity, tracks = createTracks(context, state)) {
+// Works on an OfflineAudioContext too, for exporting. "getShifted" finds the sound of a clip which was stretched or shifted
+export function scheduleClips(context, state, library, from, when, until = Infinity, tracks = createTracks(context, state), getShifted = (clip, run) => library.shifter.find(run)) {
+	const runs = findRuns(state);
 	const rate = context.sampleRate;
 	const audioOf = new Map(state.groups.map((group) => [group.id, group.files.audio]));
 	const sources = [];
@@ -103,19 +105,21 @@ export function scheduleClips(context, state, library, from, when, until = Infin
 	const whenSample = Math.ceil(when * rate - 0.001);
 	const untilSample = Math.round(until * rate);
 	const scheduleClip = function(clip, audio) {
-		const { buffer } = library.get(audio);
-		if (!buffer) return null; // The file is missing
+		const run = runs.get(clip.id);
+		const buffer = run ? getShifted(clip, run) : library.get(audio).buffer;
+		if (!buffer) return null; // The file is missing, or its sound isn't ready yet
 		const start = Math.round(clip.start * rate);
 		const end = Math.min(untilSample, Math.round((clip.start + clip.duration) * rate));
 		// Rounding the difference means both halves of a split clip round the same way, so they join perfectly.
 		// Reversed clips count from the end of the recording instead, and theirs is the sum which splitting doesn't change
-		const position = clip.reversed ? start + Math.round(buffer.duration * rate) - Math.round((clip.offset + clip.start + clip.duration) * rate) :
+		// Shifted clips are already backwards if they should be, and only have to find their place in the run
+		const position = run ? start - Math.round(run.at * rate) : clip.reversed ? start + Math.round(buffer.duration * rate) - Math.round((clip.offset + clip.start + clip.duration) * rate) :
 			Math.max(0, start + Math.round((clip.offset - clip.start) * rate));
 		// A located file can be shorter than the original, so a reversed clip might begin before there's any sound
 		const skip = Math.max(0, fromSample - start, -position);
 		if (start + skip >= end) return null;
 		const source = context.createBufferSource();
-		source.buffer = clip.reversed ? getReversed(buffer) : buffer;
+		source.buffer = clip.reversed && !run ? getReversed(buffer) : buffer;
 		const nodes = { gain: context.createGain(), panner: null, output: tracks.get(clip.track).input };
 		source.connect(nodes.gain).connect(nodes.output);
 		setClip(nodes, clip);
@@ -165,7 +169,7 @@ export class Engine {
 			if (part.repeats) part.end = Math.max(part.end, part.start + Math.round(SHORTEST_LOOP * rate) / rate);
 			if (from < part.start || from >= part.end) from = part.start;
 		}
-		this.playing = { from: from, part: part, state: state, bpm: state.bpm, timing: getTiming(state), tracks: createTracks(this.context, state, this.output), passes: [] };
+		this.playing = { from: from, part: part, state: state, bpm: state.bpm, timing: getTiming(state), shifted: this.countShifted(state), interpolation: this.getInterpolation(state), tracks: createTracks(this.context, state, this.output), passes: [] };
 		this.silenceRecordingTrack();
 		this.measureTracks();
 		// Start slightly late, so there's time to schedule everything
@@ -178,6 +182,16 @@ export class Engine {
 		}
 		if (this.metronome) this.metronome.start(() => this.playing.passes);
 		return from;
+	}
+
+	// The quality of playback, or null if no clips need it
+	getInterpolation(state) {
+		return findRuns(state).size > 0 ? this.library.shifter.interpolation : null;
+	}
+
+	// How many clips have been stretched or shifted, and are ready to play
+	countShifted(state) {
+		return findRuns(state).size > 0 ? this.library.shifter.countReady(state) : 0;
 	}
 
 	// Needed before takeLevels does anything. Playback works without it
@@ -284,12 +298,14 @@ export class Engine {
 		return Boolean(part) && !part.repeats && this.playedPosition >= part.end;
 	}
 
-	// Edits can be heard while playing. Volumes and panning change straight away, but moving clips waits until they've been dropped
+	// Edits can be heard while playing. Volumes and panning change straight away, but moving clips waits until they've been dropped.
+	// Stretching and shifting also wait until the sound has been made, and it carries on as it was until then
 	update() {
 		if (!this.playing) return;
 		const state = this.project.state;
-		const needsRestart = state.bpm !== this.playing.bpm || getTiming(state) !== this.playing.timing || state.tracks.some((track) => !this.playing.tracks.has(track.id));
-		if (needsRestart && !this.project.isChanging && this.recordingTrack === null) {
+		const needsRestart = state.bpm !== this.playing.bpm || getTiming(state) !== this.playing.timing || this.getInterpolation(state) !== this.playing.interpolation || state.tracks.some((track) => !this.playing.tracks.has(track.id)) || this.countShifted(state) > this.playing.shifted;
+		const isReady = findRuns(state).size === 0 || this.library.shifter.isReady(state);
+		if (needsRestart && isReady && !this.project.isChanging && this.recordingTrack === null) {
 			this.play(this.position);
 			return;
 		}

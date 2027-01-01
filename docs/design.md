@@ -139,7 +139,7 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 A toolbar like FL Studio's, in the top bar. It used to be above the track names, but moved when the track list was hidden, and the author didn't like the spacing changing. The author asked for a select tool, with the text cursor as its icon, and a slip tool, which slides the recording inside a clip as if the clip were a window into it. They later asked for Premiere Pro's ripple edit tool, where trimming or extending a clip pushes everything after it. Its icon is a bracket and an arrow, `]->`, as Premiere's looked too much like the slip tool's. More may follow.
 
 ### Grid and snapping
-Changing the tempo keeps clips on the same bar and beat, as the author asked. They should also stretch to match once there's stretching. The author asked for a tempo and time signature next to the time, which affect the grid and snapping, and for a menu of snap sizes like FL Studio's and Audacity's. They're in the top bar, like FL Studio: clicking the magnet turns snapping on or off, and the dropdown beside it picks the size. It's off by default. The background alternates every 4 bars in 4/4 and every 3 in 3/4, at any zoom, which the author confirmed is what FL Studio does. Snapping should work like FL Studio's, so moving clips and the playhead both follow the grid. Clips, words and phonemes have their own switches in the same menu. The author wants them on by default, wherever they make sense, and to work even when the grid's snapping is off.
+Changing the tempo keeps clips on the same bar and beat, as the author asked. They also stretch to match. The author asked for a tempo and time signature next to the time, which affect the grid and snapping, and for a menu of snap sizes like FL Studio's and Audacity's. They're in the top bar, like FL Studio: clicking the magnet turns snapping on or off, and the dropdown beside it picks the size. It's off by default. The background alternates every 4 bars in 4/4 and every 3 in 3/4, at any zoom, which the author confirmed is what FL Studio does. Snapping should work like FL Studio's, so moving clips and the playhead both follow the grid. Clips, words and phonemes have their own switches in the same menu. The author wants them on by default, wherever they make sense, and to work even when the grid's snapping is off.
 
 ### Playback
 The playhead can be moved, and playback starts from it. It plays even when there are no clips. The time display can be edited by typing.
@@ -222,7 +222,7 @@ PSOLA comes first. It places a mark at each pitch period, cuts a windowed grain 
 
 The user can choose:
 - **Pitch detection method.** This changes where the marks are placed, and can be chosen for different parts of a recording, to correct sections where one method doesn't work well. Methods are grouped into low, medium and high quality, in that order
-- **Interpolation**, from nearest sample to large windowed sincs, grouped the same way. This is one setting shared by the whole project like in FL Studio, with a separate quality for previews and exports
+- **Interpolation**, from nearest sample to large windowed sincs, grouped the same way. This is one global setting for everything, like in FL Studio, never one for each clip. Playback and exports have separate qualities, so exports can use a better one
 - **Window function**, such as triangle, Hann or Hamming. This changes how grains blend
 
 This processing should be a standalone web library that the editor uses, not code buried in the editor.

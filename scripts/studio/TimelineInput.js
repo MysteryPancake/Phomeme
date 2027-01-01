@@ -1,7 +1,7 @@
 // Editing the timeline with the mouse
 
 import { getBoundaries, snapSlip } from "./Boundaries.js";
-import { clipEnd, detachRange, findById, findSnap, fromRecordingTime, getRangeClips, linkedIds, moveClips, slipClips, toRecordingTime, trimLinked, yToRow } from "./Clips.js";
+import { clipEnd, detachRange, findById, findSnap, fromRecordingTime, getRangeClips, getSourceEnd, linkedIds, moveClips, slipClips, stretchEdge, toRecordingTime, trimLinked, yToRow } from "./Clips.js";
 import { mouseMatches } from "./MouseBindings.js";
 import { snapToGrid } from "./Grid.js";
 import { canMoveLabel, findBlock, isLabelInside, isWordEdge, moveBlock, moveBoundary, moveLabel, stretchWords } from "./Labels.js";
@@ -73,7 +73,7 @@ export class TimelineInput {
 					changed = true;
 				}
 				if (!changed) return;
-				if (this.drag && this.drag.type === "boundary") this.apply();
+				if (this.drag && ["boundary", "start", "end"].includes(this.drag.type)) this.apply();
 				else if (this.hover && !this.drag) this.showCursor(this.hover);
 			});
 		}
@@ -175,6 +175,7 @@ export class TimelineInput {
 			splitWord: mouseMatches("splitWord", e),
 			splitWordKey: mouseMatches("splitWord", e, true),
 			stretch: mouseMatches("stretchWord", e),
+			stretchClip: mouseMatches("stretchClip", e),
 			separate: mouseMatches("separateLabels", e)
 		};
 	}
@@ -558,7 +559,7 @@ export class TimelineInput {
 		this.drag.targets = point.stretch ? stretchTargets : moveTargets;
 		const move = moveBy + this.snap(edges.map((time) => time + moveBy));
 		const distance = clip.reversed ? -move : move;
-		const end = clip.offset + clip.duration;
+		const end = getSourceEnd(clip);
 		let result;
 		if (edge) {
 			const to = Math.max(clip.offset, Math.min(end, edge.time + distance));
@@ -610,12 +611,15 @@ export class TimelineInput {
 			const edge = (type === "start" ? clip.start : clipEnd(clip)) + moveBy;
 			// When rippling the start, the amount trimmed is in whole steps of the grid
 			const origin = isRipple && type === "start" ? clip.start : 0;
-			const time = edge + this.snap([edge], { origin: origin, nearby: this.getBoundaries(clip, true), ...(type === "start" ? { high: clipEnd(clip) } : { low: clip.start }) });
+			// The ripple edit tool is only for trimming. Words and phonemes move while stretching, so they can't be lined up with
+			const isStretching = point.stretchClip && !isRipple;
+			const time = edge + this.snap([edge], { origin: origin, nearby: isStretching ? [] : this.getBoundaries(clip, true), ...(type === "start" ? { high: clipEnd(clip) } : { low: clip.start }) });
 			// What lined up is moved back to the start of the clip
 			if (isRipple && type === "start" && this.view.snapLine !== null) this.view.snapLine = clip.start;
 			this.project.update((state) => {
 				const held = findById(state.clips, clip.id);
-				trimLinked(state, held, time, type === "start", isRipple, this.ripplesAllTracks);
+				if (isStretching) stretchEdge(state, held, time, type === "start");
+				else trimLinked(state, held, time, type === "start", isRipple, this.ripplesAllTracks);
 			});
 		}
 	}

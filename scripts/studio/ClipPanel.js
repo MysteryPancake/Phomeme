@@ -1,10 +1,18 @@
 // The Clip panel, which has the settings of whatever clips are selected
 
-import { clipEnd, moveClips, trimLinked } from "./Clips.js";
-import { MixControls } from "./MixControls.js";
+import { windowNames } from "../psola/Psola.js";
+import { clipEnd, getSound, moveClips, setSoundOption, shiftFormants, shiftPitch, stretchClips, trimLinked } from "./Clips.js";
+import { toggleMenu } from "./Menu.js";
+import { MixControls, ShiftControls } from "./MixControls.js";
 import { addNumberEditing, TIME_STEP } from "./NumberEditing.js";
 import { count, getElement } from "./Page.js";
 import { formatTime, parseTime } from "./Time.js";
+
+const CHANGES = { pitch: shiftPitch, stretch: stretchClips, formants: shiftFormants };
+
+function capitalize(text) {
+	return text[0].toUpperCase() + text.slice(1);
+}
 
 export class ClipPanel {
 	constructor(studio) {
@@ -43,8 +51,26 @@ export class ClipPanel {
 		this.mix = new MixControls(this.project, (state, name, value) => {
 			for (const clip of this.mixTargets(state)) clip[name] = value;
 		});
-		getElement("clipReversed").parentElement.before(this.mix.element);
+		this.shift = new ShiftControls(this.project, (state, name, value) => {
+			CHANGES[name](state, this.getTargetIds(state), value);
+		});
+		getElement("clipReversed").parentElement.before(this.mix.element, this.shift.element);
 		getElement("clipReversed").addEventListener("change", () => this.studio.editing.toggleReverse());
+		getElement("clipBlend").addEventListener("change", (e) => this.setOption("blend", e.target.checked));
+		getElement("clipWindow").addEventListener("click", () => toggleMenu(getElement("clipWindow"), this.getWindowMenu()));
+	}
+
+	setOption(name, value) {
+		this.project.change((state) => setSoundOption(state, this.getTargetIds(state), name, value));
+	}
+
+	getWindowMenu() {
+		const sounds = this.mixTargets(this.project.state).map((clip) => getSound(clip));
+		return windowNames.map((name) => ({ label: capitalize(name), checked: sounds.every(({ window }) => window === name), action: () => this.setOption("window", name) }));
+	}
+
+	getTargetIds(state) {
+		return new Set(this.mixTargets(state).map((clip) => clip.id));
 	}
 
 	// A link coordinates positions, but its members have independent mix controls.
@@ -65,6 +91,7 @@ export class ClipPanel {
 	}
 
 	update() {
+		this.studio.pitch.update();
 		const clips = this.mixTargets(this.project.state);
 		getElement("clipSettings").hidden = clips.length === 0;
 		if (clips.length === 0) return;
@@ -78,5 +105,12 @@ export class ClipPanel {
 		getElement("clipReversed").checked = this.studio.editing.isReversed;
 		getElement("clipReversed").indeterminate = !this.studio.editing.isReversed && clips.some((clip) => clip.reversed);
 		this.mix.show(shared(clips.map((clip) => clip.volume)), shared(clips.map((clip) => clip.pan)));
+		const sounds = clips.map((clip) => getSound(clip));
+		const get = (name) => shared(sounds.map((sound) => sound[name]));
+		this.shift.show(get("pitch"), get("stretch"), get("formants"));
+		getElement("clipBlend").checked = get("blend") === true;
+		getElement("clipBlend").indeterminate = get("blend") === null;
+		getElement("clipWindow").firstElementChild.textContent = get("window") === null ? "Varies" : capitalize(get("window"));
+		getElement("openDetection").disabled = clips.length > 1 || !this.view.getFiles(clips[0]).audio;
 	}
 }

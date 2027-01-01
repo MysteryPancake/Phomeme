@@ -6,6 +6,7 @@
 // tracks: { id, name, color, volume, pan, muted, solo, height }, from top to bottom. Those which were never resized have no height
 // clips: { id, group, track, start, offset, duration, volume, pan }, where the offset is how far into the recording it begins.
 // Linked timeline clips share a numeric link ID.
+// Clips can also have "stretch", "pitch", "formants", "blend" and "window", see getSound in Clips.js
 // Reversed clips also have "reversed", and play the same part of the recording backwards
 // sentences: see Sentences.js. Clips which belong to one also have its ID, as "sentence", and "parts"
 

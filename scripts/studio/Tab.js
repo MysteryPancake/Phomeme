@@ -38,13 +38,13 @@ export function createTab(state, name, handle = null) {
 
 // A recording or one of its files, open by itself. The files are the { kind: ID } it shows, and it knows nothing about any
 // others they're grouped with. It's edited as a session with a single clip which can't be changed, so playing, selecting and
-// undo all work the same. The state also has the transcript's tiers from the library, and changing them there changes them
-// everywhere. They're never changed in place and nor is anything else, so copying the state doesn't have to copy what's inside it
-export function createFileTab({ name, files, duration }, transcript) {
+// undo all work the same. The state also has the transcript's tiers and the audio's pitch detection from the library, and changing
+// them there changes them everywhere. They're never changed in place and nor is anything else, so copying the state doesn't have to copy what's inside it
+export function createFileTab({ name, files, duration }, transcript, audio) {
 	const state = createState();
 	placeSources(state, [{ name: name, files: files, duration: duration }], 0, 0);
 	const { tiers, importedTiers } = transcript || { tiers: [], importedTiers: [] };
-	Object.assign(state, { tiers: tiers, importedTiers: importedTiers });
+	Object.assign(state, { tiers: tiers, importedTiers: importedTiers, detection: audio ? audio.detection : [] });
 	return { ...createTab(state, name), session: createSession(state, (state) => ({ ...state })), files: files, markedTiers: tiers };
 }
 

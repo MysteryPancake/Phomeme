@@ -32,22 +32,34 @@ function findPolarity(samples) {
 	return sum < 0 ? -1 : 1;
 }
 
+function getStep(sampleRate) {
+	return Math.max(1, Math.floor(sampleRate / SEARCH_RATE));
+}
+
+function measure(samples, small, sampleRate) {
+	return { loudness: findLoudness(samples, sampleRate), smallLoudness: findLoudness(small, sampleRate / getStep(sampleRate)), polarity: findPolarity(small) };
+}
+
+// What has to be known about a whole recording before searching any part of it. This is much faster than searching
+export function measureVoice(samples, sampleRate) {
+	return measure(samples, lowPass(samples, CUTOFF / sampleRate, getStep(sampleRate)), sampleRate);
+}
+
 export class VoiceAudio {
-	constructor(samples, sampleRate) {
+	// If the samples are only part of a recording, the measurements are from measureVoice for all of it
+	constructor(samples, sampleRate, measurements = null) {
 		this.length = samples.length;
 		this.sampleRate = sampleRate;
-		this.loudness = findLoudness(samples, sampleRate);
 		this.offset = 0; // Where this part starts in the recording
 		this.smooth = lowPass(samples, CUTOFF / sampleRate);
 		// A copy with fewer samples, "step" is how many were skipped
-		this.step = Math.max(1, Math.floor(sampleRate / SEARCH_RATE));
+		this.step = getStep(sampleRate);
 		this.smallRate = sampleRate / this.step;
 		this.small = new Float32Array(Math.ceil(samples.length / this.step));
 		for (let i = 0; i < this.small.length; i++) {
 			this.small[i] = this.smooth[i * this.step];
 		}
-		this.smallLoudness = findLoudness(this.small, this.smallRate);
-		this.polarity = findPolarity(this.small);
+		Object.assign(this, measurements || measure(samples, this.small, sampleRate)); // loudness, smallLoudness and polarity
 	}
 
 	// Part of the recording. It keeps the volume and polarity of the whole, so short parts aren't misjudged

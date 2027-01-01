@@ -1,13 +1,13 @@
 // Where words and phonemes start and end on the timeline, for snapping to them
 
-import { clipEnd, fromRecordingTime } from "./Clips.js";
+import { clipEnd, fromRecordingTime, getSourceEnd } from "./Clips.js";
 import { findFirstLabel } from "./Transcripts.js";
 
 // The project's times for every label in some tiers. Normally only those inside the clip, but trimming and slipping can
 // also reach the ones it hides. Labels under the shortest length are left out
 export function getBoundaries(clip, tiers, includesHidden = false, shortest = 0) {
 	const first = includesHidden ? 0 : clip.offset;
-	const last = includesHidden ? Infinity : clip.offset + clip.duration;
+	const last = includesHidden ? Infinity : getSourceEnd(clip);
 	const times = [];
 	for (const { labels } of tiers) {
 		for (let i = findFirstLabel(labels, first); i < labels.length && labels[i].start <= last; i++) {

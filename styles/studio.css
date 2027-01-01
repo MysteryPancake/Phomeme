@@ -132,15 +132,27 @@ header {
 }
 
 /* As wide as the longest choice, so nothing moves when it changes */
-#snapSize {
+/* A button which opens a menu of choices */
+.dropdown {
 	align-items: center;
 	display: flex;
 	justify-content: space-between;
+	min-width: 0;
 	white-space: nowrap;
+}
+
+.dropdown > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#snapSize {
 	width: 128px;
 }
 
-#snapSize::after {
+.dropdown::after {
+	flex: none;
+	margin-left: 6px;
 	border: 4px solid transparent;
 	border-bottom-width: 0;
 	border-top-color: var(--dim);
@@ -570,7 +582,7 @@ header {
 	gap: 8px;
 }
 
-#clipTitle {
+#clipTitle, #detectionSettings .title {
 	font-weight: 600;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -968,7 +980,7 @@ dialog::backdrop {
 	margin: 10px 0 24px;
 }
 
-#inputDevice {
+#inputDevice, #playbackQuality {
 	justify-content: space-between;
 	justify-self: start;
 	max-width: 100%;
@@ -1564,6 +1576,28 @@ dialog::backdrop {
 	background-color: rgba(255, 255, 255, 0.12);
 }
 
+/* Between the waveform and the spectrogram */
+#spectrogramEdge {
+	cursor: ns-resize;
+	height: 7px;
+	left: 0;
+	position: absolute;
+	right: 0;
+	touch-action: none;
+}
+
+#spectrogramEdge::after {
+	background-color: var(--separator);
+	content: "";
+	display: block;
+	height: 3px;
+	margin-top: 2px;
+}
+
+#spectrogramEdge:hover::after, #spectrogramEdge:active::after {
+	background-color: var(--accent);
+}
+
 /* The hidden list still takes up its height, as that's what makes the tracks scroll */
 .noHeaders #headers {
 	overflow: hidden;
@@ -1832,6 +1866,40 @@ dialog::backdrop {
 
 .control.panning .time {
 	width: 40px;
+}
+
+#clipSettings .control .time {
+	width: 62px;
+}
+
+/* Two in each row */
+#clipSettings .shiftControls {
+	display: grid;
+	gap: 8px;
+	grid-template-columns: repeat(2, max-content);
+}
+
+/* Otherwise it looks the same as the pitch */
+#clipSettings .formants {
+	grid-column: 1 / -1;
+}
+
+#clipSettings .formants::after {
+	color: var(--dim);
+	content: "Formants";
+}
+
+#clipAdvanced summary {
+	color: var(--dim);
+	cursor: pointer;
+}
+
+#clipAdvanced .settings {
+	margin-top: 8px;
+}
+
+#detectionScope {
+	color: var(--dim);
 }
 
 .control .time:hover, .control .time:focus {

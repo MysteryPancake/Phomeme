@@ -1,6 +1,6 @@
 // The volume and panning controls, shared by tracks and clips. Each is a knob and a number, and its tooltip says which it is.
 // Drag the knob or the number up or down to change it. Double click the knob to reset it, or click the number to type
-import { LOUDEST, SILENT } from "./Clips.js";
+import { LONGEST_STRETCH, LOUDEST, SHORTEST_STRETCH, SILENT, WIDEST_FORMANTS, WIDEST_PITCH } from "./Clips.js";
 import { getDragSpeed, isCtrl, isFine } from "./Controls.js";
 import { addNumberEditing } from "./NumberEditing.js";
 
@@ -240,5 +240,57 @@ export class MixControls {
 	show(volume, pan) {
 		this.volume.show(volume);
 		this.pan.show(pan);
+	}
+}
+
+// Pitch is shown in semitones, and stretching as a percentage of the original length. Clips store both as ratios
+function toSemitones(ratio) {
+	return ratio === null ? null : Math.round(Math.log2(ratio) * 1200) / 100;
+}
+
+export function formatPitch(semitones) {
+	return `${semitones > 0 ? "+" : ""}${semitones} st`;
+}
+
+export function parsePitch(text) {
+	const clean = text.trim().toLowerCase().replace("\u2212", "-").replace(/\s*(st|semitones?)$/, "");
+	return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(clean) ? parseFloat(clean) : null;
+}
+
+// The knob is how far it is from 100%
+export function formatStretch(change) {
+	return `${parseFloat((100 + change).toFixed(1))}%`;
+}
+
+export function parseStretch(text) {
+	const clean = text.trim().replace(/\s*%$/, "");
+	return /^(\d+\.?\d*|\.\d+)$/.test(clean) ? parseFloat(clean) - 100 : null;
+}
+
+// Only clips have these. "change" gets the state, "pitch", "stretch" or "formants", and the new ratio
+export class ShiftControls {
+	constructor(project, change) {
+		const createSemitones = (label, name, widest) => {
+			const limit = 12 * Math.log2(widest);
+			return new Knob(project, {
+				label: label, low: -limit, high: limit, perPixel: 0.1, step: 1, fineStep: 0.01, wheelStep: 1,
+				format: formatPitch, parse: parsePitch, apply: (state, value) => change(state, name, Math.pow(2, value / 12))
+			});
+		};
+		this.pitch = createSemitones("Pitch", "pitch", WIDEST_PITCH);
+		this.formants = createSemitones("Formants", "formants", WIDEST_FORMANTS);
+		this.stretch = new Knob(project, {
+			label: "Stretch", low: (SHORTEST_STRETCH - 1) * 100, high: (LONGEST_STRETCH - 1) * 100, perPixel: 0.5, step: 1, fineStep: 0.1, wheelStep: 5,
+			format: formatStretch, parse: parseStretch, apply: (state, value) => change(state, "stretch", 1 + value / 100)
+		});
+		this.element = document.createElement("div");
+		this.element.className = "mixControls shiftControls";
+		this.element.append(this.pitch.element, this.stretch.element, this.formants.element);
+	}
+
+	show(pitch, stretch, formants) {
+		this.pitch.show(toSemitones(pitch));
+		this.formants.show(toSemitones(formants));
+		this.stretch.show(stretch === null ? null : Math.round((stretch - 1) * 1000) / 10);
 	}
 }

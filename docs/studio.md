@@ -10,6 +10,8 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 - Sliding the recording inside a clip, with the slip tool
 - Trimming a clip and moving the ones after it, with the ripple edit tool
 - Reversing clips, from the Clip panel, the menus or with Shift+R
+- Changing the pitch, length and formants of clips separately, from the Clip panel. Shift+dragging the edge of a clip stretches it, see "Pitch and stretching"
+- A spectrogram below the waveform in single view, with a line for the pitch of the voice. Waveforms have dots on its peaks. How they're found can be changed for any part of a recording
 - Selecting a range of time on one or more tracks, to cut, copy, delete or loop it. The whole project can loop too
 - Selecting the gap between two clips, and closing it
 - Ripple versions of delete, cut, paste, duplicate and trim, which move later clips to fill the space or make room
@@ -77,6 +79,13 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Peaks.js` | Summaries of audio which make waveforms fast to draw |
 | `DecodedAudio.js` | Decoding the audio a session needs, and forgetting it when there's too much |
 | `Engine.js` | Playback and clip scheduling for offline export |
+| `Shifter.js` | Makes the sound of clips whose pitch, length or formants were changed |
+| `PlaybackSettings.js` | The quality of playback, which the browser remembers |
+| `PitchLines.js` | The pitch of recordings, for the line on the spectrogram, and the dots on waveforms |
+| `Spectrogram.js`, `SpectrogramWorker.js` | Spectrograms of recordings. The second draws them in a worker, with `scripts/audio/Spectrum.js` |
+| `SpectrogramSplit.js` | How much of single view the spectrogram takes up, and whether it's shown |
+| `PitchDetection.js` | The pitch detection settings of recordings, and their part of the Clip panel |
+| `VoiceWorker.js`, `ShiftWorker.js` | Runs the PSOLA library in a worker, for the two above. The second is the worker |
 | `Metronome.js` | The metronome and its sounds |
 | `Recorder.js`, `RecorderWorklet.js` | Recording from a microphone. The second runs on the browser's audio thread |
 | `RecordingSettings.js` | The chosen microphone, which the browser remembers |
@@ -132,15 +141,16 @@ When adding something, put it in the part which owns the state it changes. `Stud
         nextId, bpm, beats, beatUnit,
         groups: [{ id, name, files: { audio, transcript, video }, duration }],
         tracks: [{ id, name, color, volume, pan, muted, solo, height }],
-        clips: [{ id, group, track, start, offset, duration, volume, pan, reversed, kind, link, sentence, parts }],
+        clips: [{ id, group, track, start, offset, duration, volume, pan, reversed, stretch, pitch, formants, blend, window, kind, link, sentence, parts }],
         sentences: [{ id, text, sources, settings, nextPart, words }]
     }
 
 - Times are in seconds, volumes in decibels (`SILENT` or lower is off, and `LOUDEST` is the highest), and `pan` is from -100 (left) to 100 (right). `offset` is where the clip begins in its recording. A clip's `start` can be negative
-- `bpm` is in quarter notes per minute, and `beats` and `beatUnit` are the time signature. The time signature only affects the grid. Clips stay on their bar and beat when the tempo changes, so change it with `setTempo` in `Clips.js`, which updates their `start`. Their lengths stay the same until there's stretching
+- `bpm` is in quarter notes per minute, and `beats` and `beatUnit` are the time signature. The time signature only affects the grid. Clips stay on their bar and beat when the tempo changes, so change it with `setTempo` in `Clips.js`, which updates their `start` and stretches them to match
 	- `view.followTempo` does the same to the zoom, scrolling, playhead, range and the timeline's length, so nothing moves on screen or in the overview. The length only changes if speeding up leaves a clip which wouldn't fit. It compares the state's tempo with `view.bpm`, so it also works for undo
 	- `engine.position` is converted to the current tempo, as playback only restarts once the tempo has been let go of. The tempo can't be changed while recording
 - `reversed` is left out unless it's true. A reversed clip plays the same part of its recording backwards, so `offset` is still the earliest time it uses, which is heard at the clip's end. Use `toRecordingTime` and `fromRecordingTime` in `Clips.js` to convert times instead of adding `offset`
+- `stretch` and `pitch` are ratios, and are left out unless they're changed. `duration` is how long the clip is on the timeline, so a stretched clip uses less or more of its recording than that. `getSourceEnd` is where that part ends
 - `height` is in pixels, and is left out until a track is resized by dragging its bottom edge. Rows can all be different, so use `getHeight`, `rowToY` and `yToRow` in `Clips.js` instead of multiplying. Short tracks hide their meter, then their volume and panning, and clips on them hide their labels
 - `color` is an index into `TRACK_COLORS`. The order of `tracks` is the order on screen
 - `sentence` and `parts` are only on clips which belong to a sentence, see "Sentences"
@@ -187,11 +197,46 @@ This follows the old editor. The Files panel is one list of everything which is 
 - The leading file is audio, then video, then transcript. It determines the duration. Dropping a transcript onto audio or choosing "Import transcript..." associates it with the recording. `getGroupProblem` checks kinds and lengths.
 - `fileGroups.apply` updates the clipboard and every session history using `followGroups`, and closes tabs whose grouping changed. File grouping isn't part of any session's undo, see "Undo for files".
 
+### Pitch and stretching
+Clips which change their pitch or length play sound made by the PSOLA library, see `psola.md`. All the others still play their recording untouched.
+
+- Only the part of a recording which is used is searched for its pitch, with a bit extra on each side, as the author asked. The results belong to the recording, so clips share them and nothing is searched twice. Making a clip longer only searches the new part
+- Formants work the same way. `blend`, called Smoothing, and `window` belong to clips too, but do nothing until something else is changed. They're left out while they have their usual value. `getSound` in `Clips.js` fills them in
+- The playback quality is the interpolation in Preferences > Audio, from `PlaybackSettings.js`. It affects every session, so the browser remembers it instead. Recordings which weren't changed don't need it, as they play at their own samples. Changing it makes the sounds again, and exports have their own
+- `library.shifter` makes the sounds one at a time in a worker, and remembers them. `Studio.update` tells it what the session needs. What other sessions and earlier edits used is forgotten past 256 MB
+- If something changes while playing, what's playing carries on until the new sound is ready. Clips are silent if playing starts before theirs is, then join in
+- Clips which carry straight on from each other with the same settings are made in one piece by `findRuns`. Otherwise splitting a clip would restart its grains, which could be heard as a click
+- Exporting waits for everything it needs, and keeps it until it's done
+- Shift+dragging an edge uses `stretchEdge`, and Shift can be pressed or let go of halfway. The ripple edit tool only trims. The Clip panel uses `stretchClips`, which keeps clips which touch together
+- Waveforms show the sound which was made, from `getWave` in `TimelineView.js`. Until it's ready, such as while dragging an edge, they show the recording stretched to fit. The overview always does, as it's too small to see the difference
+- Listening to alternatives for a sentence plays them unchanged
+- Videos play faster or slower to match
+
+### Peaks, pitch lines and detection
+- Clips have a dot on each detected peak, like the PSOLA test page, and no line. The author asked for this. They only appear once there's room, see `drawPeaks` in `TimelineView.js`. Clips whose sound was changed show the peaks of their new sound, which the worker sends back with it
+- The line is only on the spectrogram in single view, where `drawPitch` uses the same scale. It's hidden when zoomed out past 0.05 seconds per pixel, as it would scribble over itself. Hiding it also means a long recording isn't searched just by opening it
+- `view.showsPitch` is View > Pitch or P, which shows both. The browser remembers it
+- `library.pitchLines` only searches what's on screen, in pieces of up to 5 seconds so the sounds of clips don't wait long. It shares a worker with `library.shifter`, so neither searches what the other already did
+- How the pitch is found belongs to the recording, as `file.detection`. Like transcripts, it's only changed in single view, where it's in the tab's state and its undo, and `PitchDetection.js` shares it with everything else. It applies to the selected time, or all of it. "Pitch detection..." in the Clip panel opens the part which a clip uses
+- Changing one part only makes the sounds of clips which use that part again
+- Sessions save it with their files. Presets don't have it yet
+
+### Spectrogram
+- Single view has the waveform on top and a spectrogram below, like Adobe Audition. Drag between them to resize, or double click to reset. View > Spectrogram or Shift+D hides it. The browser remembers both
+- `spectrogramHeight` in `TimelineView.js` is its height in pixels, or 0 without one. Transcripts stay around the waveform, but their lines carry on through it
+- Every octave has the same room, from 50 Hz to 20 kHz. `view.spectrogramScale` is View > Spectrogram scale, also in the menu from right clicking it. It only changes the labels: cents have a line on every C, where A4 is 440 Hz, and hertz have 100 Hz, 1 kHz and 10 kHz. The author wanted cents by default, and didn't want an evenly spaced hertz display. The browser remembers it
+- All channels are mixed into one
+- `library.spectrogram` only makes what's on screen, in pieces of 256 columns. Each doubling of zoom has its own, and the nearest others are stretched until they're ready. When zoomed out, each column is the average of up to 4 places instead of everything in it, to keep it fast
+- Low notes are measured over 58 ms and high ones down to 7 ms, so low harmonics are smooth and "s" sounds are crisp. `Spectrum.js` blends 4 FFTs to do this, which looks nearly the same as a variable Q transform (1.3 dB apart on average) and is about 10 times faster. The author liked that look best
+- Others which were tried on Rosen: one FFT had chunky low notes and blurry high ones up close. Constant Q smeared low notes in time. A reassigned FFT made thin lines, but turned noise into squiggles. Resonators, from the Resonate algorithm, were fast up close but slow when zoomed out, as they go through every sample
+- It's only for looking at. Peaks are never found with it, see `docs/design.md`
+
 ### Exporting audio
 Choose File > Export audio... in a session. An active time selection is the default. The selection sets the start and end across all tracks. The whole session runs from zero to the last clip's end. Both follow playback volume, pan, mute and solo, without looping or the metronome.
 
 - Stereo keeps both sides of the mix. Mono (merged) averages the left and right channels after panning. Mono (left only) and Mono (right only) keep just the chosen side
-- The playback sample rate skips conversion. Choosing a different rate enables the same resampling methods as PSOLA, with 64-point sinc selected by default
+- The playback sample rate skips conversion. Choosing a different rate converts it with the chosen interpolation
+- Interpolation is separate from the playback quality, and starts at 64-point sinc. It's used for clips whose pitch, length or formants were changed, and for converting the sample rate. It's disabled if there's neither. Exporting makes the sounds of those clips again if it's different from playback
 - WAV offers the playback rate plus 44100, 48000 and 96000 Hz. 16-bit PCM clips peaks above full scale. 32-bit float preserves them
 - MP3 offers 44100 and 48000 Hz and constant bitrates from 128 to 320 kbps. The default is 192 kbps. The size is an estimate. MP3 adds encoder delay and padding, so use WAV for sample-exact cuts
 - Browsers with a save picker write blocks directly to the chosen file. Others collect the blocks for one download. Closing the window stops the export. Standard WAV files must fit the 32-bit RIFF size limit (about 4 GB)
@@ -359,7 +404,7 @@ A transcript is a list of tiers, like in Praat: `{ name, labels }`, where the la
 - Sessions save transcripts, unlike audio. A transcript in the library is the same one if it has the same name and was imported with the same timing. If only one of the two has changed timing since, the changes are used. If both have, the one already loaded is kept, and the status bar says so
 - `importedTiers` is the timing and text from before the user changed any, and always has the same number of labels. Sessions only save it if it's different. Right click a word or phoneme in single view and choose Reset to undo every change to its timing and text, everywhere. "Reset transcript" does this for all of them. `resetLabel` also resets the phonemes inside a word, and anything which would overlap
 - Single-view corrections are saved in sessions which use the transcript. Its tab has a dot until one is saved, and leaving the page gives a warning
-- Clips don't stretch to fit corrected timing yet, as there's no stretching. Only their labels move
+- Clips don't stretch to fit corrected timing yet. Only their labels move
 - Labels keep the symbols of the aligner which made them, except that Gentle's position endings are removed (`k_B` becomes `k`). Mixing converts them to shared symbols without changing the transcript
 - Silence is a gap, but WebMAUS also has its own label for it, `<p:>`, which is kept
 - Labels wrap around the waveform, so each word is one box with its sound inside. The first tier is along the top, the last along the bottom, and lines through the waveform join them. The author asked for this instead of separate rows underneath. Tiers between them aren't drawn, such as `KAN`. Text and lines only appear once there's room

@@ -2,12 +2,14 @@
 // There's one canvas the size of what's visible, and only the clips in view are drawn, so long projects stay fast
 
 import { getWordKey } from "../mixing/Corpus.js";
-import { clipEnd, findById, fromRecordingTime, getEnd, getHeight, removeExtension, rowToY, toRecordingTime, TRACK_COLORS, yToRow } from "./Clips.js";
+import { clipEnd, findById, fromRecordingTime, getEnd, getHeight, getSourceEnd, getStretch, removeExtension, rowToY, toRecordingTime, TRACK_COLORS, yToRow } from "./Clips.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { findSnapSize, formatBeats, getBand, getBar, getTicks } from "./Grid.js";
 import { findEdge, isLabelInside } from "./Labels.js";
+import { findRuns } from "./Shifter.js";
 import { getClipFiles, KINDS } from "./Recordings.js";
 import { Overview } from "./Overview.js";
+import { getScaleLines, toHeight } from "../audio/Spectrum.js";
 import { getTitle } from "./Sentences.js";
 import { findFirstLabel } from "./Transcripts.js";
 
@@ -23,6 +25,14 @@ const TRIM_WIDTH = 2;
 const TRIM_GAP = 3; // Pixels around them
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
 const GLIDE_TIME = 40; // Milliseconds to cover most of the distance
+const MOST_SAMPLES = 30; // For each pixel, before the dots on peaks would run together
+const LONGEST_PIXEL = 0.05; // Seconds in each pixel, before the pitch line would scribble over itself
+const DOT_SIZE = 3; // Pixels from the middle to the edge
+const SMALLEST_WAVE = 80; // Pixels, beside the spectrogram
+const SMALLEST_SPECTROGRAM = 40;
+const SCALE_GAP = 24; // The least room between lines on the spectrogram
+const LABEL_ROOM = 16; // The height of their labels, above each line
+const LONGEST_PERIOD = 1.7; // How many periods apart two peaks can be before the pitch line breaks
 const EMPTY_LENGTH = 30; // Seconds shown before there are any clips
 const SMALLEST_ZOOM = 0.1 / 44100; // Seconds per pixel
 const FONT = "11px \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif";
@@ -76,12 +86,16 @@ export class TimelineView {
 		Object.assign(this, createViewState());
 		this.project = project;
 		this.library = library;
-		for (const id of ["scroller", "lanes", "ruler", "lanesColumn"]) {
+		for (const id of ["scroller", "lanes", "ruler", "lanesColumn", "spectrogramEdge"]) {
 			this[id] = document.getElementById(id);
 		}
 		this.followsPlayhead = true; // Whether the view ever moves by itself to keep the playhead in it
 		this.scrollsContinuously = false; // The option, which only matters while playing or recording
 		this.showsBeats = false; // If the grid counts bars and beats instead of time
+		this.showsPitch = true; // If waveforms have dots on the peaks of the voice, and the spectrogram has a line for its pitch
+		this.showsSpectrogram = true; // Only in single view
+		this.spectrogramScale = "cents"; // Or "hertz", which only changes the labels
+		this.spectrogramShare = 0.5; // How much of the height it takes up
 		this.snapId = "lines"; // What was chosen from SNAPS in Grid.js
 		this.isSingle = false; // If it's showing one whole recording, which fills the height, instead of a session
 		this.isCentring = false; // If it's happening now. Scrolling away pauses it
@@ -94,6 +108,7 @@ export class TimelineView {
 		this.textWidths = new Map(); // Measuring text is slow, and labels repeat
 		this.fittedText = new Map(); // The same for titles which are too long
 		this.titles = new WeakMap(); // What clips say, by the tiers it's from
+		this.runs = new Map(); // The clips which were stretched or had their pitch changed, from findRuns
 		this.recording = null; // The clip being recorded, which isn't in the project yet: { clip, name, sampleRate, peaks }
 		this.overview = new Overview(document.getElementById("overview"), 0, (start, length, keepEnd) => {
 			const zoom = this.limitZoom(length / this.width);
@@ -293,7 +308,7 @@ export class TimelineView {
 		if (!file || !file.tiers || file.tiers.length === 0) return "";
 		if (!this.titles.has(file.tiers)) this.titles.set(file.tiers, new Map());
 		const titles = this.titles.get(file.tiers);
-		const [from, to] = [clip.offset, clip.offset + clip.duration];
+		const [from, to] = [clip.offset, getSourceEnd(clip)];
 		const key = `${from} ${to}`;
 		if (!titles.has(key)) {
 			if (titles.size > 1000) titles.clear();
@@ -346,7 +361,7 @@ export class TimelineView {
 	getShownTiers(clip, row) {
 		const { tracks } = this.project.state;
 		const top = rowToY(tracks, row) - this.scroller.scrollTop + this.nameHeight;
-		return this.getTierRows(this.getTiers(clip), top, getHeight(tracks[row]) - LANE_GAP - this.nameHeight, !this.getFiles(clip).audio);
+		return this.getTierRows(this.getTiers(clip), top, getHeight(tracks[row]) - LANE_GAP - this.nameHeight - this.spectrogramHeight, !this.getFiles(clip).audio);
 	}
 
 	// Where to put a text box over a label, in pixels. Short labels get enough room to type in, and it never leaves the window.
@@ -383,7 +398,7 @@ export class TimelineView {
 		const time = toRecordingTime(found.clip, this.toTime(x));
 		const rows = found.tier ? [found.tier] : found.shown;
 		const edges = rows.filter(({ lineTop }) => y >= lineTop).map(({ labels }) => findEdge(labels, time, BOUNDARY_REACH * this.zoom, SMALLEST_LABEL * this.zoom))
-			.filter((edge) => edge && edge.time >= found.clip.offset && edge.time <= found.clip.offset + found.clip.duration);
+			.filter((edge) => edge && edge.time >= found.clip.offset && edge.time <= getSourceEnd(found.clip));
 		if (edges.length === 0) return null;
 		const closest = edges.reduce((best, edge) => edge.distance < best.distance ? edge : best);
 		return closest;
@@ -548,11 +563,19 @@ export class TimelineView {
 		if (this.countsBeats) this.drawBands(context, width, height);
 		this.drawGrid(context, ticks, width, height);
 		const lanes = new Map(state.tracks.map((track, i) => [track.id, { track: track, y: rowToY(state.tracks, i) - top, height: getHeight(track) - LANE_GAP }]));
+		this.runs = findRuns(state);
+		this.library.pitchLines.begin();
+		this.library.spectrogram.begin();
+		const { spectrogramHeight } = this;
+		this.spectrogramEdge.hidden = spectrogramHeight === 0;
+		this.spectrogramEdge.style.bottom = `${spectrogramHeight - 3}px`;
 		for (const clip of this.getClips()) {
 			const lane = lanes.get(clip.track);
 			if (lane.y > height || lane.y + lane.height < 0) continue;
 			this.drawClip(context, clip, lane);
 		}
+		this.library.pitchLines.search();
+		this.library.spectrogram.search();
 		this.drawSentences(context, lanes);
 		if (this.gap) {
 			context.fillStyle = "rgba(255, 255, 255, 0.4)";
@@ -786,14 +809,20 @@ export class TimelineView {
 		context.globalAlpha = 1;
 	}
 
-	// A waveform, a transcript, or both together
-	drawRow(context, clip, { audio, transcript }, left, right, top, height, color) {
+	// A waveform, a transcript, or both together. In single view there's also a spectrogram below them
+	drawRow(context, clip, { audio, transcript }, left, right, top, fullHeight, color) {
+		const { spectrogramHeight } = this;
+		const height = fullHeight - spectrogramHeight;
 		const rows = transcript ? this.getTierRows(this.getTiers(clip), top, height, !audio)
 			.map((row) => ({ ...row, labels: this.getLabels(clip, row.labels, left, right) })) : [];
 		this.drawLabelBoxes(context, rows, top, height);
 		const margin = rows.length > 0 ? TIER_HEIGHT : 0; // On both sides, to keep it in the middle
-		if (audio && !this.getAudio(clip).isMissing) this.drawWave(context, clip, clip.volume, color, left, right, top + margin, height - margin * 2);
-		this.drawLabels(context, rows, top, height);
+		if (audio && !this.getAudio(clip).isMissing) {
+			this.drawWave(context, clip, clip.volume, color, left, right, top + margin, height - margin * 2);
+			if (this.showsPitch && clip.id !== null) this.drawPeaks(context, clip, this.library.get(audio), left, right, top + margin, height - margin * 2);
+		}
+		if (spectrogramHeight > 0) this.drawSpectrogram(context, clip, this.library.get(audio), color, left, right, top + height, spectrogramHeight);
+		this.drawLabels(context, rows, top, height, top + fullHeight);
 	}
 
 	// The labels in view, as { from, to, label } in pixels. When zoomed out, those which would share a pixel are skipped.
@@ -834,7 +863,7 @@ export class TimelineView {
 	}
 
 	// This part goes in front. Text is only drawn where it fits, and lines where they wouldn't hide the waveform
-	drawLabels(context, rows, top, height) {
+	drawLabels(context, rows, top, height, bottom) {
 		const lines = new Map(); // From pixels to { strength, lineTop }, as words and phonemes share some
 		for (const { labels, y, height: rowHeight, lineTop } of rows) {
 			for (const { from, to, label, startsHere, endsHere } of labels) {
@@ -853,26 +882,44 @@ export class TimelineView {
 		}
 		for (const [x, { strength, lineTop }] of lines) {
 			context.fillStyle = `rgba(255, 255, 255, ${strength})`;
-			context.fillRect(x, lineTop, 1, top + height - lineTop);
+			context.fillRect(x, lineTop, 1, bottom - lineTop); // They carry on through the spectrogram
 		}
 	}
 
-	drawWave(context, clip, volume, color, left, right, top, height) {
+	// What to draw for a clip's sound, as { buffer, peaks, rate, isBackwards, marks, toSample(time), toTime(sample) }. The times are the project's,
+	// and the rate is how many samples there are for each second of it. Clips which were stretched or had their pitch changed show
+	// the sound which was made for them, and its marks are the samples with a peak of the voice. Until that's ready, it's their recording stretched to fit
+	getWave(clip) {
+		const run = this.runs.get(clip.id);
+		const sound = run && this.library.shifter.find(run);
+		if (sound) {
+			const { sampleRate } = sound;
+			// It's already backwards if it should be
+			return { buffer: sound, peaks: this.library.shifter.getPeaks(sound), rate: sampleRate, isBackwards: false, marks: this.library.shifter.getMarks(sound),
+				toSample: (time) => (time - run.at) * sampleRate, toTime: (sample) => run.at + sample / sampleRate };
+		}
 		const { buffer, sampleRate, peaks } = this.getAudio(clip);
+		return { buffer: buffer, peaks: peaks, rate: sampleRate / getStretch(clip), isBackwards: Boolean(clip.reversed),
+			toSample: (time) => toRecordingTime(clip, time) * sampleRate, toTime: (sample) => fromRecordingTime(clip, sample / sampleRate) };
+	}
+
+	drawWave(context, clip, volume, color, left, right, top, height) {
+		const wave = this.getWave(clip);
+		const { buffer, peaks, isBackwards } = wave;
 		const middle = top + height / 2;
 		const size = height / 2 * gainFromDecibels(volume);
-		const perPixel = this.zoom * sampleRate;
+		const perPixel = this.zoom * wave.rate;
 		const limit = (value) => Math.max(-height / 2, Math.min(height / 2, value * size));
 		// Which sample is at x
-		const toSample = (x) => toRecordingTime(clip, this.toTime(x)) * sampleRate;
-		const [from, to] = clip.reversed ? [right, left] : [left, right];
+		const toSample = (x) => wave.toSample(this.toTime(x));
+		const [from, to] = isBackwards ? [right, left] : [left, right];
 		if (perPixel < 2 && buffer) {
 			const samples = buffer.getChannelData(0);
 			context.strokeStyle = color;
 			context.beginPath();
-			const shift = clip.reversed ? 1 : 0; // Played backwards, a sample starts where it used to end
+			const shift = isBackwards ? 1 : 0; // Played backwards, a sample starts where it used to end
 			for (let i = Math.max(0, Math.floor(toSample(from)) - shift); i <= Math.min(samples.length - 1, Math.ceil(toSample(to))); i++) {
-				const x = this.toX(fromRecordingTime(clip, (i + shift) / sampleRate));
+				const x = this.toX(wave.toTime(i + shift));
 				context.lineTo(Math.max(left, Math.min(right, x)), middle - limit(samples[i]));
 			}
 			context.stroke();
@@ -881,9 +928,80 @@ export class TimelineView {
 		context.fillStyle = color;
 		const first = Math.floor(left);
 		for (let x = first; x < right; x++) {
-			peaks.read(toSample(clip.reversed ? x + 1 : x), toSample(clip.reversed ? x : x + 1));
+			peaks.read(toSample(isBackwards ? x + 1 : x), toSample(isBackwards ? x : x + 1));
 			const high = limit(peaks.high);
 			context.fillRect(x, middle - high - 0.5, 1, high - limit(peaks.low) + 1);
+		}
+	}
+
+	// A dot on each peak of the voice, once there's room to tell them apart. Clips which were stretched or shifted have the peaks of their new sound
+	drawPeaks(context, clip, file, left, right, top, height) {
+		const wave = this.getWave(clip);
+		if (!wave.buffer || this.zoom * wave.rate > MOST_SAMPLES) return;
+		const [start, end] = [left, right].map((x) => toRecordingTime(clip, this.toTime(x))).sort((a, b) => a - b);
+		const positions = wave.marks || this.library.pitchLines.find(file, start, end).flatMap(({ times }) => times.map((time) => time * wave.buffer.sampleRate));
+		const samples = wave.buffer.getChannelData(0);
+		const size = height / 2 * gainFromDecibels(clip.volume);
+		context.fillStyle = "#ffffff";
+		for (const position of positions) {
+			const x = this.toX(wave.toTime(position));
+			if (x < left || x > right) continue;
+			const value = Math.max(-height / 2, Math.min(height / 2, (samples[Math.round(position)] || 0) * size));
+			context.beginPath();
+			context.arc(x, top + height / 2 - value, DOT_SIZE, 0, Math.PI * 2);
+			context.fill();
+		}
+	}
+
+	// How much of single view is for the spectrogram, in pixels
+	get spectrogramHeight() {
+		const height = this.scroller.clientHeight;
+		const [clip] = this.project.state.clips;
+		if (!this.isSingle || !this.showsSpectrogram || !clip || !this.getFiles(clip).audio || this.getAudio(clip).isMissing || height < SMALLEST_WAVE + SMALLEST_SPECTROGRAM) return 0;
+		return Math.round(Math.max(SMALLEST_SPECTROGRAM, Math.min(height - SMALLEST_WAVE, height * this.spectrogramShare)));
+	}
+
+	drawSpectrogram(context, clip, file, color, left, right, top, height) {
+		const [start, end] = [left, right].map((x) => toRecordingTime(clip, this.toTime(x)));
+		context.save();
+		context.beginPath();
+		context.rect(left, top, right - left, height);
+		context.clip();
+		context.fillStyle = "#000000";
+		context.fillRect(left, top, right - left, height);
+		if (end > start) this.library.spectrogram.draw(context, file, start, end, (time) => this.toX(fromRecordingTime(clip, time)), top, height);
+		const toY = (frequency) => top + height * (1 - toHeight(frequency));
+		for (const { frequency, label } of getScaleLines(this.spectrogramScale, SCALE_GAP / height)) {
+			const y = Math.round(toY(frequency));
+			context.fillStyle = "rgba(255, 255, 255, 0.18)";
+			context.fillRect(left, y, right - left, 1);
+			if (y - top < LABEL_ROOM) continue;
+			context.lineJoin = "round";
+			context.strokeStyle = "rgba(0, 0, 0, 0.8)";
+			context.lineWidth = 3;
+			context.strokeText(label, left + 5, y - 8);
+			context.fillStyle = "#ffffff";
+			context.fillText(label, left + 5, y - 8);
+		}
+		if (this.showsPitch && this.zoom <= LONGEST_PIXEL) this.drawPitch(context, clip, file, color, start, end, toY);
+		context.restore();
+	}
+
+	// It's on the same scale as the spectrogram, so it follows the lowest harmonic of the voice
+	drawPitch(context, clip, file, color, start, end, toY) {
+		const path = new Path2D();
+		for (const { times, pitches } of this.library.pitchLines.find(file, start, end)) {
+			for (let i = 0; i < times.length; i++) {
+				// Peaks further apart than their pitch have noise or silence between them
+				const carriesOn = i > 0 && times[i] - times[i - 1] < LONGEST_PERIOD / pitches[i];
+				path[carriesOn ? "lineTo" : "moveTo"](this.toX(fromRecordingTime(clip, times[i])), toY(pitches[i]));
+			}
+		}
+		context.lineJoin = "round";
+		for (const [style, width] of [["rgba(0, 0, 0, 0.8)", 5], [color, 2]]) {
+			context.strokeStyle = style;
+			context.lineWidth = width;
+			context.stroke(path);
 		}
 	}
 
@@ -893,7 +1011,7 @@ export class TimelineView {
 		if (audio) return null;
 		const words = transcript && this.getTiers(clip)[0];
 		if (!words) return [];
-		return words.labels.filter((label) => label.end > clip.offset && label.start < clip.offset + clip.duration)
+		return words.labels.filter((label) => label.end > clip.offset && label.start < getSourceEnd(clip))
 			.map((label) => [label.start, label.end].map((time) => Math.max(clip.start, Math.min(clipEnd(clip), fromRecordingTime(clip, time)))).sort((a, b) => a - b))
 			.map(([start, end]) => ({ start, end }));
 	}

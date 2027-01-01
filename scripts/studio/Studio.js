@@ -22,6 +22,8 @@ import { Metronome } from "./Metronome.js";
 import { Mixing } from "./Mixing.js";
 import { MissingSearch } from "./MissingSearch.js";
 import { addCloseButton, getElement, isTyping } from "./Page.js";
+import { PlaybackSettings } from "./PlaybackSettings.js";
+import { PitchDetection } from "./PitchDetection.js";
 import { Playback } from "./Playback.js";
 import { Preferences } from "./Preferences.js";
 import { PresetFiles } from "./PresetFiles.js";
@@ -37,6 +39,7 @@ import { TimelineInput } from "./TimelineInput.js";
 import { TimelineView } from "./TimelineView.js";
 import { Timing } from "./Timing.js";
 import { TrackHeaders } from "./TrackHeaders.js";
+import { SpectrogramSplit } from "./SpectrogramSplit.js";
 import { TrackList } from "./TrackList.js";
 import { VideoPanel } from "./VideoPanel.js";
 
@@ -64,12 +67,16 @@ class Studio {
 			video: { title: "Video", element: getElement("videoPanel"), side: "right" },
 			timeline: { title: "Timeline", element: getElement("timeline") }
 		}, "timeline", DEFAULT_LAYOUT, "phomeme-layout");
-		this.docking.onReset = () => this.trackList.reset();
+		this.docking.onReset = () => {
+			this.trackList.reset();
+			this.spectrogramSplit.reset();
+		};
 		this.shortcuts = new Shortcuts(window.localStorage, "phomeme-shortcuts");
 		watchMouseKeys(this.shortcuts, readKeys);
 		this.shortcuts.onChange(() => this.updateTooltips());
 		this.recordingSettings = new RecordingSettings(window.localStorage, "phomeme-recording");
-		this.preferences = new Preferences(getElement("preferences"), this.shortcuts, this.recordingSettings);
+		this.playbackSettings = new PlaybackSettings(window.localStorage, "phomeme-playback");
+		this.preferences = new Preferences(getElement("preferences"), this.shortcuts, this.recordingSettings, this.playbackSettings);
 		this.answer = () => {}; // Answers the question being asked, see ask
 
 		// The session, and what shows and plays it. Switching tabs changes the session inside these
@@ -79,6 +86,22 @@ class Studio {
 		this.library = new Library(this.context);
 		this.view = new TimelineView(this.project, this.library); // Before the engine, which needs the range after a tempo change
 		this.engine = new Engine(this.context, this.project, this.library);
+		this.library.shifter.onReady = () => {
+			this.engine.update();
+			this.view.queueDraw(); // Waveforms show the new sound
+		};
+		this.library.pitchLines.onReady = () => this.view.queueDraw();
+		this.library.spectrogram.onReady = () => this.view.queueDraw();
+		this.library.pitchLines.onProblem = (file, problem) => this.setStatus(`Couldn't find the pitch of ${file.name}: ${problem}`, true);
+		this.library.shifter.onProblem = (file, problem) => this.setStatus(`Couldn't change ${file.name}: ${problem}`, true);
+		this.library.shifter.interpolation = this.playbackSettings.interpolation;
+		this.playbackSettings.onChange = () => {
+			this.library.shifter.interpolation = this.playbackSettings.interpolation;
+			this.preferences.showPlayback();
+			this.library.shifter.update(this.project.state);
+			this.engine.update();
+			this.view.queueDraw();
+		};
 		this.metronome = new Metronome(this.context, this.engine.output, this.project, window.localStorage, "phomeme-metronome");
 		this.engine.metronome = this.metronome;
 		this.headers = this.createHeaders();
@@ -88,9 +111,11 @@ class Studio {
 		// Everything else. They only use each other once something happens, apart from the tabs
 		this.tabs = new Tabs(this, first);
 		this.trackList = new TrackList(this);
+		this.spectrogramSplit = new SpectrogramSplit(this);
 		this.playback = new Playback(this);
 		this.recording = new Recording(this);
 		this.editing = new ClipEditing(this);
+		this.pitch = new PitchDetection(this);
 		this.clipPanel = new ClipPanel(this);
 		this.videoPanel = new VideoPanel(this, getElement("videoPanel"));
 		this.grid = new GridOptions(this);
@@ -167,7 +192,10 @@ class Studio {
 	// Shows the session again after anything changes
 	update() {
 		const state = this.project.state;
-		if (this.tabs.isFile) this.timing.share();
+		if (this.tabs.isFile) {
+			this.timing.share();
+			this.pitch.share();
+		}
 		// Undo can remove things which are selected
 		this.view.selection = linkedIds(state, new Set(this.selected.map((clip) => clip.id)));
 		if (!findById(state.tracks, this.view.activeTrack)) this.view.activeTrack = state.tracks.length > 0 ? state.tracks[0].id : null;
@@ -179,6 +207,7 @@ class Studio {
 		this.headers.update(this.view.blankRow === null ? this.view.activeTrack : null);
 		this.files.addUsed();
 		this.decoded.update();
+		if (!this.project.isChanging) this.library.shifter.update(state);
 		this.files.list.update();
 		this.clipPanel.update();
 		this.mixing.panel.update();
@@ -301,6 +330,7 @@ class Studio {
 	setRange(range) {
 		this.view.range = range;
 		this.mixing.panel.update(); // A range can select part of a sentence
+		this.pitch.update(); // Or part of a recording
 		this.view.queueDraw();
 	}
 
