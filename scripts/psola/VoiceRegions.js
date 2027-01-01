@@ -13,9 +13,13 @@ export const PADDING = 0.1;
 // Seconds. A shorter piece might only have one peak, which has no pitch, so some of what's beside it is searched again too
 const SHORTEST = 0.1;
 
+// Seconds to add at once to what was already searched. Dragging the edge of a clip needs slightly more each time, and
+// tiny pieces have too little sound to agree on which bump of each period is the peak
+const GROWTH = 0.5;
+
 // Which samples are needed to render some of a recording, as { first, last }
 export function getNeeded(start, end, length, sampleRate) {
-	const reach = Math.ceil((PADDING + MARGIN) * sampleRate);
+	const reach = Math.ceil((PADDING + GROWTH + SHORTEST + MARGIN) * sampleRate);
 	return { first: Math.max(0, start - reach), last: Math.min(length, end + reach) };
 }
 
@@ -49,13 +53,16 @@ export class VoiceRegions {
 		return renderMarks(channels.map(crop), marks, { ...settings, start: start - from, end: end - from });
 	}
 
-	// The pitch at every peak between two samples, as { times, pitches } in seconds and Hz. The channels are the same as for rendering
+	// The pitch at every peak between two samples, as { times, pitches } in seconds and Hz. The channels are the same as for rendering.
+	// It looks further on both sides, as a short piece might only have one peak, which has no pitch without those beside it
 	findPitch(channels, first, { start, end, detection = [] }) {
+		const padding = Math.ceil(PADDING * this.sampleRate);
 		const mono = prepareMono(channels, this.offset).samples;
 		const times = [];
 		const pitches = [];
-		for (const chain of this.findChains(mono, first, start, end, detection)) {
+		for (const chain of this.findChains(mono, first, Math.max(0, start - padding), Math.min(this.length, end + padding), detection)) {
 			chain.forEach((peak, i) => {
+				if (peak < start || peak >= end) return;
 				const [before, after] = [Math.max(0, i - 1), Math.min(chain.length - 1, i + 1)];
 				times.push(peak / this.sampleRate);
 				pitches.push((after - before) * this.sampleRate / (chain[after] - chain[before]));
@@ -88,8 +95,9 @@ export class VoiceRegions {
 			position = end;
 		}
 		if (position < to) missing.push({ start: position, end: to });
-		for (let { start, end } of missing) {
-			const shortest = SHORTEST * this.sampleRate;
+		const shortest = SHORTEST * this.sampleRate;
+		for (const gap of missing) {
+			let { start, end } = this.grow(gap, searched);
 			if (end - start < shortest) {
 				[start, end] = [Math.max(from, Math.floor(start - shortest)), Math.min(to, Math.ceil(end + shortest))];
 				searched = cutOut(searched, start, end);
@@ -102,6 +110,21 @@ export class VoiceRegions {
 		}
 		const found = searched.find((part) => part.start <= from && part.end >= to);
 		return found ? found.chains : [];
+	}
+
+	// Makes a missing piece longer if it's beside something which was searched, without reaching the next one
+	grow({ start, end }, searched) {
+		const growth = Math.ceil(GROWTH * this.sampleRate);
+		const shortest = SHORTEST * this.sampleRate;
+		const before = Math.max(0, ...searched.filter((part) => part.end <= start).map((part) => part.end));
+		const after = Math.min(this.length, ...searched.filter((part) => part.start >= end).map((part) => part.start));
+		const isAfter = searched.some((part) => part.end === start);
+		const isBefore = searched.some((part) => part.start === end);
+		const grown = { start: isBefore ? Math.max(before, Math.min(start, end - growth)) : start, end: isAfter ? Math.min(after, Math.max(end, start + growth)) : end };
+		// Don't leave a tiny piece for next time
+		if (isBefore && grown.start - before < shortest) grown.start = before;
+		if (isAfter && after - grown.end < shortest) grown.end = after;
+		return grown;
 	}
 
 	detect(mono, first, start, end, settings) {

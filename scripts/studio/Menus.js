@@ -163,7 +163,7 @@ export class Menus {
 			this.studio.getItem("spectrogram"),
 			this.studio.spectrogramSplit.getScaleItem(),
 			this.studio.getItem("followPlayhead"),
-			this.studio.getItem("continuousScrolling")
+			this.studio.playback.getBehaviorItem()
 		];
 	}
 

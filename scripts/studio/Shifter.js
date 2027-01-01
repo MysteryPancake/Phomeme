@@ -1,7 +1,8 @@
 // Makes the sound of clips whose pitch or length was changed, in a worker. Each is made before it's played, and remembered.
 // Only the parts of a recording which clips use are searched for their pitch, see VoiceRegions.js
 
-import { clipEnd, getSound, getSourceEnd, isShifted } from "./Clips.js";
+import { clipEnd, getSound, getSourceEnd, getStretch, isShifted } from "./Clips.js";
+import { findEdges, findFades, getReach } from "./Crossfades.js";
 import { Peaks } from "./Peaks.js";
 import { renderDefaults } from "../psola/Psola.js";
 import { getDetection } from "./VoiceWorker.js";
@@ -10,21 +11,27 @@ const LIMIT = 256 * 1024 * 1024; // Bytes of sound to remember, besides what the
 const TOUCHING = 1e-6; // Seconds
 
 // Clips which carry straight on from each other are made as one piece, so splitting a clip can't be heard. Returns a Map of clip IDs to
-// { audio, start, end, isReversed, at }, and everything from getSound in Clips.js. The start and end are in the recording, and "at" is when it begins in the project
+// { audio, start, end, isReversed, at }, and everything from getSound in Clips.js. The start and end are in the recording, and "at" is when it begins in the project.
+// Runs are slightly longer than their clips where a sentence joins them to something else, see Crossfades.js
 export function findRuns(state) {
 	const runs = new Map();
 	const groups = new Map(state.groups.map((group) => [group.id, group.files.audio]));
 	const last = new Map(); // The last run on each track with the same recording and settings
 	const shifted = state.clips.filter((clip) => isShifted(clip) && groups.get(clip.group) && (!clip.kind || clip.kind === "audio"));
+	if (shifted.length === 0) return runs;
+	const edges = findEdges(findFades(state));
 	for (const clip of shifted.sort((a, b) => a.start - b.start)) {
 		const details = { audio: groups.get(clip.group), ...getSound(clip), isReversed: Boolean(clip.reversed) };
 		const key = JSON.stringify([clip.track, details]);
 		const [start, end] = [clip.offset, getSourceEnd(clip)];
 		const before = last.get(key);
-		const isTouching = before && Math.abs(before.until - clip.start) < TOUCHING && Math.abs(clip.reversed ? before.run.start - end : before.run.end - start) < TOUCHING;
-		const run = isTouching ? before.run : { ...details, start: start, end: end, at: clip.start };
-		if (isTouching) Object.assign(run, clip.reversed ? { start: start } : { end: end });
-		last.set(key, { run: run, until: clipEnd(clip) });
+		const isTouching = before && Math.abs(before.until - clip.start) < TOUCHING && Math.abs(clip.reversed ? before.start - end : before.end - start) < TOUCHING;
+		const reach = getReach(clip, edges);
+		const [earlier, later] = [clip.start - reach.start, reach.end - clipEnd(clip)].map((extra) => extra / getStretch(clip));
+		const whole = clip.reversed ? { start: start - later, end: end + earlier } : { start: start - earlier, end: end + later };
+		const run = isTouching ? before.run : { ...details, ...whole, at: reach.start };
+		if (isTouching) Object.assign(run, clip.reversed ? { start: whole.start } : { end: whole.end });
+		last.set(key, { run: run, until: clipEnd(clip), start: start, end: end });
 		runs.set(clip.id, run);
 	}
 	return runs;
@@ -36,14 +43,16 @@ export class Shifter {
 		this.library = library;
 		this.voices = voices;
 		this.limit = limit;
+		this.onMade = () => {}; // Called after each sound
 		this.onReady = () => {}; // Called once everything waiting has been made
 		this.onProblem = () => {}; // Gets the audio file and why it couldn't be
 		this.made = new Map(); // Finished sounds by key, or null if they failed. Those used longest ago are first
 		this.marks = new WeakMap(); // Which samples of finished sounds have a peak of the voice
 		this.peaks = new WeakMap(); // Summaries of finished sounds for drawing, made once they're needed
 		this.interpolation = renderDefaults.interpolation; // For playing. Exports have their own
-		this.queue = new Map(); // { file, run, interpolation, isKept }, by key. Anything an export needs is kept, even if the session changes
+		this.queue = new Map(); // { file, run, place, interpolation, isKept }, by key. The place is its position out of every run. Anything an export needs is kept, even if the session changes
 		this.current = null; // The key being made
+		this.lastPlace = -1; // Of the last one to be started
 		this.exporting = new Map(); // States which are being prepared to their interpolation, so their sounds aren't forgotten before they're used
 		this.waiting = []; // What to call after each one
 	}
@@ -62,6 +71,11 @@ export class Shifter {
 		return this.made.get(this.getKey(run, interpolation)) || null;
 	}
 
+	// If a key is waiting or being made
+	isComing(key) {
+		return key === this.current || this.queue.has(key);
+	}
+
 	getMarks(sound) {
 		return this.marks.get(sound);
 	}
@@ -76,10 +90,10 @@ export class Shifter {
 	// The runs which can still be made, by key
 	getMissing(state, interpolation = this.interpolation) {
 		const missing = new Map();
-		for (const run of new Set(findRuns(state).values())) {
+		[...new Set(findRuns(state).values())].forEach((run, i) => {
 			const key = this.getKey(run, interpolation);
-			if (key !== null && !this.made.has(key)) missing.set(key, { file: this.library.get(run.audio), run: run, interpolation: interpolation });
-		}
+			if (key !== null && !this.made.has(key)) missing.set(key, { file: this.library.get(run.audio), run: run, place: i, interpolation: interpolation });
+		});
 		return missing;
 	}
 
@@ -91,7 +105,7 @@ export class Shifter {
 		return [...findRuns(state).values()].filter((run) => this.find(run)).length;
 	}
 
-	// Call this after anything changes. What's no longer needed isn't made
+	// Call this after anything changes. What's no longer needed isn't made, so while dragging it skips to the latest
 	update(state) {
 		const missing = this.getMissing(state);
 		for (const [key, { isKept }] of this.queue) {
@@ -137,7 +151,10 @@ export class Shifter {
 
 	next() {
 		if (this.current !== null || this.queue.size === 0) return;
-		const [[key, { file, run, interpolation }]] = this.queue;
+		// Takes turns. Dragging replaces the whole queue again and again, so the first of several clips would always be next
+		const waiting = [...this.queue];
+		const [key, { file, run, place, interpolation }] = waiting.find(([, job]) => job.place > this.lastPlace) || waiting[0];
+		this.lastPlace = place;
 		this.queue.delete(key);
 		const { buffer } = file;
 		if (!buffer) { // It was unloaded while this was waiting
@@ -157,6 +174,7 @@ export class Shifter {
 		this.made.set(key, sound);
 		this.current = null;
 		if (problem) this.onProblem(file, problem);
+		this.onMade();
 		for (const resolve of this.waiting.splice(0)) resolve();
 		this.next();
 		if (this.current === null) this.onReady();

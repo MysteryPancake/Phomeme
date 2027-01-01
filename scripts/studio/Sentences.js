@@ -4,6 +4,7 @@
 //
 // sentences: { id, text, sources, settings, nextPart, words }. The sources are which transcripts it can use, from getTranscriptKey in
 //     Library.js, or null for all of them
+//     The settings are from Search.js, and "fade" is how many seconds its clips fade into each other for. That's left out until it's changed
 // words: { text, key, pause, say, settings, parts }. The settings are only those which are different from the sentence's. "say" is the
 //     phonemes typed by the user, or null to look them up
 // parts: { id, type, key, said, group, start, end, joins, isLocked }, which are whole words or single phonemes. The times are in the
@@ -22,6 +23,9 @@ import { DEFAULTS, describeRuns, findAlternatives, findBest, finish, getRuns } f
 import { UNKNOWN } from "../mixing/Symbols.js";
 import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, linkedIds, MIN_DURATION, toRecordingTime, useGroup } from "./Clips.js";
 
+export const LONGEST_FADE = 1; // Seconds
+// What sentences have until they're changed. Fading for longer would let in more of the sounds which were beside the clips
+export const USUAL_SETTINGS = { ...DEFAULTS, fade: 0.03 };
 const SAME_TIME = 1e-6;
 const TOUCHING = 0.0015; // Seconds. Clips and labels this close have nothing between them
 
@@ -77,8 +81,24 @@ export function getSentenceClips(state, id) {
 	return state.clips.filter((clip) => clip.sentence === id).sort((a, b) => a.start - b.start);
 }
 
-export function getSettings(sentence, word) {
-	return { ...sentence.settings, ...word.settings };
+// Leave out the word for what the whole sentence has
+export function getSettings(sentence, word = {}) {
+	return { ...USUAL_SETTINGS, ...sentence.settings, ...word.settings };
+}
+
+// How long clips in the same sentence fade into each other for, as a function of two which touch. Words with their own fade use it on both sides.
+// Where two of those meet, it's the second's
+export function readFades(state) {
+	const sentences = new Map(state.sentences.map((sentence) => {
+		const own = sentence.words.filter(({ settings }) => settings.fade !== undefined).flatMap(({ parts, settings }) => parts.map(({ id }) => [id, settings.fade]));
+		return [sentence.id, { usual: getSettings(sentence).fade, own: new Map(own) }];
+	}));
+	return (first, second) => {
+		const { usual, own } = sentences.get(second.sentence) || { usual: USUAL_SETTINGS.fade, own: new Map() };
+		if (own.size === 0) return usual;
+		const getOwn = (clip, isStart) => own.get(clip.parts.at(isStart === Boolean(clip.reversed) ? -1 : 0));
+		return getOwn(second, true) ?? getOwn(first, false) ?? usual;
+	};
 }
 
 // "missing" if some of it couldn't be said, "similar" if it only sounds like it, or "found"
@@ -109,12 +129,13 @@ export function getPartSpans(state, sentence) {
 /* What the user has done to the clips */
 
 // If a clip still plays exactly what its parts say
-function isMatching(clip, parts) {
+export function isMatching(clip, parts) {
 	const [first, last] = [parts.get(clip.parts[0]), parts.get(clip.parts[clip.parts.length - 1])];
 	return Boolean(first && last) && !clip.reversed && isSameTime(clip.offset, first.start) && isSameTime(getSourceEnd(clip), last.end);
 }
 
-function getParts(sentence) {
+// By their IDs
+export function getParts(sentence) {
 	return new Map(sentence.words.flatMap((word) => word.parts).map((part) => [part.id, part]));
 }
 
@@ -300,6 +321,13 @@ function place(state, sentence, layout, start, track) {
 		const old = find(first) || { volume: 0, pan: 0 };
 		const { volume, pan } = old;
 		const kept = Object.fromEntries(["stretch", "pitch", "formants", "blend", "window", "link"].filter((name) => old[name] !== undefined).map((name) => [name, old[name]]));
+		// Fades belong to the ends, so they only stay if the same part is still there
+		const ending = find(last);
+		const fades = [
+			...(old.parts && old.parts[0] === getOld(first).id ? ["fadeIn", "fadeInMiddle", "lead"].map((name) => [name, old[name]]) : []),
+			...(ending && ending.parts[ending.parts.length - 1] === getOld(last).id ? ["fadeOut", "fadeOutMiddle", "tail"].map((name) => [name, ending[name]]) : [])
+		];
+		for (const [name, value] of fades) if (value !== undefined) kept[name] = value;
 		add(same || { id: state.nextId++, group: first.group, track: track, start: 0, offset: first.start, duration: (last.end - first.start) * getStretch(old), volume: volume, pan: pan, sentence: sentence.id, parts: ids, ...kept }, getGap(first));
 		run = null;
 	};
@@ -454,7 +482,7 @@ export function joinClips(state, ids, read) {
 		const sources = old ? old.sources : [read(clips[0].group).key];
 		sentence.sources = joinSources(sentence.sources, sources);
 		// Settings which were for all of it are only for its own words now
-		const settings = old ? Object.fromEntries(Object.entries(old.settings).filter(([name, value]) => value !== sentence.settings[name])) : {};
+		const settings = old ? Object.fromEntries(Object.entries(getSettings(old)).filter(([name, value]) => value !== getSettings(sentence)[name])) : {};
 		const owners = new Map((old ? old.words : []).flatMap((word) => word.parts.map((part) => [part.id, { word, part }])));
 		const waiting = old ? [...old.words] : []; // To keep words which nothing could say
 		const parts = old && getParts(old);
@@ -606,6 +634,20 @@ export function setSentenceSettings(state, id, indexes, settings, voices) {
 	const parts = sentence.words.filter((word, i) => changed.has(i) && isSpoken(word)).flatMap((word) => word.parts);
 	if (indexes || parts.every((part) => part.isLocked)) parts.forEach((part) => part.isLocked = false);
 	return update(state, sentence, changed, voices, layout);
+}
+
+// The same for how many seconds their clips fade for. That doesn't affect which recordings are used, so nothing is chosen again
+export function setSentenceFade(state, id, indexes, fade) {
+	const sentence = findById(state.sentences, id);
+	if (indexes === null) {
+		if (fade === undefined) delete sentence.settings.fade;
+		else sentence.settings.fade = fade;
+	}
+	sentence.words.forEach((word, i) => {
+		if (indexes === null || (indexes.has(i) && (fade === undefined || fade === getSettings(sentence).fade))) delete word.settings.fade;
+		else if (indexes.has(i)) word.settings.fade = fade;
+	});
+	return true;
 }
 
 // The phonemes are a list of shared symbols, or null to look them up again

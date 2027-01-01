@@ -1,21 +1,21 @@
 // Only the keys can change. The same keys can mean different things over different controls. An empty key means the mouse alone,
 // and "alone" is what Preferences calls that, for those which can
 export const MOUSE = [
-	{ id: "splitWord", label: "Split out a word or phoneme", gesture: "Drag", alone: "Use no keys", keys: ["Shift"] },
-	{ id: "splitPiece", label: "Split out the selected time", gesture: "Drag", keys: ["Shift"] },
-	{ id: "stretchClip", label: "Stretch a clip at its edge", gesture: "Drag", keys: ["Shift"] },
-	{ id: "stretchWord", label: "Stretch a word at its boundary", gesture: "Drag", scope: "boundary", keys: ["Shift"] },
-	{ id: "separateLabels", label: "Separate touching words", gesture: "Drag", scope: "boundary", keys: ["Ctrl"] },
-	{ id: "ignoreSnap", label: "Ignore snapping", gesture: "Click or drag", keys: ["Alt"] },
-	{ id: "addClips", label: "Add or remove clips from selection", gesture: "Click", keys: ["Ctrl", "Shift"] },
-	{ id: "extendRange", label: "Extend the time selection", gesture: "Double click", keys: ["Shift", "Ctrl"] },
-	{ id: "scrollAcross", label: "Move timeline sideways", gesture: "Scroll", scope: "timelineWheel", alone: "Use scroll alone", keys: ["Shift"] },
-	{ id: "scrollTracks", label: "Move timeline up or down", gesture: "Scroll", scope: "timelineWheel", alone: "Use scroll alone", keys: ["Alt"] },
-	{ id: "wheelZoom", label: "Zoom timeline", gesture: "Scroll", scope: "timelineWheel", alone: "Use scroll alone", keys: [""] },
-	{ id: "fineDrag", label: "Fine changes to values and track heights", gesture: "Drag", keys: ["Ctrl"] },
-	{ id: "fineWheel", label: "Fine changes to values", gesture: "Scroll", keys: ["Ctrl"] },
-	{ id: "toggleFile", label: "Add or remove files from selection", gesture: "Click", scope: "files", keys: ["Ctrl"] },
-	{ id: "extendFiles", label: "Select a range of files", gesture: "Click", scope: "files", keys: ["Shift"] }
+	{ group: "Scrolling the timeline", id: "wheelZoom", label: "Zoom timeline", gesture: "Scroll", scope: "timelineWheel", alone: "Use scroll alone", keys: [""] },
+	{ group: "Scrolling the timeline", id: "scrollTracks", label: "Move timeline up or down", gesture: "Scroll", scope: "timelineWheel", alone: "Use scroll alone", keys: ["Ctrl"] },
+	{ group: "Scrolling the timeline", id: "scrollAcross", label: "Move timeline sideways", gesture: "Scroll", scope: "timelineWheel", alone: "Use scroll alone", keys: ["Shift"] },
+	{ group: "Clips and words", id: "splitWord", label: "Split out a word or phoneme", gesture: "Drag", alone: "Use no keys", keys: ["Shift"] },
+	{ group: "Clips and words", id: "splitPiece", label: "Split out the selected time", gesture: "Drag", keys: ["Shift"] },
+	{ group: "Clips and words", id: "stretchClip", label: "Stretch a clip at its edge", gesture: "Drag", keys: ["Shift"] },
+	{ group: "Clips and words", id: "stretchWord", label: "Stretch a word at its boundary", gesture: "Drag", scope: "boundary", keys: ["Shift"] },
+	{ group: "Clips and words", id: "separateLabels", label: "Separate touching words", gesture: "Drag", scope: "boundary", keys: ["Ctrl"] },
+	{ group: "Clips and words", id: "ignoreSnap", label: "Ignore snapping", gesture: "Click or drag", keys: ["Alt"] },
+	{ group: "Clips and words", id: "addClips", label: "Add or remove clips from selection", gesture: "Click", keys: ["Ctrl", "Shift"] },
+	{ group: "Clips and words", id: "extendRange", label: "Extend the time selection", gesture: "Double click", keys: ["Shift", "Ctrl"] },
+	{ group: "Values", id: "fineDrag", label: "Fine changes to values and track heights", gesture: "Drag", keys: ["Ctrl"] },
+	{ group: "Values", id: "fineWheel", label: "Fine changes to values", gesture: "Scroll", keys: ["Ctrl"] },
+	{ group: "Files", id: "toggleFile", label: "Add or remove files from selection", gesture: "Click", scope: "files", keys: ["Ctrl"] },
+	{ group: "Files", id: "extendFiles", label: "Select a range of files", gesture: "Click", scope: "files", keys: ["Shift"] }
 ];
 
 const bindings = new Map(MOUSE.map((item) => [item.id, item.keys]));

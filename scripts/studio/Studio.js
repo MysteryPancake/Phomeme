@@ -45,7 +45,7 @@ import { VideoPanel } from "./VideoPanel.js";
 
 const DEFAULT_LAYOUT = {
 	type: "split", direction: "row", children: [
-		{ type: "tabs", panels: ["files"], active: "files", size: 320 },
+		{ type: "tabs", panels: ["files"], active: "files", size: 250 },
 		{ type: "tabs", panels: ["timeline"], active: "timeline" },
 		{ type: "split", direction: "column", size: 250, children: [
 			{ type: "tabs", panels: ["clip", "sentence"], active: "clip", size: 400 },
@@ -86,17 +86,22 @@ class Studio {
 		this.library = new Library(this.context);
 		this.view = new TimelineView(this.project, this.library); // Before the engine, which needs the range after a tempo change
 		this.engine = new Engine(this.context, this.project, this.library);
-		this.library.shifter.onReady = () => {
+		this.library.shifter.onMade = () => this.view.queueDraw(); // Waveforms show the new sound
+		this.library.shifter.onReady = () => this.engine.update();
+		this.library.crossfades.onReady = () => {
 			this.engine.update();
-			this.view.queueDraw(); // Waveforms show the new sound
+			this.view.queueDraw();
 		};
 		this.library.pitchLines.onReady = () => this.view.queueDraw();
 		this.library.spectrogram.onReady = () => this.view.queueDraw();
 		this.library.pitchLines.onProblem = (file, problem) => this.setStatus(`Couldn't find the pitch of ${file.name}: ${problem}`, true);
+		this.library.crossfades.lines.onProblem = this.library.pitchLines.onProblem;
 		this.library.shifter.onProblem = (file, problem) => this.setStatus(`Couldn't change ${file.name}: ${problem}`, true);
 		this.library.shifter.interpolation = this.playbackSettings.interpolation;
+		this.library.softensCuts = this.playbackSettings.softensCuts;
 		this.playbackSettings.onChange = () => {
 			this.library.shifter.interpolation = this.playbackSettings.interpolation;
+			this.library.softensCuts = this.playbackSettings.softensCuts;
 			this.preferences.showPlayback();
 			this.library.shifter.update(this.project.state);
 			this.engine.update();
@@ -207,7 +212,8 @@ class Studio {
 		this.headers.update(this.view.blankRow === null ? this.view.activeTrack : null);
 		this.files.addUsed();
 		this.decoded.update();
-		if (!this.project.isChanging) this.library.shifter.update(state);
+		this.library.shifter.update(state); // Even while dragging, so waveforms follow
+		this.library.crossfades.update(state, this.project.isChanging); // The same for peaks
 		this.files.list.update();
 		this.clipPanel.update();
 		this.mixing.panel.update();

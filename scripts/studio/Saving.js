@@ -1,5 +1,6 @@
 // Opening and saving sessions, and saving recordings as files. See ProjectFile.js for what's in a session's file
 
+import { followTiming } from "./ClipTiming.js";
 import { isSameLength, isSameName } from "./FileFinder.js";
 import { HandleHistory } from "./HandleHistory.js";
 import { areSameTiers } from "./Labels.js";
@@ -149,6 +150,7 @@ export class Saving {
 		const files = new Map();
 		const different = new Set();
 		const keys = new Map(); // The same transcript can be somewhere else here
+		const retimed = []; // Transcripts whose timing was corrected differently here
 		let isChanged = false;
 		for (const [id, details] of saved) {
 			const taken = [...files.values()];
@@ -178,6 +180,7 @@ export class Saving {
 				this.studio.timing.set(file, tiers);
 			} else {
 				isChanged = true;
+				retimed.push({ file: file, tiers: tiers });
 				if (!areSameTiers(tiers, importedTiers)) different.add(file.name);
 			}
 			keys.set(getTranscriptKey(details), getTranscriptKey(file));
@@ -194,6 +197,7 @@ export class Saving {
 			if (members.every((file) => !this.library.getGroup(file.id)) || this.library.getGroupProblem(members) === null) this.library.group(members);
 			else different.add(group.name);
 		}
+		for (const { file, tiers } of retimed) followTiming(state, file.id, tiers, file.tiers);
 		if (followGroups(state, (id) => this.library.getGroupFiles(id))) isChanged = true;
 		this.studio.fileGroups.apply();
 		return { files: [...files.values()], different: [...different], isChanged: isChanged };

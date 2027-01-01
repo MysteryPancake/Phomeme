@@ -5,12 +5,14 @@ import { Dictionary } from "../../scripts/mixing/Dictionary.js";
 import { Guesser, readNumber } from "../../scripts/mixing/Guesser.js";
 import { DEFAULTS, findAlternatives, findBest, finish } from "../../scripts/mixing/Search.js";
 import { Symbols } from "../../scripts/mixing/Symbols.js";
-import { addGroup, addTrack, clipEnd, copyClips, cutRange, moveClips, pasteClips, pasteOnRow, removeClips, setTempo, splitClips, trimEnd, useGroup } from "../../scripts/studio/Clips.js";
+import { addGroup, addTrack, clipEnd, copyClips, cutRange, getSourceEnd, moveClips, pasteClips, pasteOnRow, removeClips, setTempo, splitClips, trimEnd, useGroup } from "../../scripts/studio/Clips.js";
 import { getTranscriptKey, Library } from "../../scripts/studio/Library.js";
 import { Mixing } from "../../scripts/studio/Mixing.js";
 import { createState } from "../../scripts/studio/Project.js";
 import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
-import { addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getTitle, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setPronunciation, setSentenceSettings, setSentenceText } from "../../scripts/studio/Sentences.js";
+import { followTiming } from "../../scripts/studio/ClipTiming.js";
+import { moveBoundary } from "../../scripts/studio/Labels.js";
+import { addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getTitle, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setPronunciation, setSentenceFade, setSentenceSettings, setSentenceText } from "../../scripts/studio/Sentences.js";
 import { readTranscript } from "../../scripts/studio/Transcripts.js";
 
 const LENGTH = 0.1; // Seconds for each phoneme
@@ -139,12 +141,37 @@ function checkSentences(check, symbols) {
 	check("A run is one clip", describe(state, sentence) === "5.0-5.7 5.7-6.4", describe(state, sentence));
 	check("Nothing is added if nothing can be said", addSentence(createState(), "xyz", 1, 0, voices) === null);
 
+	// Correcting the timing of a recording which a sentence uses
+	const timed = create();
+	const first = getSentenceClips(timed.state, timed.sentence.id)[0];
+	const spots = describe(timed.state, timed.sentence);
+	const untimed = JSON.stringify(timed.state);
+	const { recording } = voices.corpus.find("word", "my")[0];
+	const imported = createTiers("my:M,AY dog:D,AO,G is:IH,Z | named:N,EY,M,D jeff:JH,EH,F");
+	const partEnds = () => timed.sentence.words.flatMap((word) => word.parts).filter((part) => part.group === first.group).map((part) => part.end);
+	const oldEnd = getSourceEnd(first);
+	const corrected = moveBoundary(imported, oldEnd, oldEnd + 0.05).tiers;
+	check("Correcting a label moves the parts of a sentence and keeps its clips in place", followTiming(timed.state, recording.id, imported, corrected) && near(getSourceEnd(first), oldEnd + 0.05) && partEnds().some((end) => near(end, oldEnd + 0.05)) && first.stretch < 1 && describe(timed.state, timed.sentence) === spots, `${oldEnd} to ${getSourceEnd(first)}`);
+	followTiming(timed.state, recording.id, corrected, imported);
+	check("Undoing it puts the sentence back", near(getSourceEnd(first), oldEnd) && first.stretch === undefined && describe(timed.state, timed.sentence) === spots && JSON.parse(untimed).clips.length === timed.state.clips.length);
+
 	// Changing some words
 	setSentenceSettings(state, sentence.id, new Set([1, 2, 3]), { usesWords: false, duration: 0, cuts: 500 }, voices);
 	const phones = sentence.words.map((word) => word.parts[0].type).join();
 	check("Only the chosen words change, and the rest stays joined up", phones === "word,phone,phone,phone,word" && isTidy(state, sentence) && near(getSentenceClips(state, sentence.id)[0].start, 5), phones);
 	setSentenceSettings(state, sentence.id, null, { usesWords: true }, voices);
 	check("Changing the whole sentence replaces settings for its words", sentence.words.every((word) => word.parts[0].type === "word" && !("usesWords" in word.settings)) && sentence.words[1].settings.cuts === 500);
+
+	// Fades don't choose anything again
+	const unfaded = JSON.stringify(state);
+	const withoutFades = () => JSON.stringify(state, (key, value) => key === "fade" ? undefined : value);
+	setSentenceFade(state, sentence.id, new Set([1]), 0.1);
+	check("Changing the fade of a word changes nothing else", sentence.words[1].settings.fade === 0.1 && sentence.settings.fade === undefined && withoutFades() === unfaded);
+	setSentenceFade(state, sentence.id, null, 0.05);
+	check("Changing the fade of a sentence replaces its words", sentence.settings.fade === 0.05 && sentence.words.every(({ settings }) => settings.fade === undefined));
+	setSentenceFade(state, sentence.id, new Set([1]), 0.05);
+	setSentenceFade(state, sentence.id, null, undefined);
+	check("Resetting the fade leaves nothing to save", JSON.stringify(state) === unfaded);
 
 	// Moving and editing by hand
 	({ state, sentence } = create());
@@ -387,6 +414,8 @@ async function checkSaving(check, symbols) {
 	const imported = joinClips(state, new Set([clip.id]), () => ({ recording: voices.corpus.recordings.get("words0"), key: "a.json", symbols: symbols }));
 	const reopened = await readProjectFile(createProjectFile(state, library));
 	check("Imported clips which were changed are saved too", imported.words.some((word) => !isSpoken(word)) && JSON.stringify(reopened.state.sentences.find(({ id }) => id === imported.id)) === JSON.stringify(imported));
+	setSentenceFade(state, state.sentences[0].id, null, 0.1);
+	check("Fades are saved", (await readProjectFile(createProjectFile(state, library))).state.sentences[0].settings.fade === 0.1);
 	state.sentences[0].settings.cuts = "lots";
 	const error = await readProjectFile(createProjectFile(state, library)).catch((error) => error);
 	check("Damaged sentences are refused", error instanceof Error);

@@ -30,6 +30,8 @@ Used by Phomeme:
 - [Mediabunny](https://mediabunny.dev) by Vanilagy for reading videos
 - [lamejs](https://www.npmjs.com/package/@breezystack/lamejs), a version of [LAME](https://lame.sourceforge.io), for exporting MP3s
 - [Praat](https://www.praat.org) for the TextGrid format, which [WebMAUS](https://clarin.phonetik.uni-muenchen.de/BASWebServices/interface/WebMAUSBasic) can export
+- [pYIN](https://doi.org/10.1109/ICASSP.2014.6853678) by Matthias Mauch and Simon Dixon for pitch detection
+- [Signal-Matched Power-Complementary Cross-Fading and Dry-Wet Mixing](https://dafx.de/paper-archive/details/gUO-U6xEDk0Z_m4S-PivJQ) by Marco Fink, Martin Holters and Udo Zölzer for the shape of crossfades
 
 Only used for inspiration:
 - [TD-PSOLA](https://github.com/sannawag/TD-PSOLA) by sannawag for pitch shifting

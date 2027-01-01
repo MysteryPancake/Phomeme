@@ -25,18 +25,15 @@ export const methods = [
 		return findPeaks(audio, options, trackBands(audio, options));
 	} },
 	{ id: "amdf", quality: "High", name: "Average magnitude difference (AMDF)", find: useLags("amdf") },
-	{ id: "pyin", quality: "High", name: "Probabilistic YIN (pYIN)", find: useLags("pyin") },
-	{ id: "peaks", quality: "High", name: "Peak matching", find: function(audio, options) {
-		return findPeaks(audio, options);
-	} }
+	{ id: "pyin", quality: "High", name: "Probabilistic YIN (pYIN)", find: useLags("pyin") }
 ];
 
 export const detectionDefaults = {
-	method: "peaks",
+	method: "pyin",
 	minPitch: 60, // Hz
 	maxPitch: 600, // Hz
 	silence: 0.01, // Volume which counts as silence, relative to the loud parts
-	trackJumpCost: 0.5, // Cost of moving by one octave between measurements. Peak matching has its own
+	trackJumpCost: 0.5, // Cost of moving by one octave between measurements. Some methods have their own
 	trackSwitchCost: 0.1 // Cost of changing between pitched and unpitched
 };
 

@@ -8,12 +8,12 @@
 
 import { Detection } from "./Detection.js";
 import { createMarks, Kind } from "./PitchMarks.js";
-import { planGrains } from "./Grains.js";
+import { planGrains, SHORTEST_PERIOD } from "./Grains.js";
 import { createInterpolator } from "../audio/Resample.js";
 import { VoiceAudio } from "./VoiceAudio.js";
 
 // Each maps 0 (edge) to 1 (peak), and adds up to 1 with its own mirror image
-const windows = {
+export const windows = {
 	triangle: function(x) {
 		return x;
 	},
@@ -71,7 +71,9 @@ function measureGrains(grains, formants) {
 		const grain = grains[i];
 		const previous = grains[i - 1];
 		const next = grains[i + 1];
-		grain.speed = grain.kind === Kind.VOICED ? formants : 1;
+		// Any faster would raise even the lowest harmonic past half the sample rate, leaving nothing to hear
+		const fastest = Math.max(1, Math.min(...grain.parts.map(({ before, after }) => Math.max(before, after))) / SHORTEST_PERIOD);
+		grain.speed = grain.kind === Kind.VOICED ? Math.min(formants, fastest) : 1;
 		for (const part of grain.parts) {
 			part.left = Math.min(part.before / grain.speed, previous ? grain.output - previous.output : Infinity);
 			part.right = Math.min(part.after / grain.speed, next ? next.output - grain.output : Infinity);
@@ -86,20 +88,81 @@ function measureGrains(grains, formants) {
 	}
 }
 
-function addPart(result, samples, interpolator, grain, part, shape) {
+// The average of some audio under a window, which reaches some samples to the left and right of its center
+function findLevel(samples, center, left, right, shape) {
+	let total = 0;
+	let weights = 0;
+	for (let i = Math.floor(center - left) + 1; i < center + right; i++) {
+		const weight = shape(1 - Math.abs(i - center) / (i < center ? left : right));
+		total += weight * (samples[i] || 0);
+		weights += weight;
+	}
+	return weights > 0 ? total / weights : 0;
+}
+
+// A full window covers the whole period evenly, but a narrower one mostly covers the peak. Peaks lean to one side, so the
+// result would drift away from the middle
+function canDrift(grain, part) {
+	return grain.kind === Kind.VOICED && (part.left * grain.speed <= part.before - 1e-3 || part.right * grain.speed <= part.after - 1e-3);
+}
+
+// The levels are a Map which remembers the original level around each peak, as neighbouring grains share them
+function addPart(result, samples, interpolator, grain, part, shape, levels) {
 	const direction = grain.reversed ? -grain.speed : grain.speed;
 	// Leave out the left edge, as the grain which ends there already covers it
-	const first = Math.max(0, Math.floor(grain.output - part.left) + 1);
-	const last = Math.min(result.length - 1, Math.floor(grain.output + part.right));
-	for (let i = first; i <= last; i++) {
+	const first = Math.floor(grain.output - part.left) + 1;
+	const last = Math.floor(grain.output + part.right);
+	const isDrifting = canDrift(grain, part);
+	// Drift is measured over the whole window, even if some of it is outside the result
+	const from = isDrifting ? first : Math.max(0, first);
+	const to = isDrifting ? last : Math.min(result.length - 1, last);
+	if (to < from) return;
+	const volumes = new Float64Array(to - from + 1);
+	const values = new Float64Array(to - from + 1);
+	let total = 0;
+	let weights = 0;
+	for (let i = from; i <= to; i++) {
 		const offset = i - grain.output;
 		const width = offset < 0 ? part.left : part.right;
 		let volume = shape(width > 0 ? 1 - Math.abs(offset) / width : 1);
 		if (offset < 0 ? grain.powerLeft : grain.powerRight) {
 			volume = Math.sqrt(volume);
 		}
-		result[i] += part.amount * volume * interpolator.read(samples, part.source + offset * direction);
+		// Measured as it will be heard, since it could be reading less than one sample of the recording
+		const value = interpolator.read(samples, part.source + offset * direction);
+		volumes[i - from] = volume;
+		values[i - from] = value;
+		total += volume * value;
+		weights += volume;
 	}
+	let drift = 0;
+	if (isDrifting && weights > 0) {
+		const key = `${part.source} ${part.before} ${part.after}`;
+		if (!levels.has(key)) levels.set(key, findLevel(samples, part.source, part.before, part.after, shape));
+		drift = total / weights - levels.get(key);
+	}
+	for (let i = Math.max(0, from); i <= Math.min(result.length - 1, to); i++) {
+		result[i] += part.amount * volumes[i - from] * (values[i - from] - drift);
+	}
+}
+
+// Adds grains together. Each is { kind, output, reversed, parts }, see Grains.js. This measures how far they reach too.
+export function renderGrains(source, grains, length, { formants = 1, window, interpolation }) {
+	measureGrains(grains, formants);
+	const shape = windows[window];
+	const normal = createInterpolator(interpolation);
+	const fastest = grains.reduce((speed, grain) => Math.max(speed, grain.speed), 1); // It can be limited, see measureGrains
+	const shifted = fastest > 1 ? createInterpolator(interpolation, fastest) : normal;
+	return source.map(function(samples) {
+		const result = new Float32Array(length);
+		const levels = new Map();
+		for (const grain of grains) {
+			for (const part of grain.parts) {
+				addPart(result, samples, grain.kind === Kind.VOICED ? shifted : normal, grain, part, shape, levels);
+			}
+		}
+		return result;
+	});
 }
 
 // Makes the new audio from marks which were already found. The settings are in renderDefaults
@@ -110,20 +173,7 @@ export function renderMarks(source, marks, settings) {
 	const end = Math.min(total, Math.round(options.end === undefined ? total : options.end));
 	if (end <= start) return { channels: source.map(() => new Float32Array(0)), grains: [] };
 	const grains = planGrains(marks, start, end, options);
-	measureGrains(grains, options.formants);
-	const shape = windows[options.window];
-	const length = Math.round((end - start) * options.stretch);
-	const normal = createInterpolator(options.interpolation);
-	const shifted = options.formants > 1 ? createInterpolator(options.interpolation, options.formants) : normal;
-	const channels = source.map(function(samples) {
-		const result = new Float32Array(length);
-		for (const grain of grains) {
-			for (const part of grain.parts) {
-				addPart(result, samples, grain.kind === Kind.VOICED ? shifted : normal, grain, part, shape);
-			}
-		}
-		return result;
-	});
+	const channels = renderGrains(source, grains, Math.round((end - start) * options.stretch), options);
 	return { channels: channels, grains: grains };
 }
 

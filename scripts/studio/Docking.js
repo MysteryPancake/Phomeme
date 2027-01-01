@@ -10,6 +10,7 @@ import { showMenu } from "./Menu.js";
 
 const DRAG_START = 5; // Pixels before a click becomes a drag
 const SMALLEST = 70; // Pixels
+const NARROWEST_MAIN = 240; // So the track list can't cover all of the timeline
 const EDGE = 0.27; // How much of a panel's edge splits it, instead of adding a tab
 const WINDOW_EDGE = 12; // Pixels from the edge of the whole area which go beside everything
 const NEW_SIZE = { row: 272, column: 200 };
@@ -244,6 +245,7 @@ export class Docking {
 		const main = node.children.find((child) => this.hasMain(child));
 		for (const child of node.children) {
 			// Without the main panel, everything shares the space in proportion
+			this.elements.get(child).style.minWidth = child === main && node.direction === "row" ? `${NARROWEST_MAIN}px` : "";
 			this.elements.get(child).style.flex = child === main ? "1 1 0" : main ? `0 1 ${child.size}px` : `${child.size} 1 0`;
 		}
 	}
@@ -253,6 +255,7 @@ export class Docking {
 		divider.className = "divider";
 		const isRow = node.direction === "row";
 		const [before, after] = [node.children[index - 1], node.children[index]];
+		const getSmallest = (child) => isRow && this.hasMain(child) ? NARROWEST_MAIN : SMALLEST;
 		let drag = null;
 		divider.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
@@ -263,7 +266,7 @@ export class Docking {
 		divider.addEventListener("pointermove", (e) => {
 			if (!drag) return;
 			const wanted = (isRow ? e.clientX : e.clientY) - drag.from;
-			const moved = Math.max(Math.min(0, SMALLEST - drag.before), Math.min(Math.max(0, drag.after - SMALLEST), wanted));
+			const moved = Math.max(Math.min(0, getSmallest(before) - drag.before), Math.min(Math.max(0, drag.after - getSmallest(after)), wanted));
 			before.size = drag.before + moved;
 			after.size = drag.after - moved;
 			this.applySizes(node);

@@ -48,6 +48,13 @@ function getPart(clip, start, end) {
 	return { start: start, offset: Math.max(0, toRecordingTime(clip, clip.reversed ? end : start)), duration: end - start };
 }
 
+// Fades belong to the ends of a clip, so a piece which was cut from it only has those at the ends it still has
+function dropFades(piece, { hasStart, hasEnd }) {
+	const lost = [...(hasStart ? [] : ["fadeIn", "fadeInMiddle", "lead"]), ...(hasEnd ? [] : ["fadeOut", "fadeOutMiddle", "tail"])];
+	for (const name of lost) delete piece[name];
+	return piece;
+}
+
 // Where the last clip ends
 export function getEnd(state) {
 	return state.clips.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
@@ -276,7 +283,7 @@ function getHiddenEnd(state, clip) {
 }
 
 // How much longer a clip could be made by trimming one of its ends, in the project's time
-function getSpare(state, clip, isStart) {
+export function getSpare(state, clip, isStart) {
 	return (isStart === Boolean(clip.reversed) ? getHiddenEnd(state, clip) : clip.offset) * getStretch(clip);
 }
 
@@ -340,8 +347,7 @@ export function canTrim(state, clip, time, isStart) {
 
 export const SHORTEST_STRETCH = 0.1;
 export const LONGEST_STRETCH = 10;
-export const WIDEST_PITCH = 4; // Ratio, up or down. This is two octaves
-export const WIDEST_FORMANTS = 2;
+export const WIDEST_SHIFT = 16; // Ratio of the pitch or formants, up or down. This is four octaves
 
 // Undoing a change by hand can leave a tiny difference, which would still have to be processed
 function setRatio(clip, name, value) {
@@ -354,6 +360,12 @@ function changeStretch(clip, stretch) {
 	const length = clip.duration / getStretch(clip);
 	setRatio(clip, "stretch", clamp(stretch, Math.max(SHORTEST_STRETCH, Math.min(1, MIN_DURATION / length)), LONGEST_STRETCH));
 	clip.duration = length * getStretch(clip);
+}
+
+// Uses another part of the recording, stretched to fill the same time on the timeline
+export function setSource(clip, start, end) {
+	clip.offset = start;
+	setRatio(clip, "stretch", clip.duration / (end - start));
 }
 
 // Gives clips the same stretch. Those which touch, or are from the same sentence, still follow each other afterwards
@@ -388,14 +400,14 @@ export function stretchEdge(state, held, time, isStart) {
 // The pitch is a ratio, so 2 is an octave up
 export function shiftPitch(state, ids, pitch) {
 	for (const clip of state.clips) {
-		if (ids.has(clip.id)) setRatio(clip, "pitch", clamp(pitch, 1 / WIDEST_PITCH, WIDEST_PITCH));
+		if (ids.has(clip.id)) setRatio(clip, "pitch", clamp(pitch, 1 / WIDEST_SHIFT, WIDEST_SHIFT));
 	}
 }
 
 // Moves the resonances of the voice without changing the pitch, so 2 sounds like a throat half as long
 export function shiftFormants(state, ids, formants) {
 	for (const clip of state.clips) {
-		if (ids.has(clip.id)) setRatio(clip, "formants", clamp(formants, 1 / WIDEST_FORMANTS, WIDEST_FORMANTS));
+		if (ids.has(clip.id)) setRatio(clip, "formants", clamp(formants, 1 / WIDEST_SHIFT, WIDEST_SHIFT));
 	}
 }
 
@@ -439,8 +451,8 @@ export function splitClips(state, ids, time) {
 	const halves = [];
 	for (const clip of state.clips) {
 		if (!ids.has(clip.id) || !canSplit(clip, time)) continue;
-		halves.push(Object.assign({}, clip, { id: state.nextId++ }, getPart(clip, time, clipEnd(clip))));
-		Object.assign(clip, getPart(clip, clip.start, time));
+		halves.push(dropFades(Object.assign({}, clip, { id: state.nextId++ }, getPart(clip, time, clipEnd(clip))), { hasEnd: true }));
+		dropFades(Object.assign(clip, getPart(clip, clip.start, time)), { hasStart: true });
 	}
 	const splitLinks = new Set(halves.map((clip) => clip.link).filter(Boolean));
 	const right = state.clips.filter((clip) => splitLinks.has(clip.link) && clip.start >= time);
@@ -574,7 +586,7 @@ export function getRangeClips(state, range) {
 	const { start, end } = range;
 	const ids = rangeIds(state, range);
 	return state.clips.filter((clip) => ids.has(clip.id)).map(function(clip) {
-		return Object.assign({}, clip, getPart(clip, Math.max(start, clip.start), Math.min(end, clipEnd(clip))));
+		return dropFades(Object.assign({}, clip, getPart(clip, Math.max(start, clip.start), Math.min(end, clipEnd(clip)))), { hasStart: clip.start >= start, hasEnd: clipEnd(clip) <= end });
 	}).filter((clip) => clip.duration >= MIN_DURATION);
 }
 
@@ -595,12 +607,12 @@ export function cutRange(state, range, kept = null) {
 		// Anything left entirely before 0 couldn't be reached again
 		const keepsLeft = before >= MIN_DURATION && start > 0;
 		if (after >= MIN_DURATION) {
-			const tail = Object.assign({}, clip, { id: keepsLeft ? state.nextId++ : clip.id }, getPart(clip, end, clipEnd(clip)));
+			const tail = dropFades(Object.assign({}, clip, { id: keepsLeft ? state.nextId++ : clip.id }, getPart(clip, end, clipEnd(clip))), { hasEnd: true });
 			clips.push(tail);
 			if (tail.link) right.push(tail);
 		}
 		if (keepsLeft) {
-			clips.push(Object.assign(clip, getPart(clip, clip.start, start)));
+			clips.push(dropFades(Object.assign(clip, getPart(clip, clip.start, start)), { hasStart: true }));
 		}
 	}
 	const leftLinks = new Set(clips.filter((clip) => clip.link && clipEnd(clip) <= start + 1e-6).map((clip) => clip.link));

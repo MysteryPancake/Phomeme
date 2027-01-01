@@ -7,7 +7,7 @@
 	--text: #f4f6f8;
 	--dim: #b1bcc5;
 	--separator: #343b43;
-	--header-width: 236px;
+	--header-width: 200px;
 	--track-height: 116px;
 }
 
@@ -939,7 +939,7 @@ dialog::backdrop {
 	flex: 1;
 }
 
-#shortcutList h3:first-child {
+#shortcutList h3:first-child, #mouseShortcutList h3:first-child {
 	margin-top: 0;
 }
 
@@ -1049,9 +1049,8 @@ dialog::backdrop {
 #fileColumns {
 	color: var(--dim);
 	overflow: hidden;
+	padding-right: calc(10px + var(--scrollbar, 0px)); /* FileList.js measures it */
 	position: relative;
-	scrollbar-gutter: stable;
-	scrollbar-width: thin;
 }
 
 #fileColumns button {
@@ -1147,17 +1146,14 @@ dialog::backdrop {
 	color: #45c9b4;
 }
 
-/* Folders and recordings have an arrow to show what's inside, and everything else has a space so the names line up */
-#files .arrow, #files .space {
-	flex: none;
-	margin-right: -5px;
-	width: 13px;
-}
-
+/* Folders and recordings have an arrow to show what's inside. It's the same size as the pictures it replaces, so the names line up */
 #files .arrow {
 	color: var(--dim);
 	cursor: pointer;
+	flex: none;
+	font-size: 18px;
 	text-align: center;
+	width: 16px;
 }
 
 #files .arrow:hover {
@@ -1184,7 +1180,7 @@ dialog::backdrop {
 	color: var(--dim);
 }
 
-#files .missing .picture, #files li.missing > span:not(.label) {
+#files .missing .picture, #files .missing .arrow, #files li.missing > span:not(.label) {
 	color: #f2777f;
 }
 
@@ -1869,24 +1865,7 @@ dialog::backdrop {
 }
 
 #clipSettings .control .time {
-	width: 62px;
-}
-
-/* Two in each row */
-#clipSettings .shiftControls {
-	display: grid;
-	gap: 8px;
-	grid-template-columns: repeat(2, max-content);
-}
-
-/* Otherwise it looks the same as the pitch */
-#clipSettings .formants {
-	grid-column: 1 / -1;
-}
-
-#clipSettings .formants::after {
-	color: var(--dim);
-	content: "Formants";
+	width: 80px;
 }
 
 #clipAdvanced summary {

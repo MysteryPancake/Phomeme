@@ -3,6 +3,7 @@
 import { Kind } from "./PitchMarks.js";
 
 const TINY = 1e-6;
+export const SHORTEST_PERIOD = 2; // Samples. Any shorter would be above half the sample rate, which is the highest pitch there can be
 const GLIDE_STEPS = 16; // How finely to follow the pitch between two marks when blending
 
 function snap(value) {
@@ -161,7 +162,7 @@ function createSteps(marks, section, settings) {
 		const after = (to - start) / section.period;
 		const periods = glide ? glide(after) - glide(before) : after - before;
 		const ratio = !voiced ? 1 : typeof pitch === "function" ? pitch((from + to) / 2) : pitch;
-		steps.push({ from: from, to: to, advance: periods * section.stretch * ratio });
+		steps.push({ from: from, to: to, advance: periods * section.stretch * Math.min(ratio, Math.max(1, section.period / SHORTEST_PERIOD)) });
 		from = to;
 	}
 	return steps;

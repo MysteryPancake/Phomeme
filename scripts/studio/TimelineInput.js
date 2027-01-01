@@ -2,6 +2,7 @@
 
 import { getBoundaries, snapSlip } from "./Boundaries.js";
 import { clipEnd, detachRange, findById, findSnap, fromRecordingTime, getRangeClips, getSourceEnd, linkedIds, moveClips, slipClips, stretchEdge, toRecordingTime, trimLinked, yToRow } from "./Clips.js";
+import { moveFade, resetFade, setFadeMiddle } from "./Crossfades.js";
 import { mouseMatches } from "./MouseBindings.js";
 import { snapToGrid } from "./Grid.js";
 import { canMoveLabel, findBlock, isLabelInside, isWordEdge, moveBlock, moveBoundary, moveLabel, stretchWords } from "./Labels.js";
@@ -11,6 +12,7 @@ const SNAP_REACH = 8; // Pixels
 const DRAG_START = 3; // Pixels before a click becomes a drag
 const SMALLEST_VISIBLE = 14; // Pixels of a clip which can't be dragged past the start
 const RANGE_REACH = 5; // How close to an end of the range counts as grabbing it
+const SAME_TIME = 1e-6; // Seconds between an end of the range and the edge of a clip which are in the same place
 
 export class TimelineInput {
 	// The actions are { openClip(clip, time), openSentence(clip, time), select(ids), selectGap(track, time), activateTrack(id), activateRow(row), seek(time), startSeek(), endSeek(), setRange(range), selectRange(range), finishRange(), clearRange() }
@@ -25,8 +27,11 @@ export class TimelineInput {
 		this.hover = null; // Where the mouse last was
 		this.drag = null;
 		this.rulerDrag = null;
+		this.isCtrlHeld = false; // Pinching a trackpad says Ctrl is held when it isn't
 		this.view.onGlide = () => this.updateDrag();
 		this.view.getTrimEdge = () => this.findTrimEdge();
+		this.view.getFadeHandle = () => this.findFadeHandle();
+		this.view.getFadeClips = () => this.findFadeClips();
 		this.addListeners();
 	}
 
@@ -64,6 +69,7 @@ export class TimelineInput {
 		// Refresh the cursor and active boundary when the held keys change.
 		for (const type of ["keydown", "keyup"]) {
 			window.addEventListener(type, (e) => {
+				this.isCtrlHeld = e.ctrlKey || e.metaKey;
 				if (e.repeat) return;
 				const keys = this.getMouseKeys(e);
 				let changed = false;
@@ -73,7 +79,7 @@ export class TimelineInput {
 					changed = true;
 				}
 				if (!changed) return;
-				if (this.drag && ["boundary", "start", "end"].includes(this.drag.type)) this.apply();
+				if (this.drag && ["boundary", "start", "end", "fade"].includes(this.drag.type)) this.apply();
 				else if (this.hover && !this.drag) this.showCursor(this.hover);
 			});
 		}
@@ -83,25 +89,42 @@ export class TimelineInput {
 		ruler.addEventListener("pointerup", () => this.releaseRuler());
 		ruler.addEventListener("pointercancel", () => this.cancel());
 
-		for (const element of [lanes, ruler, overview.canvas]) {
+		// The scroller has both the lanes and the track list
+		for (const element of [scroller, ruler, overview.canvas]) {
 			element.addEventListener("wheel", (e) => this.turnWheel(e, element), { passive: false });
 		}
+		scroller.addEventListener("scroll", () => this.updateDrag());
+		window.addEventListener("blur", () => this.isCtrlHeld = false);
 	}
 
 	turnWheel(e, element) {
+		if (e.defaultPrevented) return; // A knob or number in the track list used it
+		const isScroller = element === this.view.scroller;
+		const left = (isScroller ? this.view.lanes : element).getBoundingClientRect().left;
+		// The browser scrolls more smoothly, but it has its own uses for the wheel with keys held
+		const hasKeys = e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;
+		const isPinch = e.ctrlKey && !this.isCtrlHeld && Math.abs(e.deltaY) < 50;
+		// The track list always scrolls by itself, whatever the wheel does elsewhere
+		const isOverList = isScroller && e.clientX < left && !hasKeys;
+		const isVertical = !isPinch && (isOverList || mouseMatches("scrollTracks", e));
+		// Some browsers turn the wheel sideways while Shift is held, which isn't the same as a trackpad moving sideways
+		const isSideways = !e.shiftKey && Math.abs(e.deltaX) > Math.abs(e.deltaY);
+		const distance = e.deltaY || e.deltaX;
+		if (isScroller && isVertical && !isSideways && !hasKeys && !this.view.isSingle) return;
 		e.preventDefault();
-		if (mouseMatches("scrollTracks", e)) {
-			this.view.scroller.scrollTop += e.deltaY;
-		} else if (mouseMatches("scrollAcross", e)) {
-			this.view.scrollByPixels(e.deltaX || e.deltaY);
-			return;
-		} else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+		if (isSideways && !isPinch && !mouseMatches("scrollAcross", e)) {
 			this.view.isCentring = false;
-			this.view.setView(this.view.scroll + (e.deltaX || e.deltaY) * this.view.zoom, this.view.zoom, null, true);
-		} else if (mouseMatches("wheelZoom", e)) {
-			const x = e.clientX - element.getBoundingClientRect().left;
-			// Pinching a trackpad counts as Ctrl and scrolling, in much smaller steps
-			const amount = Math.exp(e.deltaY * (e.ctrlKey && Math.abs(e.deltaY) < 50 ? 0.01 : 0.002));
+			this.view.setView(this.view.scroll + e.deltaX * this.view.zoom, this.view.zoom, null, true);
+		} else if (!isPinch && (mouseMatches("scrollAcross", e) || (isVertical && this.view.isSingle))) {
+			// Recordings have no tracks to move between
+			this.view.scrollByPixels(isSideways ? e.deltaX : distance);
+			return;
+		} else if (isVertical) {
+			this.view.scroller.scrollTop += distance;
+		} else if (isPinch || mouseMatches("wheelZoom", e)) {
+			// Over the track list, this zooms around the left edge of the lanes
+			const x = Math.max(0, e.clientX - left);
+			const amount = Math.exp(distance * (isPinch ? 0.01 : 0.002)); // Pinching has much smaller steps
 			if (element === this.view.overview.canvas) {
 				this.view.glideTo(this.view.overview.toFraction(x), amount);
 			} else if (this.view.isCentring && !this.isDragging) {
@@ -139,14 +162,12 @@ export class TimelineInput {
 
 	applyRuler() {
 		const { view } = this;
-		// If the view can't scroll to it, the playhead stops at the edge
-		const x = view.followsPlayhead ? this.rulerDrag.x : Math.max(0, Math.min(view.width, this.rulerDrag.x));
-		const time = this.snapTime(view.toTime(x), this.rulerDrag.noSnap);
-		this.actions.seek(Math.min(this.view.reach, time));
+		const time = this.snapTime(view.toTime(this.rulerDrag.x), this.rulerDrag.noSnap);
+		this.actions.seek(Math.min(view.reach, time));
 	}
 
+	// Even if the view doesn't follow the playhead, as that's only about playing and recording
 	scrollRulerNearEdges() {
-		if (!this.view.followsPlayhead) return;
 		requestAnimationFrame(() => {
 			if (!this.rulerDrag) return;
 			const { width, zoom, scroll } = this.view;
@@ -190,6 +211,10 @@ export class TimelineInput {
 		const { x, y, stretch, separate } = point;
 		const hit = this.view.findClip(x, y);
 		const target = { hit };
+		const fade = hit && !this.view.isSingle && this.tool === "select" && !point.splitRange && this.view.findFadeHandle(x, y);
+		if (fade) return { hit: { clip: fade.clip, part: "fade" }, fade: fade };
+		const shared = this.findSharedEdge(x, y);
+		if (shared) return { hit: shared, isShared: true };
 		if (!hit) return target;
 		if (!this.view.isSingle) {
 			if (hit.part === "body" && this.view.findLabel(x, y, true)) target.hit = { clip: hit.clip, part: "bar" };
@@ -233,10 +258,26 @@ export class TimelineInput {
 		return describe(hit.clip, hit.part, this.tool === "ripple");
 	}
 
+	// The clips which show the handles of their fades. While dragging one, it's only the clip it belongs to, wherever the mouse goes
+	findFadeClips() {
+		if (this.drag) return this.drag.fade ? [this.drag.clip] : [];
+		return this.hover && !this.rulerDrag && this.tool === "select" ? this.view.findFadeClips(this.hover.x, this.hover.y) : [];
+	}
+
+	// Which part of a fade is being dragged, or is under the mouse
+	findFadeHandle() {
+		if (this.drag) return this.drag.fade || null;
+		return this.hover && !this.rulerDrag && this.findTarget(this.hover).fade || null;
+	}
+
 	showCursor(point) {
 		this.view.queueDraw(); // For the brackets on the edge under the mouse
 		const { x, y } = point;
-		const { hit, timing } = this.findTarget(point);
+		const { hit, timing, fade } = this.findTarget(point);
+		if (fade) {
+			this.view.lanes.style.cursor = fade.part === "corner" ? "ew-resize" : "ns-resize";
+			return;
+		}
 		if (timing) {
 			const resize = timing.edge;
 			this.view.lanes.style.cursor = resize ? "ew-resize" : "grab";
@@ -262,13 +303,31 @@ export class TimelineInput {
 			return { ids: new Set(this.project.state.clips.map((clip) => clip.id)), range: range };
 		}
 		// The edges of clips and the range keep their own uses
-		if (!splitWord || hit.part !== "body" || this.getRangeEnd(x, y)) return null;
+		if (!splitWord || hit.part !== "body" || this.findRangeEnd(x, y)) return null;
 		const label = this.view.findLabel(x, y, !splitWordKey);
 		return label && { ids: new Set([hit.clip.id]), range: { top: row, bottom: row, start: label.start, end: label.end } };
 	}
 
-	// Which end of the range is at a point, or null if it's neither
+	// The edge of a clip which is in the same place as the end of the range at a point, as { clip, part }, or null. Dragging moves both, like in Audacity
+	findSharedEdge(x, y) {
+		const rangeEnd = this.view.isSingle ? null : this.findRangeEnd(x, y);
+		const track = rangeEnd && this.project.state.tracks[this.view.toRow(y)];
+		if (!track) return null;
+		const isShared = (clip, part) => Math.abs((part === "start" ? clip.start : clipEnd(clip)) - this.view.range[rangeEnd]) < SAME_TIME;
+		const hit = this.view.findClip(x, y);
+		if (hit && (hit.part === "start" || hit.part === "end") && isShared(hit.clip, hit.part)) return hit;
+		// The mouse can be slightly outside. Where clips touch, this is the one inside the range
+		const clip = this.project.state.clips.findLast((clip) => clip.track === track.id && isShared(clip, rangeEnd));
+		return clip ? { clip: clip, part: rangeEnd } : null;
+	}
+
+	// Which end of the range would be dragged by itself from a point, or null
 	getRangeEnd(x, y) {
+		return this.findSharedEdge(x, y) ? null : this.findRangeEnd(x, y);
+	}
+
+	// Which end of the range is at a point, or null if it's neither
+	findRangeEnd(x, y) {
 		const range = this.view.range;
 		if (!range || !this.view.isBesideRange(x, y)) return null;
 		// These tools are for the clip instead
@@ -286,7 +345,8 @@ export class TimelineInput {
 
 	// The time of whichever edge is being pressed, or null. Anything new with edges which can be dragged belongs here, so clicking
 	// one moves the playhead to it
-	getEdgeTime({ hit, timing }, rangeEnd) {
+	getEdgeTime({ hit, timing, fade }, rangeEnd) {
+		if (fade) return fade.time;
 		if (rangeEnd) return this.view.range[rangeEnd];
 		if (timing) return timing.edge ? fromRecordingTime(timing.clip, timing.edge.time) : null;
 		if (!hit) return null;
@@ -302,10 +362,10 @@ export class TimelineInput {
 	press(e) {
 		if (e.button !== 0 || this.isDragging) return;
 		const point = this.getPoint(e);
-		const { hit, timing } = this.findTarget(point);
+		const { hit, timing, fade, isShared } = this.findTarget(point);
 		const { selection, range } = this.view;
-		const piece = timing ? null : this.findPiece(point);
-		const rangeEnd = piece || timing ? null : this.getRangeEnd(point.x, point.y);
+		const piece = timing || fade ? null : this.findPiece(point);
+		const rangeEnd = piece || timing || fade ? null : this.getRangeEnd(point.x, point.y);
 		const isAdding = mouseMatches("addClips", e);
 		this.actions.activateRow(this.view.toRow(point.y));
 		this.view.lanes.setPointerCapture(e.pointerId);
@@ -321,8 +381,10 @@ export class TimelineInput {
 			wasSelected: hit && [...this.getHitIds(hit)].every((id) => selection.has(id)),
 			isAdding: isAdding,
 			timing: timing,
+			fade: fade,
+			isShared: Boolean(isShared) && !piece,
 			rangeEnd: rangeEnd,
-			edgeTime: this.getEdgeTime({ hit, timing }, rangeEnd),
+			edgeTime: this.getEdgeTime({ hit, timing, fade }, rangeEnd),
 			fixed: rangeEnd && (rangeEnd === "start" ? range.end : range.start), // The other end stays still
 			before: { selection: selection, range: range, isRangeActive: this.view.isRangeActive },
 			moved: false,
@@ -333,7 +395,7 @@ export class TimelineInput {
 		this.drag.toDetach = piece;
 		this.drag.isRipple = this.tool === "ripple" && !piece && (this.drag.type === "start" || this.drag.type === "end") && !rangeEnd;
 		if (!this.drag.isSlip && (this.drag.type === "bar" || this.drag.type === "label" || piece)) this.view.lanes.style.cursor = "grabbing";
-		if (hit && !timing && this.drag.type !== "range" && !this.drag.wasSelected) {
+		if (hit && !timing && this.drag.type !== "range" && !this.drag.wasSelected && !this.drag.isShared) {
 			this.actions.select(new Set([...this.drag.kept, ...this.drag.hitIds]));
 		}
 	}
@@ -364,6 +426,7 @@ export class TimelineInput {
 			// Pressing below its name doesn't select it
 			if (!this.view.selection.has(drag.clip.id)) this.actions.select(new Set([...drag.kept, drag.clip.id]));
 		}
+		if (drag.isShared && !this.view.selection.has(drag.clip.id)) this.actions.select(drag.hitIds);
 		this.prepare();
 		if (drag.type === "range" && !drag.rangeEnd) drag.fixed = Math.max(0, drag.startTime + this.snap([drag.startTime], { nearby: this.findBoundaries(drag.startTime, drag.startRow, drag.startRow) }));
 		this.scrollNearEdges();
@@ -409,6 +472,7 @@ export class TimelineInput {
 			// The clips might have been selected by a range, but now it's them which are being edited
 			this.actions.select(this.view.selection);
 		}
+		drag.following = drag.type === "start" || drag.type === "end" ? this.findFollowing(drag.clip) : null;
 		// Only line up with things which aren't moving
 		const moving = drag.type === "range" ? new Set() : drag.type === "bar" ? this.view.selection : linkedIds(this.project.state, new Set([drag.clip.id]));
 		if (drag.isRipple) {
@@ -416,7 +480,9 @@ export class TimelineInput {
 				if (clip.track === drag.clip.track && clip.start > drag.clip.start) moving.add(clip.id);
 			}
 		}
-		drag.targets = this.snapsTo.clips ? [0, this.view.playhead] : [];
+		// Selecting a range puts the playhead at its start, and it follows
+		const isPlayheadMoving = drag.following && drag.following.start && Math.abs(this.view.playhead - drag.following.range.start) < 1e-4;
+		drag.targets = this.snapsTo.clips ? [0, ...(isPlayheadMoving ? [] : [this.view.playhead])] : [];
 		for (const clip of this.project.state.clips) {
 			if (moving.has(clip.id)) continue;
 			if (this.snapsTo.clips) drag.targets.push(clip.start, clipEnd(clip));
@@ -426,6 +492,31 @@ export class TimelineInput {
 		if (drag.isRipple && this.ripplesAllTracks) drag.targets = drag.targets.filter((time) => time <= clipEnd(drag.clip) + 1e-6 || time === this.view.playhead);
 		// The start of the clip stays still, so there's nothing for it to line up with except its own words and phonemes
 		if (drag.isRipple && drag.type === "start") drag.targets = [];
+	}
+
+	// Which ends of the range are in the same place as the edges of a clip, so they can move together, as { range, start, end }. The start and end are
+	// the names of edges, or null for those which stay still. It's null if neither moves
+	findFollowing(clip) {
+		const { range } = this.view;
+		const row = this.project.state.tracks.findIndex((track) => track.id === clip.track);
+		if (!range || this.view.isSingle || row < range.top || row > range.bottom) return null;
+		const findEdge = (time) => Math.abs(clip.start - time) < SAME_TIME ? "start" : Math.abs(clipEnd(clip) - time) < SAME_TIME ? "end" : null;
+		const [start, end] = [findEdge(range.start), findEdge(range.end)];
+		return start || end ? { range, start, end } : null;
+	}
+
+	moveRangeWithClip() {
+		const { following, clip, before } = this.drag;
+		const now = following && findById(this.project.state.clips, clip.id);
+		if (!now) return;
+		const edges = { start: Math.max(0, now.start), end: clipEnd(now) };
+		const { range } = following;
+		const start = following.start ? edges[following.start] : range.start;
+		const end = following.end ? edges[following.end] : range.end;
+		// The end which moves stops at the one which doesn't
+		const moved = { ...range, start: following.end ? start : Math.min(start, end), end: Math.max(start, end) };
+		if (before.isRangeActive) this.actions.selectRange(moved);
+		else this.actions.setRange(moved);
 	}
 
 	// Runs another edit without ending the drag, so shortcuts work while holding a clip. Dragging always starts again
@@ -603,6 +694,16 @@ export class TimelineInput {
 			});
 		} else if (this.drag.timing) {
 			this.applyTiming(moveBy);
+		} else if (type === "fade") {
+			const { fade } = this.drag;
+			if (fade.part === "middle") {
+				const middle = 1 - (fade.y + point.y - this.drag.startY - fade.top) / fade.height;
+				this.project.update((state) => setFadeMiddle(state, clip.id, fade.isStart, middle));
+				return;
+			}
+			const time = fade.time + moveBy;
+			const to = time + this.snap([time], { nearby: this.getBoundaries(clip) });
+			this.project.update((state) => moveFade(state, clip.id, fade.isStart, to));
 		} else if (type === "slip") {
 			this.view.snapLine = null;
 			const distance = point.noSnap ? moveBy : this.snapSlip(clip, moveBy);
@@ -621,19 +722,20 @@ export class TimelineInput {
 				if (isStretching) stretchEdge(state, held, time, type === "start");
 				else trimLinked(state, held, time, type === "start", isRipple, this.ripplesAllTracks);
 			});
+			this.moveRangeWithClip();
 		}
 	}
 
 	release() {
 		if (!this.drag) return;
-		const { type, clip, moved, timing } = this.drag;
+		const { type, clip, moved, timing, following } = this.drag;
 		if (!moved) {
 			this.click();
 		} else if (type === "range") {
 			this.actions.finishRange();
 		} else {
 			this.project.commit();
-			if (timing && timing.block) this.actions.finishRange(); // It moved too
+			if (following || (timing && timing.block)) this.actions.finishRange(); // It moved too
 			if (type === "bar") this.actions.activateTrack(findById(this.project.state.clips, clip.id).track);
 		}
 		this.finish();
@@ -642,7 +744,11 @@ export class TimelineInput {
 	// Letting go without dragging moves the playhead there, whatever was pressed. On an edge it goes exactly to it. The name of a
 	// clip is the exception, as that only selects it, and so is choosing several clips
 	click() {
-		const { type, clip, wasSelected, hitIds, isAdding, kept, startTime, startRow, rangeEnd, edgeTime, timing, point } = this.drag;
+		const { type, clip, wasSelected, hitIds, isAdding, kept, startTime, startRow, rangeEnd, edgeTime, timing, point, isShared } = this.drag;
+		if (isShared) {
+			this.actions.seek(edgeTime); // The same as clicking an end of the range, which keeps it
+			return;
+		}
 		const isClip = type !== "range" && !timing;
 		if (!isClip) {
 			if (!rangeEnd) this.actions.select(kept);
@@ -656,12 +762,17 @@ export class TimelineInput {
 		this.actions.seek(edgeTime ?? this.snapTime(startTime, point.noSnap, [], startRow));
 	}
 
-	// Double clicking a phoneme selects its time, and anywhere else within a word selects the word's. Between words it
+	// Double clicking part of a fade resets it. Double clicking a phoneme selects its time, and anywhere else within a word selects the word's. Between words it
 	// selects all of the clip's. On the clip's title, it changes what it says, or opens the recording if it has no words.
 	// Between clips, it selects the gap
 	doubleClick(e) {
 		const { x, y } = this.getPoint(e);
 		if (this.isDragging) return;
+		const { fade } = this.findTarget(this.getPoint(e));
+		if (fade) {
+			this.project.change((state) => fade.part === "middle" ? setFadeMiddle(state, fade.clip.id, fade.isStart) : resetFade(state, fade.clip.id, fade.isStart));
+			return;
+		}
 		// Labels count even at the edge of a clip, or there would be little of a short phoneme left to click
 		const label = this.view.findLabel(x, y);
 		const hit = this.view.findClip(x, y);
@@ -691,9 +802,9 @@ export class TimelineInput {
 			this.actions.endSeek();
 		}
 		if (!this.drag) return;
-		const { type, moved, before, piece, timing } = this.drag;
+		const { type, moved, before, piece, timing, following } = this.drag;
 		this.project.cancel();
-		if ((type === "range" || piece || (timing && timing.block)) && moved) {
+		if ((type === "range" || piece || following || (timing && timing.block)) && moved) {
 			if (before.isRangeActive) {
 				this.actions.selectRange(before.range);
 			} else {

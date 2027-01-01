@@ -4,7 +4,7 @@
 // Each method turns one moment of audio into a cost for every lag, where 0 is a perfect repeat
 
 const HOP = 0.005; // Seconds between measurements
-const WINDOW = 1.5; // Audio to compare each time, in periods of the lowest pitch
+const WINDOW = 1.5; // Audio to compare each time, in periods of the lowest pitch. Methods can have their own
 const MAX_CANDIDATES = 8;
 
 // "voicing" is the cost of deciding there's no pitch, so lower is stricter.
@@ -14,6 +14,7 @@ export const lagMethods = {
 	// Mauch and Dixon, 2014. YIN has to pick one threshold for what counts as a repeat, so this tries many and
 	// lets them vote. The votes become probabilities, which also decide if there's a pitch at all
 	pyin: {
+		window: 1, // Any longer and it loses voices whose pitch changes quickly
 		octaveCost: 0,
 		jumpCost: 0.5,
 		switchCost: 0.2,
@@ -262,7 +263,7 @@ export function trackLags(audio, method, options) {
 	const hop = HOP * audio.smallRate;
 	const minLag = Math.max(2, Math.floor(audio.smallRate / options.maxPitch));
 	const maxLag = Math.ceil(audio.smallRate / options.minPitch) + 1;
-	const frame = new Frame(samples, Math.round(WINDOW * maxLag), maxLag);
+	const frame = new Frame(samples, Math.round((method.window || WINDOW) * maxLag), maxLag);
 	const costs = new Float64Array(maxLag + 1);
 	const quietest = audio.smallLoudness * options.silence;
 	const moments = [];

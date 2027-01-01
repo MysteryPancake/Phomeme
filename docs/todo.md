@@ -39,8 +39,6 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- Option types a symbol there, so `readKeys` doesn't recognise Alt+N or Alt+W
 
 ## Pitch and stretching
-- [ ] Stretching clips to fit when a label's timing is corrected
-	- See "Correcting a boundary" in `design.md`
 - [ ] Hearing alternatives for a sentence with the pitch, stretch and formants they'll have
 - [ ] Listen to shifted clips from real recordings
 	- Nobody has listened yet. Searching 9 seconds of Rosen in word-sized pieces found the same pitch as searching it whole, apart from 1 period in 432. Rougher voices could be worse
@@ -55,9 +53,16 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- From the author's `noteinversion` experiment
 
 ## Audio
-- [ ] Crossfading **(author)**
-	- See "Crossfades" in `design.md`. The PSOLA library also can't line up the peaks of two clips yet
-	- Before that, move marks towards the deepest dips so they land on the same part of each period. About 9% of the voice is in stretches where they don't, see "Where marks land in each period" in `psola.md`
+- [ ] Crossfades when listening to alternatives for a sentence
+	- The finished sentence fades its joins, but the previews are still cuts
+- [ ] Listen to crossfades in real sentences, and adjust how long they are
+	- The default is 0.03 seconds, as `fade` in `USUAL_SETTINGS` in `Sentences.js`, which was chosen without hearing it. The Sentence panel can change it
+- [ ] Changing the two curves of a crossfade separately
+	- See "Crossfades" in `design.md`
+- [ ] Move marks towards the deepest dips, so they land on the same part of each period
+	- Crossfades can't line up the peaks properly where they don't, which is about 9% of the voice. See "Where marks land in each period" in `psola.md`
+- [ ] Fix the first and last two periods where a voice starts or stops suddenly
+	- They can be up to 4 semitones off with any detection method, and smoothing spreads a little of that over about ten periods. See the things tried under "Finding the peaks" in `psola.md`
 - [ ] Automatic click and pop removal **(author)**
 - [ ] Audio effects such as normalization or silence removal **(author)**
 

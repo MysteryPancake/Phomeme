@@ -25,8 +25,8 @@ export class Playback {
 		};
 		getElement("metronome").setAttribute("aria-pressed", this.studio.metronome.isOn);
 		try {
-			this.view.followsPlayhead = window.localStorage.getItem(FOLLOW_KEY) !== "false";
-			this.view.scrollsContinuously = this.view.followsPlayhead && window.localStorage.getItem(SCROLLING_KEY) === "true";
+			this.view.followsPlayhead = window.localStorage.getItem(FOLLOW_KEY) === "true";
+			this.view.scrollsContinuously = window.localStorage.getItem(SCROLLING_KEY) === "true";
 		} catch (error) {
 			// The browser doesn't allow storage, so these keep their defaults
 		}
@@ -38,7 +38,7 @@ export class Playback {
 		if (!this.engine.playing) this.studio.meters.reset();
 		// Like other editors, silence can be played too. It stops at the end of the timeline, not the last clip
 		this.cursor = this.engine.play(this.cursor < this.view.length ? this.cursor : 0);
-		this.view.isCentring = this.view.scrollsContinuously;
+		this.view.isCentring = this.view.canCentre;
 		this.followPlayhead();
 		this.studio.meters.start();
 	}
@@ -150,7 +150,7 @@ export class Playback {
 			move: (seconds) => {
 				const time = Math.max(0, Math.min(Math.max(this.view.reach, seekFrom), seekFrom + seconds));
 				this.seek(time);
-				if (this.view.followsPlayhead) this.view.show(time);
+				this.view.show(time);
 			},
 			end: () => this.endSeek(),
 			cancel: () => {
@@ -239,21 +239,29 @@ export class Playback {
 		this.showPlayhead(time);
 	}
 
-	// Continuous scrolling is one way of following, so turning it on turns this on, and turning this off turns it off
 	toggleFollowing() {
-		const isFollowing = !this.view.followsPlayhead;
-		this.setScrolling(isFollowing, isFollowing && this.view.scrollsContinuously);
+		this.view.followsPlayhead = !this.view.followsPlayhead;
+		this.finishFollowChange();
 	}
 
-	toggleScrolling() {
-		const isContinuous = !this.view.scrollsContinuously;
-		this.setScrolling(isContinuous || this.view.followsPlayhead, isContinuous);
+	// How it follows, which is remembered while following is off
+	setScrolling(scrollsContinuously) {
+		this.view.scrollsContinuously = scrollsContinuously;
+		this.finishFollowChange();
 	}
 
-	setScrolling(followsPlayhead, scrollsContinuously) {
-		const view = this.view;
-		Object.assign(view, { followsPlayhead, scrollsContinuously });
-		view.isCentring = view.scrollsContinuously && (Boolean(this.engine.playing) || this.studio.recording.isOn);
+	// Named like Ableton's
+	getBehaviorItem() {
+		const { scrollsContinuously } = this.view;
+		return { label: "Follow behavior", submenu: [
+			{ label: "Page", checked: !scrollsContinuously, action: () => this.setScrolling(false) },
+			{ label: "Scroll", checked: scrollsContinuously, action: () => this.setScrolling(true) }
+		] };
+	}
+
+	finishFollowChange() {
+		const { view } = this;
+		view.isCentring = view.canCentre && (Boolean(this.engine.playing) || this.studio.recording.isOn);
 		try {
 			window.localStorage.setItem(FOLLOW_KEY, view.followsPlayhead);
 			window.localStorage.setItem(SCROLLING_KEY, view.scrollsContinuously);

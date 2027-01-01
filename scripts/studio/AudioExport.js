@@ -1,6 +1,7 @@
 // Render the same mix as playback, without looping or the metronome.
 import { createInterpolator, resampleBlock } from "../audio/Resample.js";
-import { clipEnd, SILENT } from "./Clips.js";
+import { SILENT } from "./Clips.js";
+import { findEdges, findFades, getReach } from "./Crossfades.js";
 import { isSilenced, scheduleClips } from "./Engine.js";
 import { getClipFiles } from "./Recordings.js";
 import { findRuns } from "./Shifter.js";
@@ -18,8 +19,10 @@ export function planAudio(state, library, { start, end, rate, outputRate, isFloa
 		Math.ceil(length / 1152 + 1) * 144 * bitrate * 1000 / outputRate;
 	const tracks = new Set(state.tracks.filter((track) => !isSilenced(state, track) && track.volume > SILENT).map((track) => track.id));
 	const files = new Set();
+	const edges = findEdges(findFades(state));
 	const clips = state.clips.filter((clip) => {
-		if (!tracks.has(clip.track) || clip.volume <= SILENT || clip.start >= end || clipEnd(clip) <= start) return false;
+		const reach = getReach(clip, edges);
+		if (!tracks.has(clip.track) || clip.volume <= SILENT || reach.start >= end || reach.end <= start) return false;
 		const { audio } = getClipFiles(state, clip);
 		if (!audio) return false;
 		const file = library.get(audio);
@@ -48,6 +51,7 @@ export async function* renderAudio(plan, library, signal, onProgress = () => {})
 	signal.throwIfAborted();
 	const { state } = plan;
 	const sounds = findRuns(state).size > 0 ? await library.shifter.prepare(state, signal, plan.quality) : new Map();
+	if (findFades(state).length > 0) await library.crossfades.prepare(state, signal);
 	const blocks = renderMix(plan, library, sounds, signal, onProgress);
 	if (plan.format === "mp3") {
 		yield* encodeMp3(plan, blocks, signal);
@@ -96,7 +100,7 @@ async function* renderMix(plan, library, sounds, signal, onProgress) {
 		const from = Math.max(0, Math.floor(offset * speed) - padding);
 		const until = Math.min(frames, Math.ceil((offset + count) * speed) + padding);
 		const context = new OfflineAudioContext(2, until - from, rate);
-		scheduleClips(context, state, library, (first + from) / rate, 0, (first + until) / rate, undefined, (clip) => sounds.get(clip.id));
+		scheduleClips(context, state, library, (first + from) / rate, 0, (first + until) / rate, undefined, (clip) => sounds.get(clip.id), quality);
 		const mix = await context.startRendering();
 		signal.throwIfAborted();
 		yield outputChannels(mix, plan.mode).map((samples) => {

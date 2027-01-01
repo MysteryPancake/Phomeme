@@ -60,11 +60,13 @@ class Sinc {
 		this.keepsWhole = cutoff === 1;
 		this.reach = Math.ceil(crossings / cutoff);
 		this.size = this.reach * 2;
-		this.table = new Float64Array((STEPS + 1) * this.size);
-		for (let step = 0; step <= STEPS; step++) {
+		// Wider filters are smoother, so they need less detail. Otherwise the table would be huge at high speeds
+		this.steps = Math.max(4, Math.ceil(STEPS * cutoff));
+		this.table = new Float64Array((this.steps + 1) * this.size);
+		for (let step = 0; step <= this.steps; step++) {
 			const weights = new Float64Array(this.size);
 			for (let i = 0; i < this.size; i++) {
-				const distance = (i + 1 - this.reach - step / STEPS) * cutoff;
+				const distance = (i + 1 - this.reach - step / this.steps) * cutoff;
 				weights[i] = sinc(distance) * taper(distance / crossings);
 			}
 			this.table.set(normalize(weights), step * this.size);
@@ -73,7 +75,7 @@ class Sinc {
 
 	read(samples, position) {
 		const index = Math.floor(position);
-		const place = (position - index) * STEPS;
+		const place = (position - index) * this.steps;
 		if (place === 0 && this.keepsWhole) return index >= 0 && index < samples.length ? samples[index] : 0;
 		const step = Math.floor(place);
 		const row = step * this.size;

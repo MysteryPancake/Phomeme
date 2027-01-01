@@ -17,7 +17,7 @@ export class FileList {
 	// "getEntries" returns { id, name, fileName, type, contents, details, isMissing, isUnsaved, isShown, isOpen, depth, kind } for each row,
 	// and whatever else the columns show. Rows with "isDownloading" have a bar for their "progress", from 0 to 1, or null if it isn't known.
 	// IDs are text. The type is "session", "file", "fileGroup" for files which are grouped, "groupFile" for a file inside one, or "folder".
-	// The kind is "audio", "transcript" or "video", for the picture. Only rows which can open have "isOpen", and the depth is how many
+	// The kind is "audio", "transcript" or "video", for the picture. Only rows which can open have "isOpen", and an arrow instead of a picture, and the depth is how many
 	// rows it's inside. The details are for the tooltip, and so is the file name, which has its extension.
 	// The actions are { open(ids), toggle(id), rename(id, name), startDrag(ids), endDrag(), move(ids, index) }. The index is which row they go before
 	constructor(list, header, columns, getEntries, actions) {
@@ -47,7 +47,12 @@ export class FileList {
 		});
 		header.addEventListener("scroll", () => {
 			list.scrollLeft = header.scrollLeft; // Tab can scroll to a button
+			header.scrollLeft = list.scrollLeft; // It might not reach as far
 		});
+		// Leaves room for the scrollbar below it. Reserving it with scrollbar-gutter stopped Chrome scrolling the header all the way, so the rows ended up left of it
+		new ResizeObserver(() => {
+			header.style.setProperty("--scrollbar", `${list.offsetWidth - list.clientWidth}px`);
+		}).observe(list);
 		columns.onChange(() => {
 			this.showHeader();
 			this.update();
@@ -82,7 +87,7 @@ export class FileList {
 			button.setAttribute("aria-label", direction ? `${button.title}, ${direction}` : button.title);
 			button.addEventListener("click", () => this.columns.sortBy(id));
 			return button;
-		}), ...shown.map((column, i) => this.createEdge(i)));
+		}), ...shown.slice(1).map((column, i) => this.createEdge(i)));
 		const button = [...this.header.children].find((button) => button.dataset.id === focused);
 		if (button) button.focus();
 	}
@@ -92,8 +97,11 @@ export class FileList {
 
 	showWidths(widths, filler = 0) {
 		const style = this.header.parentElement.style;
-		style.setProperty("--columns", widths.map((width, i) => i === filler ? `minmax(${width}px, 1fr)` : `${width}px`).join(" "));
-		style.setProperty("--columns-width", `${this.getTotal(widths)}px`);
+		const last = widths.length - 1;
+		// The last can be wide from filling the room, which it gives back if the panel gets narrower
+		const smallest = widths.map((width, i) => i === last ? Math.min(width, COLUMNS.find(({ id }) => id === this.columns.shown[i].id).width) : width);
+		style.setProperty("--columns", widths.map((width, i) => `minmax(${smallest[i]}px, ${i === filler ? "1fr" : `${width}px`})`).join(" "));
+		style.setProperty("--columns-width", `${this.getTotal(smallest)}px`);
 	}
 
 	getTotal(widths) {
@@ -106,10 +114,10 @@ export class FileList {
 	}
 
 	fits(widths) {
-		return this.getTotal(widths) <= this.header.clientWidth + 0.5;
+		return this.getTotal(widths) <= this.list.clientWidth + 0.5;
 	}
 
-	// The right edge of a column
+	// Between a column and the next. The last has nothing after it, so it only changes along with the one before
 	createEdge(index) {
 		const edge = document.createElement("span");
 		edge.className = "edge";
@@ -137,15 +145,12 @@ export class FileList {
 		const { index, widths: before } = this.resize;
 		const last = before.length - 1;
 		const widths = [...before];
-		widths[index] = Math.max(index === 0 ? NARROWEST_NAME : NARROWEST, before[index] + distance);
-		if (index === last) {
-			// Nothing is after it to fill the room, so the name does as usual
-			widths[0] = this.columns.shown[0].width;
-			this.showWidths(widths, 0);
-			return;
+		if (this.fits(before)) {
+			// The room comes from the last one, so nothing is pushed off the side
+			widths[last] = Math.min(before[last], NARROWEST);
+			distance = Math.min(distance, before[last] - widths[last]);
 		}
-		// Gives up its spare room before anything has to scroll
-		if (this.fits(before)) widths[last] = Math.min(before[last], COLUMNS.find(({ id }) => id === this.columns.shown[last].id).width);
+		widths[index] = Math.max(index === 0 ? NARROWEST_NAME : NARROWEST, before[index] + distance);
 		this.showWidths(widths, last);
 	}
 
@@ -169,7 +174,7 @@ export class FileList {
 		this.showWidths(this.columns.shown.map(({ width }) => width));
 	}
 
-	// Makes a column just wide enough for its longest text
+	// Makes a column just wide enough for its longest text, or as wide as there's room for
 	fitColumn(index) {
 		const range = document.createRange();
 		const measure = (element) => {
@@ -183,11 +188,12 @@ export class FileList {
 			if (text.width > 0) width = Math.max(width, text.right - cells[index].getBoundingClientRect().left);
 		}
 		width = Math.max(index === 0 ? NARROWEST_NAME : NARROWEST, Math.ceil(width) + 1);
-		if (index > 0 || this.columns.shown.length === 1) {
+		const widths = this.measureWidths();
+		if (index > 0) {
+			if (this.fits(widths)) width = Math.min(width, Math.floor(widths[index] + widths[0] - this.columns.shown[0].width));
 			this.columns.setWidths({ [this.columns.shown[index].id]: width });
 			return;
 		}
-		const widths = this.measureWidths();
 		this.resize = { index, widths };
 		this.resizeTo(width - widths[0]);
 		this.resize = null;
@@ -231,14 +237,9 @@ export class FileList {
 			const label = document.createElement("span");
 			label.className = "label";
 			label.style.paddingLeft = `${depth * 16}px`;
-			const arrow = document.createElement("span");
-			arrow.className = isOpen === undefined ? "space" : "arrow";
-			label.append(arrow);
-			if (type !== "folder") {
-				const picture = document.createElement("span");
-				picture.className = `picture ${type === "session" ? "session" : getPicture(kind)}`;
-				label.append(picture);
-			}
+			const picture = document.createElement("span"); // Rows which open have an arrow instead
+			picture.className = isOpen === undefined ? `picture ${type === "session" ? "session" : getPicture(kind)}` : "arrow";
+			label.append(picture);
 			const text = document.createElement("span");
 			text.className = "name";
 			text.textContent = name;

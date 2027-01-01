@@ -99,6 +99,7 @@
 					<label class="field" title="How much it matters that the same sounds come after">After <input type="text" id="sentenceAfter" class="time" autocomplete="off" spellcheck="false"></label>
 					<label class="field" title="How much it matters that the length is normal">Duration <input type="text" id="sentenceDuration" class="time" autocomplete="off" spellcheck="false"></label>
 					<label class="field" title="How much to avoid cutting between recordings">Fewer cuts <input type="text" id="sentenceCuts" class="time" autocomplete="off" spellcheck="false"></label>
+					<label class="field" title="How long clips fade into each other for">Fade <input type="text" id="sentenceFade" class="time" autocomplete="off" spellcheck="false"></label>
 					<label class="tick"><input type="checkbox" id="sentenceWholeWords">Whole words</label>
 					<label class="tick"><input type="checkbox" id="sentenceSimilar">Similar phonemes</label>
 					<label class="field">Say as <input type="text" id="sentenceSay" autocomplete="off" spellcheck="false"></label>
@@ -150,6 +151,7 @@
 					<h2>Playback</h2>
 					<div class="settings">
 						<div class="field" title="How to read between samples while playing, for clips whose pitch, stretch or formants were changed. Exports have their own"><span id="playbackQualityLabel">Interpolation</span><button id="playbackQuality" class="dropdown" aria-haspopup="menu" aria-expanded="false" aria-labelledby="playbackQualityLabel playbackQualityName"><span id="playbackQualityName"></span></button></div>
+						<label class="tick" title="Adds a fade too short to hear to the start and end of every clip, unless it already fades. This is for exports too"><input type="checkbox" id="softensCuts">Prevent pops where clips start and end</label>
 					</div>
 					<h2>Recording</h2>
 					<div class="settings">
@@ -165,6 +167,8 @@
 					<details>
 						<summary>Mouse controls</summary>
 						<dl>
+							<dt>Scroll through the tracks</dt><dd>Scroll over the track list, or hold Ctrl and scroll over the timeline</dd>
+							<dt>Zoom or move sideways</dt><dd>Scroll over the timeline to zoom, or hold Shift to move sideways. The keys can be changed above</dd>
 							<dt>Move a clip</dt><dd>Drag its name, or any word or phoneme’s label</dd>
 							<dt>Move a word or phoneme in single view</dt><dd>Drag its label. Words take their phonemes with them, and phonemes stay inside their word</dd>
 							<dt>Trim a clip and move the ones after it</dt><dd>Drag its edges with the ripple edit tool</dd>
@@ -192,7 +196,7 @@
 							<dt>Change a time, tempo or time signature</dt><dd>Scroll over it, or drag it up or down</dd>
 							<dt>Tap, reset or choose a tempo</dt><dd>Right click the tempo</dd>
 							<dt>Reset or choose a time signature</dt><dd>Right click the time signature</dd>
-							<dt>Change volume or panning</dt><dd>Drag its knob or number up or down. Double click the knob to reset</dd>
+							<dt>Change volume or panning</dt><dd>Drag its knob or number up or down, or scroll over it. Double click the knob to reset</dd>
 						</dl>
 					</details>
 				</div>

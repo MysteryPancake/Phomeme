@@ -1,12 +1,17 @@
 // The Sentence panel, which has the text and settings of whichever words are selected on the timeline, and a list of other ways to say
 // them. Sentences are made in SentenceWindow.js
 
-import { DEFAULTS, describeRuns, HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
+import { describeRuns, HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
 import { AlternativeList, LISTEN_DELAY } from "./AlternativeList.js";
 import { addNumberEditing } from "./NumberEditing.js";
 import { getElement } from "./Page.js";
-import { getPronunciations, getSettings, isSpoken, setPronunciation, setSentenceSettings } from "./Sentences.js";
+import { getPronunciations, getSettings, isSpoken, LONGEST_FADE, setPronunciation, setSentenceFade, setSentenceSettings, USUAL_SETTINGS } from "./Sentences.js";
 
+// Settings which are numbers. The scale is from what's saved to what's shown, and the highest is what's shown
+const NUMBERS = {
+	...Object.fromEntries(WEIGHTS.map((name) => [name, { unit: "%", scale: 1, highest: HIGHEST_WEIGHT }])),
+	fade: { unit: " ms", scale: 1000, highest: LONGEST_FADE * 1000 }
+};
 const TICKS = { sentenceWholeWords: "usesWords", sentenceSimilar: "usesSimilar" };
 const TYPING_DELAY = 350; // Milliseconds after typing before it plays the result
 const SEARCH_DELAY = 80; // Milliseconds after anything changes before it searches, as dragging changes things constantly
@@ -87,24 +92,28 @@ export class SentencePanel {
 	// What a setting goes back to. Words go back to what the rest of the sentence has
 	getDefault(name) {
 		const { sentence, words } = this.mixing.getSelected();
-		return words ? sentence.settings[name] : DEFAULTS[name];
+		return words ? getSettings(sentence)[name] : USUAL_SETTINGS[name];
+	}
+
+	edit(state, id, words, name, value, voices) {
+		return name === "fade" ? setSentenceFade(state, id, words, value) : setSentenceSettings(state, id, words, { [name]: value }, voices);
 	}
 
 	// Undefined resets it
 	setValue(name, value) {
 		const selected = this.mixing.getSelected();
-		if (selected) this.mixing.changeSelected(selected, (state, id, words, voices) => setSentenceSettings(state, id, words, { [name]: value }, voices));
+		if (selected) this.mixing.changeSelected(selected, (state, id, words, voices) => this.edit(state, id, words, name, value, voices));
 	}
 
-	getWeightBox(name) {
+	getNumberBox(name) {
 		return getElement(`sentence${name[0].toUpperCase()}${name.slice(1)}`);
 	}
 
 	addSettings() {
-		for (const name of WEIGHTS) {
+		for (const [name, { scale, highest }] of Object.entries(NUMBERS)) {
 			let drag = null;
-			const limit = (value) => Math.max(0, Math.min(HIGHEST_WEIGHT, Math.round(value)));
-			addNumberEditing(this.getWeightBox(name), (text) => {
+			const limit = (shown) => Math.max(0, Math.min(highest, Math.round(shown))) / scale;
+			addNumberEditing(this.getNumberBox(name), (text) => {
 				const value = parseFloat(text);
 				if (Number.isFinite(value)) this.setValue(name, limit(value));
 				this.update();
@@ -113,7 +122,7 @@ export class SentencePanel {
 				step: 10,
 				start: () => {
 					const selected = this.mixing.getSelected();
-					drag = selected && this.mixing.data ? { before: this.getValue(name) ?? this.getDefault(name), ids: selected.ids, id: selected.sentence.id, words: selected.words, voices: this.mixing.getVoices(selected.sentence.sources) } : null;
+					drag = selected && this.mixing.data ? { before: (this.getValue(name) ?? this.getDefault(name)) * scale, ids: selected.ids, id: selected.sentence.id, words: selected.words, voices: this.mixing.getVoices(selected.sentence.sources) } : null;
 					if (!drag) return;
 					this.mixing.hold(selected);
 					this.project.begin();
@@ -121,7 +130,7 @@ export class SentencePanel {
 				move: (amount, isFine) => {
 					if (!drag) return;
 					const value = limit(isFine ? drag.before + amount : Math.round((drag.before + amount) / 5) * 5);
-					this.mixing.step((state) => this.mixing.join(state, drag.ids) && setSentenceSettings(state, drag.id, drag.words, { [name]: value }, drag.voices));
+					this.mixing.step((state) => this.mixing.join(state, drag.ids) && this.edit(state, drag.id, drag.words, name, value, drag.voices));
 					this.mixing.showHeld();
 				},
 				end: () => {
@@ -235,7 +244,7 @@ export class SentencePanel {
 	findSetting(target) {
 		const field = target.closest("#sentencePanel .field, #sentencePanel .tick");
 		const input = field && field.querySelector("input");
-		return input && (WEIGHTS.find((name) => this.getWeightBox(name) === input) || TICKS[input.id]) || null;
+		return input && (Object.keys(NUMBERS).find((name) => this.getNumberBox(name) === input) || TICKS[input.id]) || null;
 	}
 
 	getMenuItems(target) {
@@ -256,10 +265,10 @@ export class SentencePanel {
 		if (!selected) return;
 		const text = getElement("sentenceWords");
 		if (document.activeElement !== text) text.value = this.mixing.getSelectedText(selected);
-		for (const name of WEIGHTS) {
-			const input = this.getWeightBox(name);
+		for (const [name, { unit, scale }] of Object.entries(NUMBERS)) {
+			const input = this.getNumberBox(name);
 			const value = this.getValue(name);
-			if (document.activeElement !== input) input.value = value === null ? "" : `${value}%`;
+			if (document.activeElement !== input) input.value = value === null ? "" : `${Math.round(value * scale)}${unit}`;
 			input.classList.toggle("changed", value !== this.getDefault(name));
 		}
 		for (const [id, name] of Object.entries(TICKS)) {

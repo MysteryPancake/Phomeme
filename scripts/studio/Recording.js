@@ -87,7 +87,7 @@ export class Recording {
 		}
 		getElement("record").setAttribute("aria-pressed", true);
 		getElement("tempo").disabled = true; // Clips would move, but what's playing can't
-		this.view.isCentring = this.view.scrollsContinuously;
+		this.view.isCentring = this.view.canCentre;
 		this.studio.setStatus("Recording...");
 		this.studio.playback.showPlayhead(this.studio.playback.cursor);
 		this.studio.meters.reset();

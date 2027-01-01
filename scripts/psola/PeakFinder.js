@@ -1,31 +1,25 @@
-// Finds the peaks of a voice directly, instead of guessing the pitch first and looking for peaks which fit.
+// Finds the peaks of a voice which fit a pitch. Every detection method finds the pitch for each moment first, then uses this.
 //
 // 1. Every bump in the waveform which could be a pitch peak is a candidate
-// 2. Any two candidates a sensible distance apart are compared. If the audio around both looks the same,
+// 2. Any two candidates about one period apart are compared. If the audio around both looks the same,
 //    they are probably one period apart
 // 3. The chain of candidates with the best total score wins. Chains prefer matching shapes, steady spacing and tall peaks
 //
-// The pitch is then just the distance between peaks. There is no FFT, so nothing is rounded to frequency bins.
-//
-// Methods like YIN work the other way around. They find a pitch for every moment, which can be passed in here as a guide.
-// The same search then finds the real peaks which fit it
+// The final pitch is then just the distance between peaks
 
 export const peakDefaults = {
-	voicing: 0.6, // How different neighbouring periods can be before it counts as noise, from 0 to 1
+	voicing: 1.5, // How different neighbouring periods can be, up to 2. The method already decided where the voice is, so accept nearly anything which fits
 	silence: 0.01, // Volume which counts as silence, relative to the loud parts
 	width: 0.75, // How much audio to compare on each side of a peak, in periods
 	slide: 0.15, // How far a peak can wobble, in periods
 	slideCost: 0.5, // Preference for peaks which don't wobble
 	hold: 0.05, // How strongly marks stick to the peaks, compared to keeping the spacing steady
-	shortCost: 0.05, // Preference for short periods, as every multiple of a period also matches
 	heightReward: 0.05, // Preference for the tallest peaks
 	jumpCost: 0.005, // Seconds of perfect voice needed to make up for a jump of one octave
 	startCost: 0.003 // Seconds of perfect voice needed to make up for starting a new chain
 };
 
-// The guide already decided where the voice is, so accept nearly anything which fits it
-const guidedOptions = { voicing: 1.5, shortCost: 0 };
-const GUIDE_RANGE = 1.25; // How far the peaks can be from the guide, as a ratio
+const GUIDE_RANGE = 1.25; // How far apart the peaks can be compared to the pitch which was found, as a ratio
 
 // Finds every bump which could be a peak. The real peak isn't always taller than the bumps beside it, so keep them all
 function findCandidates(samples, polarity, maxPeriod, quietest) {
@@ -114,7 +108,7 @@ function findBestChains(samples, candidates, limitsAt, sampleRate, options) {
 			// Hopeless links would only slow things down
 			if (difference > options.voicing * 2) continue;
 			const height = (from.relativeHeight + to.relativeHeight) / 2 - 1;
-			const quality = options.voicing - difference - options.shortCost * Math.log2(gap / minPeriod) + options.heightReward * height;
+			const quality = options.voicing - difference + options.heightReward * height;
 			const link = { from: from, to: to, period: period, score: before.score - options.startCost, previous: null, earlier: before.link };
 			for (const previous of from.links) {
 				const score = previous.score - options.jumpCost * Math.abs(Math.log2(period / previous.period));
@@ -200,21 +194,16 @@ function settle(peaks, periods, hold) {
 }
 
 // Returns a list of chains. Each is a list of positions in samples, one for every pitch period.
-// Positions can be between samples. The guide is { hop, periods } from another method, and is optional
+// Positions can be between samples. The guide is { hop, periods } from a detection method, like trackLags returns
 export function findPeaks(audio, settings, guide) {
-	const options = Object.assign({}, peakDefaults, guide ? guidedOptions : {}, settings);
+	const options = Object.assign({}, peakDefaults, settings);
 	const { small, smooth, step, smallRate } = audio;
-	const range = {
-		minPeriod: Math.max(2, Math.floor(smallRate / options.maxPitch)),
-		maxPeriod: Math.ceil(smallRate / options.minPitch)
-	};
 	function limitsAt(position) {
-		if (!guide) return range;
 		const period = guide.periods[Math.min(guide.periods.length - 1, Math.round(position / guide.hop))];
 		// No gap can fit between these limits, so nothing is found where there's no pitch
 		return period > 0 ? { minPeriod: period / GUIDE_RANGE, maxPeriod: period * GUIDE_RANGE } : { minPeriod: 1, maxPeriod: 0 };
 	}
-	const candidates = findCandidates(small, audio.polarity, range.maxPeriod, audio.smallLoudness * options.silence);
+	const candidates = findCandidates(small, audio.polarity, Math.ceil(smallRate / options.minPitch), audio.smallLoudness * options.silence);
 	const chains = findBestChains(small, candidates, limitsAt, smallRate, options);
 	return chains.map(function(chain) {
 		const peaks = chain.peaks.map(function(position) {

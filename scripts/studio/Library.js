@@ -5,6 +5,7 @@
 // Imports, presets, sessions and manual grouping all use the same library groups.
 
 import { removeExtension } from "./Clips.js";
+import { Crossfades } from "./Crossfades.js";
 import { getFileName } from "./FileFinder.js";
 import { areSameTiers } from "./Labels.js";
 import { getLeadKind, KINDS } from "./Recordings.js";
@@ -63,6 +64,8 @@ export class Library {
 		this.pitchLines = new PitchLines(voices);
 		this.spectrogram = new Spectrogram();
 		this.shifter = new Shifter(this, voices); // The sound of clips which were stretched or had their pitch changed
+		this.crossfades = new Crossfades(this, voices);
+		this.softensCuts = true; // If the ends of clips get a tiny fade, see findPops in Crossfades.js
 		// Files are { id, kind, name, path, duration, status, progress, problem, isListed, order, folder }
 		// The path is how sessions refer to it, which is a link for files from presets. The name is from the path until the user changes it
 		// The duration is null until it's known

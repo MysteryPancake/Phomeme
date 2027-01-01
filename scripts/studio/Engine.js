@@ -1,9 +1,12 @@
 // Plays the project
 
-import { SILENT } from "./Clips.js";
+import { clipEnd, SILENT } from "./Clips.js";
+import { findEdges, findFades, findPops, getClipSound, getReach, getSoftened, softenEnd } from "./Crossfades.js";
 import { findRuns } from "./Shifter.js";
 
-const LOOK_AHEAD = 3; // Seconds of looping to schedule in advance. Browsers slow timers to one a second in hidden tabs
+const LOOK_AHEAD = 3; // Seconds to schedule in advance. Browsers slow timers to one a second in hidden tabs
+const HIDDEN_LOOK_AHEAD = 90; // The same for clips in hidden tabs. After a long silence, browsers can slow timers to one a minute
+const FINISHED = 0.1; // Seconds to keep clips for after they end
 const SHORTEST_LOOP = 0.01; // Seconds
 
 export const MASTER = "master"; // The key for the level of everything together
@@ -60,24 +63,11 @@ function setClip(nodes, clip) {
 }
 
 // Everything about the clips which can't be changed without starting them again
-function getTiming(state) {
-	return JSON.stringify(state.clips.map((clip) => [clip.id, clip.track, clip.group, clip.kind, clip.offset, clip.start, clip.duration, clip.reversed, clip.stretch, clip.pitch, clip.formants, clip.blend, clip.window]));
-}
-
-// Browsers can't play backwards, so reversed clips need a reversed copy of the whole recording.
-// Each is made once, and forgotten along with the original
-const reversedBuffers = new WeakMap();
-
-function getReversed(buffer) {
-	if (!reversedBuffers.has(buffer)) {
-		const { numberOfChannels, length, sampleRate } = buffer;
-		const reversed = new AudioBuffer({ numberOfChannels, length, sampleRate });
-		for (let i = 0; i < numberOfChannels; i++) {
-			reversed.copyToChannel(buffer.getChannelData(i).slice().reverse(), i);
-		}
-		reversedBuffers.set(buffer, reversed);
-	}
-	return reversedBuffers.get(buffer);
+function getTiming(state, library) {
+	const found = findFades(state);
+	const pops = library.softensCuts ? [...findPops(state, findEdges(found)).values()].map(({ start, end }) => [start, end]) : null; // Volumes can change these
+	const fades = found.map(({ first, second, start, end, middle }) => [first && first.id, second && second.id, start, end, middle]); // Silencing a clip can change these
+	return JSON.stringify([fades, pops, ...state.clips.map((clip) => [clip.id, clip.track, clip.group, clip.kind, clip.offset, clip.start, clip.duration, clip.reversed, clip.stretch, clip.pitch, clip.formants, clip.blend, clip.window])]);
 }
 
 function createTracks(context, state, output = context.destination) {
@@ -91,50 +81,118 @@ function createTracks(context, state, output = context.destination) {
 	return tracks;
 }
 
-// Schedules every clip between two times in the project, starting at "when" in the context's time.
-// Works on an OfflineAudioContext too, for exporting. "getShifted" finds the sound of a clip which was stretched or shifted
-export function scheduleClips(context, state, library, from, when, until = Infinity, tracks = createTracks(context, state), getShifted = (clip, run) => library.shifter.find(run)) {
+// Plays the clips between two times in the project, starting at "when" in the context's time. Nothing is scheduled until addUntil is called, as even clips
+// which haven't started use processing time. "getShifted" finds the sound of a clip which was stretched or shifted
+export function createSchedule(context, state, library, from, when, until = Infinity, tracks = createTracks(context, state), getShifted = (clip, run) => library.shifter.find(run), interpolation = library.shifter && library.shifter.interpolation) {
 	const runs = findRuns(state);
+	const edges = findEdges(findFades(state));
+	const pops = library.softensCuts ? findPops(state, edges) : new Map();
 	const rate = context.sampleRate;
 	const audioOf = new Map(state.groups.map((group) => [group.id, group.files.audio]));
-	const sources = [];
-	const clips = new Map();
+	const clips = new Map(); // The nodes of those which are playing or about to, by ID
 	// Only use whole samples. Otherwise the browser would read between them, which changes the sound
 	const fromSample = Math.round(from * rate);
 	// Times which are already whole samples can be off by a tiny amount, which shouldn't round up to the next one
 	const whenSample = Math.ceil(when * rate - 0.001);
 	const untilSample = Math.round(until * rate);
-	const scheduleClip = function(clip, audio) {
-		const run = runs.get(clip.id);
-		const buffer = run ? getShifted(clip, run) : library.get(audio).buffer;
-		if (!buffer) return null; // The file is missing, or its sound isn't ready yet
-		const start = Math.round(clip.start * rate);
-		const end = Math.min(untilSample, Math.round((clip.start + clip.duration) * rate));
-		// Rounding the difference means both halves of a split clip round the same way, so they join perfectly.
-		// Reversed clips count from the end of the recording instead, and theirs is the sum which splitting doesn't change
-		// Shifted clips are already backwards if they should be, and only have to find their place in the run
-		const position = run ? start - Math.round(run.at * rate) : clip.reversed ? start + Math.round(buffer.duration * rate) - Math.round((clip.offset + clip.start + clip.duration) * rate) :
-			Math.max(0, start + Math.round((clip.offset - clip.start) * rate));
+	const clipsById = new Map(state.clips.map((clip) => [clip.id, clip]));
+	const findBuffer = (clip) => runs.has(clip.id) ? getShifted(clip, runs.get(clip.id)) : library.get(audioOf.get(clip.group)).buffer;
+	// The earliest first
+	const waiting = state.clips.filter((clip) => (!clip.kind || clip.kind === "audio") && audioOf.get(clip.group)).map((clip) => {
+		const reach = getReach(clip, edges);
+		return { clip: clip, start: Math.round(reach.start * rate), end: Math.round(reach.end * rate) };
+	}).filter(({ start, end }) => end > fromSample && start < untilSample).sort((a, b) => a.start - b.start);
+	// Found now, as they could be forgotten before they're scheduled if something is being changed
+	const buffers = new Map(waiting.map(({ clip }) => [clip.id, findBuffer(clip)]));
+	const getSound = (clip) => getClipSound(clip, runs.get(clip.id), buffers.get(clip.id) || findBuffer(clip), rate);
+	const fadesMade = new Map();
+	const getFade = (fade) => {
+		if (!fadesMade.has(fade)) {
+			const isHeard = fade.end * rate > fromSample && fade.start * rate < untilSample;
+			fadesMade.set(fade, isHeard ? library.crossfades.make(state, fade, runs, [fade.first, fade.second].map((clip) => clip && clipsById.has(clip.id) ? getSound(clip) : null), rate, interpolation) : null);
+		}
+		return fadesMade.get(fade);
+	};
+	// Plays from a position in a buffer, between two samples in the project
+	const play = function(buffer, position, start, end, nodes) {
+		end = Math.min(untilSample, end);
+		// If it's late, such as after the page froze, it skips what was missed to stay in time
+		const late = Math.ceil(context.currentTime * rate - 0.001) - (whenSample + start - fromSample);
 		// A located file can be shorter than the original, so a reversed clip might begin before there's any sound
-		const skip = Math.max(0, fromSample - start, -position);
-		if (start + skip >= end) return null;
+		const skip = Math.max(0, fromSample - start, -position, late);
+		if (start + skip >= end) return;
 		const source = context.createBufferSource();
-		source.buffer = clip.reversed && !run ? getReversed(buffer) : buffer;
-		const nodes = { gain: context.createGain(), panner: null, output: tracks.get(clip.track).input };
-		source.connect(nodes.gain).connect(nodes.output);
-		setClip(nodes, clip);
+		source.buffer = buffer;
+		source.connect(nodes.gain);
 		// Dividing isn't exact, and playing even slightly too long adds a whole sample, which doubles up where clips touch.
 		// Asking for a quarter of a sample less still plays every sample
 		source.start((whenSample + start + skip - fromSample) / rate, (position + skip) / rate, (end - start - skip - 0.25) / rate);
-		sources.push(source);
-		return nodes;
+		nodes.sources.push(source);
 	};
-	for (const clip of state.clips) {
-		if (clip.kind && clip.kind !== "audio") continue;
-		const audio = audioOf.get(clip.group);
-		if (audio) clips.set(clip.id, scheduleClip(clip, audio));
-	}
-	return { sources: sources, clips: clips, startTime: whenSample / rate };
+	// The mix is the same clip, with the volume and panning it has now
+	const scheduleClip = function({ clip, end: reachEnd }, mix) {
+		const sound = getSound(clip);
+		if (!sound) return;
+		const start = Math.round(clip.start * rate);
+		const end = Math.round(clipEnd(clip) * rate);
+		const nodes = { gain: context.createGain(), panner: null, output: tracks.get(clip.track).input, sources: [], endTime: (whenSample + reachEnd - fromSample) / rate };
+		nodes.gain.connect(nodes.output);
+		setClip(nodes, mix);
+		// Fades are separate sounds, with the rest of the clip in between
+		const { before, after } = edges.get(clip.id) || {};
+		let from = before ? Math.round(before.end * rate) : start;
+		let to = after ? Math.round(after.start * rate) : end;
+		const pop = pops.get(clip.id) || {};
+		const length = getSoftened(to - from, rate);
+		const soften = (first, isStart) => {
+			if (first + length > fromSample && first < untilSample) play(softenEnd(sound.buffer, sound.position + first - start, length, isStart), 0, first, first + length, nodes);
+		};
+		if (length > 0 && pop.start) {
+			soften(from, true);
+			from += length;
+		}
+		if (length > 0 && pop.end) {
+			to -= length;
+			soften(to, false);
+		}
+		play(sound.buffer, sound.position + from - start, from, to, nodes);
+		for (const [fade, side] of [[before, 1], [after, 0]]) {
+			const made = fade && getFade(fade);
+			if (made) play(made.sounds[side], 0, made.from, made.to, nodes);
+		}
+		clips.set(clip.id, nodes);
+	};
+	let next = 0;
+	return {
+		clips: clips,
+		startTime: whenSample / rate,
+		// Schedules the clips which start before a time in the context. Call it again with later ones. The mixes are clips to take the volumes from
+		addUntil(time, mixes = state.clips) {
+			const limit = fromSample + time * rate - whenSample;
+			if (next >= waiting.length || waiting[next].start >= limit) return;
+			const mixesById = new Map(mixes.map((clip) => [clip.id, clip]));
+			for (; next < waiting.length && waiting[next].start < limit; next++) {
+				scheduleClip(waiting[next], mixesById.get(waiting[next].clip.id) || waiting[next].clip);
+			}
+		},
+		// Disconnects the clips which have finished, as they would still use processing time
+		trim() {
+			for (const [id, { gain, panner, endTime }] of clips) {
+				if (endTime + FINISHED >= context.currentTime) continue;
+				gain.disconnect();
+				if (panner) panner.output.disconnect();
+				clips.delete(id);
+			}
+		},
+		stop() {
+			for (const source of [...clips.values()].flatMap(({ sources }) => sources)) source.stop();
+		}
+	};
+}
+
+// Schedules all of them at once. Works on an OfflineAudioContext, for exporting
+export function scheduleClips(...options) {
+	createSchedule(...options).addUntil(Infinity);
 }
 
 export class Engine {
@@ -169,29 +227,32 @@ export class Engine {
 			if (part.repeats) part.end = Math.max(part.end, part.start + Math.round(SHORTEST_LOOP * rate) / rate);
 			if (from < part.start || from >= part.end) from = part.start;
 		}
-		this.playing = { from: from, part: part, state: state, bpm: state.bpm, timing: getTiming(state), shifted: this.countShifted(state), interpolation: this.getInterpolation(state), tracks: createTracks(this.context, state, this.output), passes: [] };
+		this.playing = { from: from, part: part, state: state, bpm: state.bpm, timing: getTiming(state, this.library), shifted: this.countShifted(state), joined: this.countJoined(state), interpolation: this.getInterpolation(state), tracks: createTracks(this.context, state, this.output), passes: [] };
 		this.silenceRecordingTrack();
 		this.measureTracks();
 		// Start slightly late, so there's time to schedule everything
 		this.addPass(from, this.context.currentTime + 0.03);
 		this.playing.startTime = this.playing.passes[0].startTime;
 		this.measureFrom = this.playing.startTime;
-		if (part && part.repeats) {
-			this.addPasses();
-			this.playing.timer = setInterval(() => this.addPasses(), 250);
-		}
+		this.lookAhead();
+		this.playing.timer = setInterval(() => this.lookAhead(), 250);
 		if (this.metronome) this.metronome.start(() => this.playing.passes);
 		return from;
 	}
 
 	// The quality of playback, or null if no clips need it
 	getInterpolation(state) {
-		return findRuns(state).size > 0 ? this.library.shifter.interpolation : null;
+		return findRuns(state).size > 0 || findFades(state).length > 0 ? this.library.shifter.interpolation : null;
 	}
 
 	// How many clips have been stretched or shifted, and are ready to play
 	countShifted(state) {
 		return findRuns(state).size > 0 ? this.library.shifter.countReady(state) : 0;
+	}
+
+	// How many fades can have their peaks lined up
+	countJoined(state) {
+		return findFades(state).length > 0 ? this.library.crossfades.countReady(state) : 0;
 	}
 
 	// Needed before takeLevels does anything. Playback works without it
@@ -247,10 +308,21 @@ export class Engine {
 	// One time through the project, or through the part
 	addPass(from, when) {
 		const { part, state, tracks, passes } = this.playing;
-		const pass = scheduleClips(this.context, state, this.library, from, when, part ? part.end : Infinity, tracks);
+		const pass = createSchedule(this.context, state, this.library, from, when, part ? part.end : Infinity, tracks);
 		pass.from = from;
 		pass.endTime = part ? pass.startTime + part.end - from : Infinity;
 		passes.push(pass);
+	}
+
+	// Keeps everything which is about to play scheduled
+	lookAhead() {
+		const { part, passes } = this.playing;
+		if (part && part.repeats) this.addPasses();
+		const until = this.context.currentTime + (document.hidden ? HIDDEN_LOOK_AHEAD : LOOK_AHEAD);
+		for (const pass of passes) {
+			pass.trim();
+			pass.addUntil(until, this.project.state.clips);
+		}
 	}
 
 	// Repeats are scheduled before they're needed, so there's no silence between them
@@ -261,8 +333,8 @@ export class Engine {
 			// If the computer was asleep, carry on from now instead of catching up
 			this.addPass(part.start, Math.max(now, passes[passes.length - 1].endTime));
 		}
-		while (passes[0].endTime < now) {
-			passes.shift();
+		while (passes[0].endTime + FINISHED * 2 < now) {
+			passes.shift().trim();
 		}
 	}
 
@@ -270,9 +342,7 @@ export class Engine {
 		if (!this.playing) return;
 		clearInterval(this.playing.timer);
 		if (this.metronome) this.metronome.stop();
-		for (const source of this.playing.passes.flatMap((pass) => pass.sources)) {
-			source.stop();
-		}
+		for (const pass of this.playing.passes) pass.stop();
 		for (const nodes of this.playing.tracks.values()) {
 			nodes.output.disconnect();
 		}
@@ -303,8 +373,8 @@ export class Engine {
 	update() {
 		if (!this.playing) return;
 		const state = this.project.state;
-		const needsRestart = state.bpm !== this.playing.bpm || getTiming(state) !== this.playing.timing || this.getInterpolation(state) !== this.playing.interpolation || state.tracks.some((track) => !this.playing.tracks.has(track.id)) || this.countShifted(state) > this.playing.shifted;
-		const isReady = findRuns(state).size === 0 || this.library.shifter.isReady(state);
+		const needsRestart = state.bpm !== this.playing.bpm || getTiming(state, this.library) !== this.playing.timing || this.getInterpolation(state) !== this.playing.interpolation || state.tracks.some((track) => !this.playing.tracks.has(track.id)) || this.countShifted(state) > this.playing.shifted || this.countJoined(state) > this.playing.joined;
+		const isReady = (findRuns(state).size === 0 || this.library.shifter.isReady(state)) && (findFades(state).length === 0 || this.library.crossfades.isReady(state));
 		if (needsRestart && isReady && !this.project.isChanging && this.recordingTrack === null) {
 			this.play(this.position);
 			return;

@@ -4,6 +4,7 @@ import { getBoundaries, snapSlip } from "../../scripts/studio/Boundaries.js";
 import { setSoundOption, shiftFormants, fromRecordingTime, getSourceEnd, shiftPitch, stretchClips, stretchEdge } from "../../scripts/studio/Clips.js";
 import { findRuns, Shifter } from "../../scripts/studio/Shifter.js";
 import { areSameDetection, changeDetection, isDetection, PitchDetection } from "../../scripts/studio/PitchDetection.js";
+import { Crossfades, findEdges, findFades, getClipSound, getGains, getNaturalMiddle, moveFade, resetFade, setFadeMiddle } from "../../scripts/studio/Crossfades.js";
 import { PlaybackSettings } from "../../scripts/studio/PlaybackSettings.js";
 import { drawSpectrum, Fourier, getScaleLines, LOWEST, HIGHEST, toFrequency, toHeight } from "../../scripts/audio/Spectrum.js";
 import { getMoments } from "../../scripts/studio/Spectrogram.js";
@@ -49,6 +50,7 @@ import { PresetFiles } from "../../scripts/studio/PresetFiles.js";
 import { createFileTab } from "../../scripts/studio/Tab.js";
 import { Tabs } from "../../scripts/studio/Tabs.js";
 import { addTap, getTappedTempo, TempoTapper } from "../../scripts/studio/TempoTapper.js";
+import { followTiming } from "../../scripts/studio/ClipTiming.js";
 import { Timing } from "../../scripts/studio/Timing.js";
 import { TimelineView } from "../../scripts/studio/TimelineView.js";
 import { createInterpolator } from "../../scripts/audio/Resample.js";
@@ -140,6 +142,10 @@ function checkStretching() {
 	const controls = new ShiftControls({}, () => {});
 	controls.show(2, 1.5, 0.5);
 	check("Pitch shows semitones and stretch shows a percentage", controls.pitch.number.value === "+12 st" && controls.stretch.number.value === "150%" && controls.formants.number.value === "-12 st");
+	shiftPitch(state, idsOf(state.clips), 2 ** 5);
+	shiftFormants(state, idsOf(state.clips), 2 ** -5);
+	controls.show(state.clips[0].pitch, 1, state.clips[0].formants);
+	check("Pitch and formants stop at four octaves", controls.pitch.number.value === "+48 st" && controls.formants.number.value === "-48 st" && controls.pitch.limit(100) === 48 && controls.formants.limit(-100) === -48);
 	check("Reads typed pitches and stretches", parsePitch("-3.5 st") === -3.5 && parsePitch(formatPitch(7)) === 7 && parsePitch("up") === null && parseStretch("80%") === -20 && parseStretch(formatStretch(5)) === 5 && parseStretch("-5") === null);
 }
 
@@ -201,7 +207,7 @@ function checkSpectrogram() {
 
 function checkDetection() {
 	const part = changeDetection([], { method: "yin" }, 1, 2, 5);
-	check("Pitch detection can change for part of a recording", part.length === 3 && part[1].start === 1 && part[1].end === 2 && part[1].settings.method === "yin" && part[2].settings.method === "peaks" && part[2].end === 5);
+	check("Pitch detection can change for part of a recording", part.length === 3 && part[1].start === 1 && part[1].end === 2 && part[1].settings.method === "yin" && part[2].settings.method === "pyin" && part[2].end === 5);
 	check("Resetting pitch detection leaves nothing to save", changeDetection(part, detectionDefaults, 0, Infinity, 5).length === 0);
 	const [pushed] = changeDetection([], { minPitch: 500 }, 0, Infinity, 5);
 	const [lowered] = changeDetection([pushed], { maxPitch: 90 }, 0, Infinity, 5);
@@ -223,6 +229,313 @@ function checkDetection() {
 	check("Pitch detection which is already loaded is kept", clash.isChanged && clash.different.join() === "Voice.wav" && areSameDetection(file.detection, part));
 
 	check("Impossible pitch detection is refused", isDetection(part) && isDetection([]) && !isDetection(broken) && !isDetection([part[0], part[2]]) && !isDetection([{ start: 0, end: 1 }].map((item) => ({ ...item, settings: { method: "yin" } }))));
+}
+
+async function checkCrossfades() {
+	const place = (...clips) => {
+		const state = createState();
+		const group = addGroup(state, "Voice", { audio: "audio1" }, 10);
+		addTrack(state);
+		addTrack(state);
+		for (const [start, duration, track = 0] of clips) addClip(state, group, state.tracks[track].id, start).duration = duration;
+		return state;
+	};
+	const describe = (state) => findFades(state).map(({ first, second, start, end }) => `${state.clips.indexOf(first)}-${state.clips.indexOf(second)} ${start}-${end}`).join();
+	check("Overlapping clips fade into each other", describe(place([0, 3], [2, 3])) === "0-1 2-3" && describe(place([2, 3], [0, 3])) === "1-0 2-3");
+	check("Clips which touch, or are on different tracks, don't", describe(place([0, 2], [2, 3], [1, 3, 1])) === "");
+	check("A clip inside another one plays on top", describe(place([0, 5], [1, 2], [4, 3])) === "0-2 4-5" && describe(place([0, 2], [0, 3])) === "");
+	check("Only two clips fade at once", describe(place([0, 4], [1, 5], [2, 6])) === "0-1 1-3,1-2 3-6", describe(place([0, 4], [1, 5], [2, 6])));
+	const silenced = place([0, 3], [2, 3]);
+	silenced.clips[1].volume = -40;
+	check("Silent clips don't fade others", describe(silenced) === "");
+	const powers = [0, 0.3, 1].flatMap((match) => [0.1, 0.5, 0.8].map((progress) => {
+		const [a, b] = getGains(progress, getNaturalMiddle(match), match);
+		return a * a + b * b + 2 * match * a * b;
+	}));
+	const steps = Array.from({ length: 101 }, (_, i) => i / 100);
+	check("Fades are flat for half of their length at the highest and lowest", steps.every((step) => step > 0.5 || (getGains(step, 1)[0] === 1 && isClose(getGains(step, 0)[1], 0))) && getGains(0.75, 1)[0] < 0.9);
+	check("Fades never go back up, and have no corners in the middle", [0, 0.1, 0.5, 0.6, 0.9, 1].every((middle) => {
+		const falls = steps.map((step) => getGains(step, middle)[0]);
+		const slopes = falls.slice(1).map((fall, i) => fall - falls[i]);
+		return slopes.every((slope) => slope < 1e-9) && Math.abs(slopes[50] - slopes[49]) < 0.002;
+	}));
+	check("Fades keep the same power, however alike the clips are", powers.every((power) => Math.abs(power - 1) < 0.03) && isClose(getGains(0.5, 0.3)[0], 0.3) && getGains(0, 0.5).join() === "1,0" && getGains(1, 0.5).join() === "0,1");
+
+	const dots = [0, 0.1, 0.3, 0.5, 0.71, 0.9, 1];
+	check("Moving the dot never changes the total of two clips", dots.every((middle) => [0, 0.3, 1].every((match) => isClose(getGains(0.5, middle, match)[1], middle) && steps.every((step) => {
+		const [a, b] = getGains(step, middle, match);
+		return isClose(a * a + b * b + 2 * match * a * b, 1) && (match < 1 || isClose(a + b, 1));
+	}))));
+	check("Both clips only ever fade one way, without corners", dots.every((middle) => [0, 0.3, 1].every((match) => [0, 1].every((side) => {
+		const slopes = steps.slice(1).map((step, i) => (getGains(step, middle, match)[side] - getGains(steps[i], middle, match)[side]) * (side ? 1 : -1));
+		return slopes.every((slope) => slope > -1e-9) && Math.abs(slopes[50] - slopes[49]) < 0.004;
+	}))));
+
+	const voice = Float32Array.from([...createVowel(1.5, () => 120), ...createVowel(1.5, () => 165)]);
+	const createBuffer = (samples) => {
+		const buffer = new AudioBuffer({ length: samples.length, sampleRate: RATE });
+		buffer.copyToChannel(samples, 0);
+		return buffer;
+	};
+	const file = { name: "Voice", kind: "audio", status: "ready", buffer: createBuffer(voice), blob: {}, duration: 3 };
+	const library = { get: () => file, isMissing: () => false };
+	const voices = new VoiceWorker();
+	library.shifter = new Shifter(library, voices);
+	library.crossfades = new Crossfades(library, voices);
+	const { signal } = new AbortController();
+	const play = async (state) => {
+		if (findRuns(state).size > 0) await library.shifter.prepare(state, signal);
+		await library.crossfades.prepare(state, signal);
+		const context = new OfflineAudioContext(1, 3 * RATE, RATE);
+		scheduleClips(context, state, library, 0, 0);
+		return (await context.startRendering()).getChannelData(0);
+	};
+	const getLevels = (samples, from, to) => {
+		const levels = [];
+		for (let start = from; start < to; start += 0.03) levels.push(Math.sqrt(samples.subarray(Math.round(start * RATE), Math.round((start + 0.03) * RATE)).reduce((total, value) => total + value * value, 0)));
+		return levels;
+	};
+	const overlap = (offsets, starts, duration = 1) => {
+		const state = place(...starts.map((start) => [start, duration]));
+		state.groups[0].duration = 3;
+		state.clips.forEach((clip, i) => { clip.offset = offsets[i]; });
+		return state;
+	};
+	const untouched = await play(overlap([0.2, 1], [0.2, 1]));
+	check("Overlapping the same part of a recording sounds the same as not cutting it", largestDifference(untouched.subarray(Math.round(0.2 * RATE), 2 * RATE), voice, Math.round(0.2 * RATE)) < 1e-5, largestDifference(untouched.subarray(Math.round(0.2 * RATE), 2 * RATE), voice, Math.round(0.2 * RATE)));
+	const adjusted = [];
+	for (const middle of [0, 0.25, 0.8, 1]) {
+		const state = overlap([0.2, 1], [0.2, 1]);
+		moveFade(state, state.clips[0].id, false, 0.9);
+		setFadeMiddle(state, state.clips[1].id, true, middle);
+		adjusted.push(largestDifference((await play(state)).subarray(Math.round(0.2 * RATE), Math.round(1.9 * RATE)), voice, Math.round(0.2 * RATE)));
+	}
+	check("It still does after changing the fade", Math.max(...adjusted) < 1e-5, adjusted.join(", "));
+	const turned = overlap([0.5, 0.2], [0.2, 0.9]);
+	turned.clips.forEach((clip) => { clip.reversed = true; });
+	turned.clips[0].offset = 1;
+	turned.clips[1].offset = 0.3;
+	const backwards = await play(turned);
+	const mirrored = voice.slice().reverse();
+	check("Reversed clips do too", largestDifference(backwards.subarray(Math.round(0.2 * RATE), Math.round(1.9 * RATE)), mirrored, Math.round(3 * RATE) - Math.round(2.2 * RATE) + Math.round(0.2 * RATE)) < 2e-2, largestDifference(backwards.subarray(Math.round(0.2 * RATE), Math.round(1.9 * RATE)), mirrored, Math.round(3 * RATE) - Math.round(2.2 * RATE) + Math.round(0.2 * RATE)));
+
+	// Clips in a sentence touch instead
+	const say = (state) => {
+		state.clips.forEach((clip) => { clip.sentence = 99; });
+		return state;
+	};
+	const spans = (state) => findFades(state).map(({ start, end }) => `${start.toFixed(3)}-${end.toFixed(3)}`).join();
+	const touching = say(overlap([0.2, 1.7], [0, 1]));
+	check("Clips which touch in a sentence fade where they meet", spans(touching) === "0.985-1.015" && findFades(overlap([0.2, 1.7], [0, 1])).length === 0, spans(touching));
+	check("Carrying on in the same recording isn't a join", spans(say(overlap([0.2, 1.2], [0, 1]))) === "");
+	check("Joins only use sound which is there", spans(say(overlap([1.995, 1], [0, 1]))) === "0.995-1.005" && spans(say(overlap([0.2, 0], [0, 1]))) === "");
+	check("Joins never meet in a short clip", spans(say(overlap([0.2, 1.7, 0.9], [0, 0.02, 0.04], 0.02))) === "0.010-0.030,0.030-0.050", spans(say(overlap([0.2, 1.7, 0.9], [0, 0.02, 0.04], 0.02))));
+	const spoken = await play(touching);
+	const cut = await play(overlap([0.2, 1.7], [0, 1]));
+	const isUntouched = [[0, 0.984], [1.016, 2]].every(([from, to]) => largestDifference(spoken.subarray(Math.round(from * RATE), Math.round(to * RATE)), cut, Math.round(from * RATE)) < 1e-6);
+	check("Nothing else in the sentence changes", isUntouched && largestDifference(spoken, cut, 0) > 0.01);
+	const moved = say(overlap([0.2, 1.7], [0, 1]));
+	shiftPitch(moved, idsOf(moved.clips), 1.3);
+	stretchClips(moved, idsOf(moved.clips), 1.2);
+	moved.clips[1].reversed = true;
+	const [early, later] = moved.clips.map((clip) => findRuns(moved).get(clip.id));
+	check("Shifted clips are made with enough to join", isClose(early.start, 0.2) && isClose(early.end, 1.2 + 0.015 / 1.2) && isClose(later.at, 1.2 - 0.015) && isClose(later.start, 1.7) && isClose(later.end, 2.7 + 0.015 / 1.2), JSON.stringify([early, later].map(({ start, end, at }) => [start, end, at])));
+	const louder = getLevels(await play(moved), 1.05, 1.35);
+	check("Their joins can be heard", Math.min(...louder) > Math.max(...louder) * 0.6, `${Math.min(...louder).toFixed(2)} to ${Math.max(...louder).toFixed(2)}`);
+	for (const end of [0.995, 1.5]) {
+		const part = [];
+		for await (const chunk of renderAudio(planAudio(touching, library, { start: 0, end: end, rate: RATE, outputRate: RATE, isFloat: true, mode: "left", quality: "sinc16" }), library, signal)) part.push(chunk);
+		const samples = new Float32Array(await new Blob(part.slice(1)).arrayBuffer());
+		check(`Exporting until ${end} seconds keeps the join`, largestDifference(samples, spoken, 0) < 1e-6, largestDifference(samples, spoken, 0));
+	}
+
+	// Changing them
+	const change = (state, edit) => {
+		const edited = structuredClone(state);
+		edit(edited, edited.clips);
+		return edited;
+	};
+	const crossing = overlap([0.2, 1.7], [0, 0.7]);
+	const corner = change(crossing, (state, [first]) => moveFade(state, first.id, false, 0.5));
+	check("Moving the corner of a crossfade trims the other clip", spans(corner) === "0.500-1.000" && isClose(corner.clips[1].start, 0.5) && isClose(corner.clips[1].offset, 1.5) && corner.clips[0].duration === 1);
+	check("Both corners work, and stop where the clips no longer overlap", spans(change(crossing, (state, [, second]) => moveFade(state, second.id, true, 1.2))) === "0.700-1.200" && spans(change(crossing, (state, [, second]) => moveFade(state, second.id, true, 0))) === "");
+	const beside = overlap([0.2, 1.7], [0, 1]);
+	const opened = change(beside, (state, [first]) => moveFade(state, first.id, false, 0.8));
+	check("Clips which touch can be faded without moving them", spans(opened) === "0.800-1.000" && opened.clips[1].start === 1 && spans(change(opened, (state, [, second]) => moveFade(state, second.id, true, 1.1))) === "0.800-1.100");
+	check("A join in a sentence can be made longer, turned off and reset", spans(change(touching, (state, [first]) => moveFade(state, first.id, false, 0.9))) === "0.900-1.015" &&
+		spans(change(touching, (state, [first, second]) => { moveFade(state, first.id, false, 1); moveFade(state, second.id, true, 1); })) === "" &&
+		spans(change(touching, (state, [first]) => { moveFade(state, first.id, false, 0.9); resetFade(state, first.id, false); })) === "0.985-1.015");
+	// How long they are by default, which sentences and words can change
+	const talk = (settings, ...words) => change(overlap([0.2, 1.7, 0.9], [0, 1, 2]), (state) => {
+		state.sentences = [{ id: 99, settings: settings, words: words.map((settings, i) => ({ settings: settings, parts: [{ id: i + 1 }] })) }];
+		state.clips.forEach((clip, i) => Object.assign(clip, { sentence: 99, parts: [i + 1] }));
+	});
+	check("Sentences can change how long their joins are", spans(talk({}, {}, {}, {})) === "0.985-1.015,1.985-2.015" && spans(talk({ fade: 0.1 }, {}, {}, {})) === "0.950-1.050,1.950-2.050" && spans(talk({ fade: 0 }, {}, {}, {})) === "");
+	check("Words can change the joins on both sides", spans(talk({}, {}, { fade: 0.1 }, {})) === "0.950-1.050,1.950-2.050" && spans(talk({}, {}, { fade: 0.1 }, { fade: 0 })) === "0.950-1.050" && spans(talk({}, { fade: 0.1 }, {}, {})) === "0.950-1.050,1.985-2.015");
+	check("Joins changed by hand keep their length", spans(change(talk({ fade: 0.1 }, {}, {}, {}), (state, [first]) => moveFade(state, first.id, false, 0.9))) === "0.900-1.050,1.950-2.050");
+	const alone = change(overlap([0.2], [0]), (state, [clip]) => { moveFade(state, clip.id, true, 0.3); moveFade(state, clip.id, false, 0.1); });
+	check("A clip can fade in and out by itself, without them meeting", spans(alone) === "0.000-0.300,0.300-1.000", spans(alone));
+	const quiet = await play(alone);
+	const dry = await play(overlap([0.2], [0]));
+	const middleAt = Math.round(0.15 * RATE);
+	check("Fading in is halfway up in the middle", Math.abs(quiet[middleAt] - dry[middleAt] * 0.5) < 1e-4 && Math.abs(quiet[0]) < 1e-6 && Math.abs(quiet[RATE - 1]) < 1e-5);
+	const bent = change(alone, (state, [clip]) => setFadeMiddle(state, clip.id, true, 0.8));
+	check("The middle moves up and down, and can be reset", Math.abs((await play(bent))[middleAt] - dry[middleAt] * 0.8) < 1e-4 && change(bent, (state, [clip]) => setFadeMiddle(state, clip.id, true)).clips[0].fadeInMiddle === undefined && change(crossing, (state, [first]) => setFadeMiddle(state, first.id, false, 2)).clips[1].fadeInMiddle === 1);
+	const halves = change(bent, (state) => splitClips(state, idsOf(state.clips), 0.5)).clips;
+	check("Splitting a clip leaves its fades on the outside", isClose(halves[0].fadeIn, 0.3) && halves[0].fadeOut === undefined && halves[1].fadeIn === undefined && halves[1].fadeInMiddle === undefined && isClose(halves[1].fadeOut, 0.9), JSON.stringify(halves.map(({ fadeIn, fadeOut }) => [fadeIn, fadeOut])));
+
+	// Softening the ends of clips
+	const soften = async (state, isOn = true) => {
+		library.softensCuts = isOn;
+		const samples = await play(state);
+		library.softensCuts = false;
+		return samples;
+	};
+	const single = overlap([0.2], [0.5]);
+	const [popping, soft] = [await soften(single, false), await soften(single)];
+	const tiny = Math.round(0.003 * RATE);
+	const [cutStart, cutEnd] = [0.5 * RATE, 1.5 * RATE];
+	check("Cuts start and end quietly", Math.abs(soft[cutStart]) < 1e-3 && Math.abs(soft[cutEnd - 1]) < 1e-3 && soft[cutStart - 1] === 0 && soft[cutEnd] === 0);
+	check("Only a tiny bit beside a cut changes", largestDifference(soft.subarray(cutStart + tiny, cutEnd - tiny), popping, cutStart + tiny) === 0 && largestDifference(soft.subarray(cutStart, cutStart + tiny), popping, cutStart) > 0);
+	const inHalves = change(single, (state) => splitClips(state, idsOf(state.clips), 1));
+	check("Splitting a clip changes nothing until the pieces do", largestDifference(await soften(inHalves), soft, 0) < 1e-6);
+	const quieter = await soften(change(inHalves, (state, clips) => { clips[1].volume = -6; }));
+	check("Pieces with different volumes are softened where they meet", Math.abs(quieter[RATE]) < 1e-3 && Math.abs(quieter[RATE - 1]) < 1e-3 && quieter[RATE - tiny - 1] === soft[RATE - tiny - 1]);
+	const wholeClip = overlap([0], [0], 3);
+	file.buffer = createBuffer(new Float32Array(3 * RATE).fill(0.5)); // As loud at both ends as anywhere else
+	const [sharpWhole, softWhole] = [await soften(wholeClip, false), await soften(wholeClip)];
+	const softReversed = await soften(change(wholeClip, (state, [clip]) => { clip.reversed = true; }));
+	file.buffer = createBuffer(voice);
+	const wholeEnd = 3 * RATE;
+	check("The real start and end of a recording are softened too", sharpWhole[0] === 0.5 && sharpWhole[wholeEnd - 1] === 0.5 && [softWhole, softReversed].every((samples) => Math.abs(samples[0]) < 1e-3 && Math.abs(samples[wholeEnd - 1]) < 1e-3));
+	check("The rest of an uncut recording isn't changed", largestDifference(softWhole.subarray(tiny, wholeEnd - tiny), sharpWhole, tiny) === 0);
+	check("Crossfades aren't softened as well", largestDifference((await soften(crossing)).subarray(tiny, Math.round(1.7 * RATE) - tiny), await soften(crossing, false), tiny) === 0);
+	const shortClip = await soften(overlap([0.2], [0.5], 0.002));
+	check("Clips shorter than the fades still play", shortClip.some((value) => value !== 0) && shortClip.every(Number.isFinite));
+	library.softensCuts = true;
+	const cutChunks = [];
+	for await (const chunk of renderAudio(planAudio(single, library, { start: 0, end: 3, rate: RATE, outputRate: RATE, isFloat: true, mode: "left", quality: "sinc16" }), library, signal)) cutChunks.push(chunk);
+	library.softensCuts = false;
+	check("Exports soften cuts too", largestDifference(new Float32Array(await new Blob(cutChunks.slice(1)).arrayBuffer()), soft, 0) < 1e-6);
+
+	// Half a period late, and a different pitch
+	const joined = overlap([0.2, 0.3 + 0.5 / 120], [0, 0.7]);
+	const unready = library.crossfades.isReady(joined);
+	const mix = await play(joined);
+	const levels = getLevels(mix, 0.5, 1.2);
+	check("Voices which were out of step don't cancel out", Math.min(...levels) > Math.max(...levels) * 0.85, `${Math.min(...levels).toFixed(2)} to ${Math.max(...levels).toFixed(2)}`);
+	check("Peaks are found before they're lined up", library.crossfades.isReady(joined) && !unready);
+	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state: joined, isChanging: false }, library: library, recording: null, runs: findRuns(joined), edges: new Map(), matches: new Map(), mixes: new Map(), lastSounds: new Map(), scroll: 0, zoom: 0.001 });
+	const [before] = findFades(joined);
+	view.edges = new Map([[joined.clips[0].id, { after: before }], [joined.clips[1].id, { before: before }]]);
+	const pieces = joined.clips.map((clip) => view.getWaves(clip, 0, 3000).filter(({ left, right }) => right - left > 1));
+	const at = Math.round(0.85 * RATE);
+	const sum = pieces.reduce((total, list) => {
+		const { wave } = list.find(({ left, right }) => left <= 850 && right > 850);
+		return total + wave.buffer.getChannelData(0)[Math.round(wave.toSample(at / RATE))];
+	}, 0);
+	check("Waveforms show both sides of a fade as they're heard", Math.abs(sum - mix[at]) < 1e-5 && pieces.every((list) => list.length === 2), `${sum.toFixed(4)} and ${mix[at].toFixed(4)}`);
+	const together = joined.clips.map((clip) => view.getShownWaves(clip, 700, 1000));
+	const mixed = together[0][0].wave;
+	const mixStart = Math.round(0.7 * RATE);
+	check("Clips which fade are drawn as one sound, which is what's heard", together.every((list) => list.length === 1 && list[0].wave.buffer === mixed.buffer) && largestDifference(mixed.buffer.getChannelData(0), mix, mixStart) < 1e-5 && mixed.marks.every((mark, i) => i === 0 || mark - mixed.marks[i - 1] > RATE / 200), `${mixed.marks.length} peaks`);
+	const turnedDown = change(joined, (state, [first, second]) => { first.volume = -6; second.volume = -6; });
+	const quietMix = view.getMixedWave(findFades(turnedDown)[0]);
+	const lowered = gainFromDecibels(-6);
+	check("It has the volume of each clip", quietMix.buffer !== mixed.buffer && quietMix.buffer.getChannelData(0).every((value, i) => Math.abs(value - mixed.buffer.getChannelData(0)[i] * lowered) < 1e-6));
+	const [firstClip, secondClip] = joined.clips;
+	const shownAt = [0.5, 0.75, 0.84, 0.86, 1.2].map((time) => joined.clips.indexOf(view.findShown(time < 0.7 ? firstClip : secondClip, time))).join();
+	check("Clicking a fade finds the clip which is drawn there", shownAt === "0,0,0,1,1" && view.findShown(firstClip, 0.9) === secondClip, shownAt);
+	view.project.isChanging = true;
+	const showFades = (state) => {
+		view.project.state = state;
+		view.runs = findRuns(state);
+		view.edges = findEdges(findFades(state));
+		return findFades(state)[0];
+	};
+	const { crossfades } = library;
+	const { lines } = crossfades;
+	crossfades.update(joined);
+	crossfades.update(joined, true);
+	const wasStill = lines.wanted.length === 0 && !lines.isBusy;
+	const dragged = change(joined, (state, [first]) => moveFade(state, first.id, false, 0.6));
+	crossfades.update(dragged, true);
+	await waitUntil(() => !lines.isBusy && lines.wanted.length === 0);
+	const further = change(joined, (state, [first]) => moveFade(state, first.id, false, 0.5));
+	const nextFade = showFades(further);
+	const made = view.getFade(nextFade);
+	const aligned = made && made.marks[0].filter((mark) => made.marks[1].some((other) => Math.abs(other - mark) < 1)).length;
+	check("Peaks line up while dragging a fade, and are found before it gets there", wasStill && aligned > 20, `${aligned} peaks`);
+	view.project.isChanging = false;
+	const exact = view.getFade(nextFade);
+	view.project.isChanging = true;
+	const roughness = largestDifference(made.sounds[0].getChannelData(0), exact.sounds[0].getChannelData(0), 0);
+	check("They're drawn roughly until it's let go of, and look the same", exact !== made && made.marks.join() === exact.marks.join() && roughness > 0 && roughness < 0.05 && view.getFade(nextFade).sounds[0] === exact.sounds[0], `Largest difference ${roughness}`);
+	const bending = change(further, (state, [first]) => setFadeMiddle(state, first.id, false, 0.3));
+	check("They do while dragging its dot", Boolean(view.getFade(showFades(bending))) && isClose(view.getMiddle(findFades(bending)[0]), 0.3));
+	const tuned = change(joined, (state, [first]) => shiftPitch(state, idsOf([first]), 1.2));
+	showFades(tuned);
+	await library.shifter.prepare(tuned, signal);
+	view.getLastWave(tuned.clips[0]);
+	const trimmed = change(tuned, (state, [, second]) => moveFade(state, second.id, true, 0.9));
+	const trimmedFade = showFades(trimmed);
+	const lastMade = view.getFade(trimmedFade);
+	const isBehind = library.shifter.find(view.runs.get(trimmed.clips[0].id)) === null;
+	await library.shifter.prepare(trimmed, signal);
+	const nowMade = view.getFade(trimmedFade);
+	const late = lastMade && largestDifference(lastMade.sounds[0].getChannelData(0).subarray(0, Math.round(0.1 * RATE)), nowMade.sounds[0].getChannelData(0), 0);
+	check("Shifted clips use their last sound until the new one is made", isBehind && lastMade && lastMade.marks[0].length > 5 && late < 0.05, `Largest difference ${late}`);
+	library.crossfades.update(joined);
+	showFades(joined);
+	view.getFade = () => null;
+	const held = view.getWaves(joined.clips[0], 0, 1000).find(({ getVolume }) => getVolume);
+	const unmixed = view.getShownWaves(joined.clips[0], 700, 850);
+	check("Until they can be mixed, both are still drawn together", unmixed.length === 1 && unmixed[0].others.length === 1 && unmixed[0].others[0].getVolume(1) === 1);
+	delete view.getFade;
+	check("They still fade if the peaks aren't ready", held && isClose(held.getVolume(0.7), 1) && isClose(held.getVolume(1), 0) && held.wave.buffer === file.buffer);
+
+	// From 120 to 165 Hz
+	const glide = async (middle) => {
+		const state = overlap([0.2, 1.7], [0, 0.7]);
+		if (middle !== undefined) setFadeMiddle(state, state.clips[1].id, true, middle);
+		const mix = await play(state);
+		const [fade] = findFades(state);
+		const runs = findRuns(state);
+		const sounds = state.clips.map((clip) => getClipSound(clip, null, file.buffer, RATE));
+		const { marks: [marks], match } = crossfades.make(state, fade, runs, sounds, RATE, library.shifter.interpolation);
+		const errors = marks.slice(3, -3).map((mark, i) => {
+			const position = (mark + marks[i + 4]) / 2 / RATE / (fade.end - fade.start);
+			const [a, b] = getGains(position, middle ?? getNaturalMiddle(match), match);
+			return Math.abs(RATE / (marks[i + 4] - mark) / (120 + 45 * b / (a + b)) - 1);
+		});
+		const halfway = marks.findIndex((mark) => mark > 0.15 * RATE);
+		return { pitch: RATE / (marks[halfway] - marks[halfway - 1]), error: Math.max(...errors), levels: getLevels(mix, 0.5, 1.2) };
+	};
+	const glides = [];
+	for (const middle of [0.05, undefined, 0.95]) glides.push(await glide(middle));
+	check("The spacing of peaks follows the fade", glides.every(({ error }) => error < 0.03) && glides[0].pitch < 128 && Math.abs(glides[1].pitch - 142.5) < 4 && glides[2].pitch > 157, glides.map(({ pitch, error }) => `${pitch.toFixed(1)} Hz halfway, off by ${(error * 100).toFixed(1)}%`).join(", "));
+	check("It stays as loud wherever the dot is", glides.every(({ levels }) => Math.min(...levels) > Math.max(...levels) * 0.75), glides.map(({ levels }) => (Math.min(...levels) / Math.max(...levels)).toFixed(2)).join(", "));
+
+	const shifted = overlap([0.2, 1.7], [0, 0.7]);
+	shiftPitch(shifted, idsOf([shifted.clips[0]]), 1.2);
+	const plain = await play(shifted);
+	const volumes = getLevels(plain, 0.5, 1.2);
+	check("Shifted clips fade too", Math.min(...volumes) > Math.max(...volumes) * 0.75, `${Math.min(...volumes).toFixed(2)} to ${Math.max(...volumes).toFixed(2)}`);
+	const plan = planAudio(shifted, library, { start: 0, end: 3, rate: RATE, outputRate: RATE, isFloat: true, mode: "left", quality: "sinc16" });
+	const fresh = { get: library.get };
+	fresh.shifter = new Shifter(fresh, voices);
+	fresh.crossfades = new Crossfades(fresh, voices);
+	fresh.crossfades.lines = library.crossfades.lines; // Shared in the editor too. Searching again can move peaks by a tiny amount
+	const chunks = [];
+	for await (const chunk of renderAudio(plan, fresh, signal)) chunks.push(chunk);
+	const exported = new Float32Array(await new Blob(chunks.slice(1)).arrayBuffer());
+	check("Exports have the same fades as playback", exported.length === plain.length && largestDifference(exported, plain, 0) < 1e-5, largestDifference(exported, plain, 0));
+
+	file.buffer = createBuffer(createNoise(3 * RATE));
+	file.blob = {};
+	file.detection = [];
+	const noise = getLevels(await play(overlap([0, 1.5], [0, 0.5])), 0, 1.47);
+	check("Noise stays as loud through a fade", Math.min(...noise) > Math.max(...noise) * 0.85, `${Math.min(...noise).toFixed(2)} to ${Math.max(...noise).toFixed(2)}`);
 }
 
 async function checkShifting() {
@@ -248,14 +561,59 @@ async function checkShifting() {
 		return (await context.startRendering()).getChannelData(0);
 	};
 	check("It knows what still has to be made", !library.shifter.isReady(state) && library.shifter.countReady(state) === 0);
-	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state }, library: library, recording: null, runs: findRuns(state) });
+	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state }, library: library, recording: null, runs: findRuns(state), edges: new Map(), matches: new Map(), mixes: new Map(), lastSounds: new Map(), scroll: 0, zoom: 0.01 });
 	const early = view.getWave(state.clips[0]);
 	const whole = await render(state);
 	const ready = view.getWave(state.clips[0]);
+	view.getWaves(state.clips[0], 0, 2000); // This remembers it
 	ready.peaks.read(ready.toSample(3), ready.toSample(3.1));
 	const loudest = whole.slice(3 * RATE, 3.1 * RATE).reduce((most, value) => Math.max(most, value), 0);
 	check("Waveforms show the recording until the shifted sound is ready", early.buffer === buffer && isClose(early.toSample(2.5), RATE) && isClose(early.toTime(RATE), 2.5));
 	check("Waveforms then show what's heard", ready.buffer !== buffer && Math.abs(ready.peaks.high - loudest) < 0.01 && Math.abs(ready.buffer.getChannelData(0)[Math.round(ready.toSample(3))] - whole[3 * RATE]) < 1e-6 && isClose(ready.toTime(ready.toSample(3)), 3), `${ready.peaks.high.toFixed(3)} and ${loudest.toFixed(3)}`);
+	// Changing it again, before the new sound is ready
+	const isSame = (wave, time, old) => isClose(wave.toTime(wave.toSample(time)), time) && Math.abs(wave.toSample(time) - ready.toSample(old)) < 1e-3;
+	const edit = (change) => {
+		const edited = structuredClone(state);
+		change(edited, edited.clips[0]);
+		Object.assign(view, { project: { state: edited, isChanging: true }, runs: findRuns(edited) });
+		return view.getWaves(edited.clips[0], 0, 2000);
+	};
+	const pitched = edit((edited) => shiftPitch(edited, idsOf(edited.clips), 1.7)).find(({ wave }) => wave.buffer === ready.buffer);
+	const longer = edit((edited) => stretchClips(edited, idsOf(edited.clips), 3)).find(({ wave }) => wave.buffer === ready.buffer);
+	check("Changing a clip again shows its last sound until the new one is ready", pitched && isSame(pitched.wave, 3, 3) && longer && isSame(longer.wave, 3.5, 2.5) && longer.wave.marks === ready.marks);
+	const turned = edit((edited, clip) => { clip.reversed = true; }).find(({ wave }) => wave.buffer === ready.buffer);
+	check("It's turned around if the clip is reversed", turned && turned.wave.isBackwards && isSame(turned.wave, 1.5, 5.5));
+	view.lastSounds.set(state.clips[0].id, [{ ...view.lastSounds.get(state.clips[0].id)[0], run: { ...findRuns(state).get(state.clips[0].id), end: 2 } }]);
+	const pieces = edit((edited) => shiftPitch(edited, idsOf(edited.clips), 1.7));
+	check("The recording fills in whatever the last sound didn't have", pieces.map(({ wave, left, right }) => `${wave.buffer === ready.buffer} ${Math.round(left)}-${Math.round(right)}`).join() === "false 0-50,true 50-450,false 450-2000", pieces.map(({ left, right }) => `${left}-${right}`).join());
+	edit((edited) => { stretchClips(edited, idsOf(edited.clips), 1); shiftPitch(edited, idsOf(edited.clips), 1); });
+	const isKept = view.lastSounds.size === 1;
+	Object.assign(view.project, { isChanging: false });
+	view.getWaves(view.project.state.clips[0], 0, 2000);
+	check("It's forgotten once the clip is back to normal", isKept && view.lastSounds.size === 0);
+	// Sounds are made during a drag, each after the clip has already changed again
+	const dragged = structuredClone(state);
+	const [track] = dragged.tracks;
+	for (let i = 1; i < 3; i++) Object.assign(addClip(dragged, dragged.groups[0], track.id, i * 10), { duration: 1, offset: i, pitch: 1.5 });
+	const made = [];
+	const mover = new Shifter(library, { getSource: () => 1, run: (type, file, start, end, { pitch }) => {
+		made.push(`${start.toFixed(0)}@${pitch}`);
+		return new Promise((resolve) => { mover.release = () => resolve({ channels: [new Float32Array(10).fill(pitch)], marks: [] }); });
+	} });
+	const watching = Object.assign(Object.create(TimelineView.prototype), { project: { state: dragged, isChanging: true }, library: { ...library, shifter: mover }, recording: null, edges: new Map(), matches: new Map(), mixes: new Map(), lastSounds: new Map(), scroll: 0, zoom: 0.01 });
+	const seen = [];
+	for (const pitch of [2, 3, 4, 5]) {
+		shiftPitch(dragged, idsOf(dragged.clips), pitch);
+		mover.update(dragged);
+		watching.runs = findRuns(dragged);
+		dragged.clips.forEach((clip) => watching.getWaves(clip, 0, 5000));
+		mover.release();
+		await new Promise((resolve) => setTimeout(resolve));
+		const [{ wave: shown }] = watching.getWaves(dragged.clips[0], 100, 200); // Inside the clip
+		seen.push(shown.buffer.getChannelData(0)[0]);
+	}
+	check("Dragging skips to the latest change, and takes turns between clips", made.slice(0, 4).join() === "0@2,1@2,2@3,0@4", made.join());
+	check("A sound which is finished during a drag is shown, even if it's already out of date", seen.join() === "2,2,2,4" && [...watching.lastSounds.values()].every((asked) => asked.length <= 3), seen.join());
 	// Dots have to be on the peaks, so they're higher than the sound a quarter of a period away
 	const isOnPeaks = ({ buffer, marks }) => {
 		const samples = buffer.getChannelData(0);
@@ -267,7 +625,7 @@ async function checkShifting() {
 	const backwards = structuredClone(state);
 	backwards.clips[0].reversed = true;
 	await library.shifter.prepare(backwards, new AbortController().signal);
-	check("Reversed clips do too", isOnPeaks(Object.assign(Object.create(TimelineView.prototype), { project: { state: backwards }, library: library, recording: null, runs: findRuns(backwards) }).getWave(backwards.clips[0])));
+	check("Reversed clips do too", isOnPeaks(Object.assign(Object.create(TimelineView.prototype), { project: { state: backwards }, library: library, recording: null, runs: findRuns(backwards), edges: new Map(), matches: new Map(), mixes: new Map(), lastSounds: new Map() }).getWave(backwards.clips[0])));
 	// The closest match of the sound with itself, moved by about one period
 	const match = (samples, start, length) => {
 		let best = 0;
@@ -312,6 +670,11 @@ async function checkShifting() {
 	const storage = { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };
 	new PlaybackSettings(storage, "quality").setInterpolation("linear");
 	const remembered = new PlaybackSettings(storage, "quality").interpolation;
+	memory.set("quality", '{"interpolation":"magic"}');
+	memory.delete("quality");
+	const isSoft = new PlaybackSettings(storage, "quality").softensCuts;
+	new PlaybackSettings(storage, "quality").setSoftensCuts(false);
+	check("Softening cuts is on by default, and turning it off is remembered", isSoft && !new PlaybackSettings(storage, "quality").softensCuts && new PlaybackSettings(storage, "quality").interpolation === "sinc16");
 	memory.set("quality", '{"interpolation":"magic"}');
 	check("Playback quality is remembered, and damage is ignored", remembered === "linear" && new PlaybackSettings(storage, "quality").interpolation === "sinc16");
 	const crowded = new Shifter(library, voices, 1);
@@ -375,6 +738,17 @@ async function checkShifting() {
 	const all = await findAll(0, 9);
 	const gaps = all.flatMap(({ times }) => times.slice(1).map((time, i) => time - times[i]));
 	check("Pieces of the pitch line join", all.length === 1 && lines.getLine(line).pieces.length === 1 && Math.max(...gaps) < 1.6 / 150, `${all.length} pieces, longest gap ${Math.max(...gaps).toFixed(4)}`);
+	const growing = new PitchLines(voices);
+	const grow = async (start, end) => {
+		growing.begin();
+		growing.find(line, start, end);
+		await growing.search();
+	};
+	// Dragging an edge outwards, in both directions
+	for (let i = 0; i <= 100; i++) await grow(1.5 - i * 0.004, 1.7 + i * 0.004);
+	const known = all[0].times.filter((time) => time >= 1.1 && time < 2.1);
+	const grown = growing.find(line, 1.1, 2.1).flatMap(({ times }) => times).filter((time) => time >= 1.1 && time < 2.1);
+	check("Peaks aren't lost when slightly more is shown each time", known.length > 140 && grown.length === known.length && grown.every((time, i) => Math.abs(time - known[i]) < 0.001), `${grown.length} of ${known.length}`);
 	line.detection = changeDetection([], { minPitch: 200 }, 0, 3, 3);
 	lines.begin();
 	check("Changing the detection finds the line again", lines.find(line, 0, 1).length === 0 && lines.wanted.length === 1);
@@ -772,6 +1146,48 @@ async function checkPlayback() {
 	check("A range plays once from start to end", isRight && once.isFinished && Math.abs(once.position - 0.6123) < 1 / RATE);
 	once.stop();
 
+	// Clips are scheduled a few seconds ahead. This steps through 12 seconds, looking ahead only at the times it's given
+	const wide = createTimeline();
+	const [pattern] = wide.clips;
+	wide.groups[0].duration = 100;
+	wide.clips = Array.from({ length: 60 }, (_, i) => ({ ...pattern, id: 1000 + i, start: i * 0.2, offset: 0.1 + i % 7 * 0.1, duration: 0.15 }));
+	wide.nextId = 2000;
+	const sound = { get: () => ({ buffer: buffer }) };
+	const wideContext = () => new OfflineAudioContext(1, RATE * 12, RATE);
+	const allAtOnce = wideContext();
+	scheduleClips(allAtOnce, wide, sound, 0, 0.03);
+	const expected = (await allAtOnce.startRendering()).getChannelData(0);
+	const step = async (times, edit = () => {}) => {
+		const stepping = wideContext();
+		const project = new Project();
+		project.open(structuredClone(wide));
+		const engine = new Engine(stepping, project, sound);
+		stepping.resume = () => {};
+		engine.play(0);
+		engine.lookAhead = () => {}; // Its timer doesn't know how fast this renders
+		const counts = [engine.playing.passes[0].clips.size];
+		for (const time of times) stepping.suspend(time).then(() => {
+			edit(project, time);
+			Engine.prototype.lookAhead.call(engine);
+			counts.push(engine.playing.passes[0].clips.size);
+			OfflineAudioContext.prototype.resume.call(stepping);
+		});
+		const samples = (await stepping.startRendering()).getChannelData(0);
+		engine.stop();
+		return { samples, counts };
+	};
+	const steps = await step(Array.from({ length: 11 }, (_, i) => i + 1));
+	check("Scheduling a few seconds ahead sounds the same as scheduling everything", largestDifference(steps.samples, expected, 0) === 0, largestDifference(steps.samples, expected, 0));
+	check("Only clips which are about to play are scheduled, and finished ones are removed", steps.counts.every((count) => count <= 17) && steps.counts[0] >= 15, steps.counts.join());
+	const late = await step([6]);
+	const resumed = Math.round(6.01 * RATE);
+	check("Clips scheduled late stay in time", late.samples.subarray(Math.round(3.5 * RATE), Math.round(5.9 * RATE)).every((value) => value === 0) && largestDifference(late.samples.subarray(resumed, Math.round(8.9 * RATE)), expected, resumed) === 0);
+	const turnedDown = await step([1, 3, 5, 7, 9, 11], (project, time) => {
+		if (time === 1) project.change((state) => state.clips.forEach((clip) => { clip.volume = -20; }));
+	});
+	const from = 2 * RATE;
+	check("Clips use the volume from when they're scheduled", turnedDown.samples.subarray(from).every((value, i) => Math.abs(value - expected[from + i] * 0.1) < 1e-6));
+
 	state = createTimeline();
 	state.tracks[0].muted = true;
 	const muted = largestDifference(await render(state, samples, 1), [], 0);
@@ -1151,6 +1567,16 @@ function checkTyping() {
 	check("Knobs and numbers go up and down with the mouse, and ignore sideways", dragged.every((values) => values === "5,-5,0"), dragged.join(" and "));
 	mix.pan.set(-250);
 	check("Panning still has ends", mix.pan.number.value === "L100");
+	mix.pan.reset();
+	const scroll = (target, deltaY, count = 1) => {
+		for (let i = 0; i < count; i++) target.dispatchEvent(new WheelEvent("wheel", { deltaY: deltaY, bubbles: true, cancelable: true }));
+		return project.state.tracks[0].pan;
+	};
+	const undos = project.undoStack.length;
+	const turned = [scroll(mix.pan.knob, -100), scroll(mix.pan.number, -100), scroll(mix.pan.knob, 100, 3), scroll(mix.pan.knob, -100, 30), scroll(mix.pan.knob, 100)];
+	window.dispatchEvent(new PointerEvent("pointerdown"));
+	check("Scrolling up turns knobs right and down turns them left, without getting stuck at the ends", turned.join() === "10,20,-10,100,90", turned.join());
+	check("Scrolling a knob and its number is one undo", project.undoStack.length === undos + 1);
 	check("Resetting is first in a knob's menu", [mix.volume, mix.pan].map((knob) => knob.getMenuItems()[0].label).join() === "Reset volume,Reset panning");
 	mix.show(null, 0);
 	check("Knobs are blank when clips have different values", number.value === "" && mix.volume.element.title === "Volume: Varies");
@@ -1718,6 +2144,26 @@ function checkShortcuts() {
 		!mouseMatches("scrollTracks", { altKey: true }) && mouseMatches("ignoreSnap", { altKey: true }));
 	mouse.set("save", ["F8"]);
 	mouse.resetAll(MOUSE);
+	const wheel = (keys, deltas, overrides = {}, isCtrlHeld = Boolean(keys.ctrlKey)) => {
+		const calls = [];
+		const scroller = { scrollTop: 0 };
+		const lanes = { getBoundingClientRect: () => ({ left: 100 }) };
+		const view = { scroller, lanes, overview: {}, scroll: 0, zoom: 1, isSingle: false, setView: (scroll) => calls.push(`across ${scroll}`), scrollByPixels: (pixels) => calls.push(`across ${pixels}`), zoomAt: (x, amount) => calls.push(`zoom ${x} ${amount < 1 ? "in" : "out"}`), ...overrides };
+		const e = { clientX: 150, deltaX: 0, deltaY: 0, ...keys, ...deltas, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+		Object.assign(Object.create(TimelineInput.prototype), { view, drag: null, rulerDrag: null, isCtrlHeld }).turnWheel(e, scroller);
+		if (scroller.scrollTop) calls.push(`down ${scroller.scrollTop}`);
+		return calls.join() || (e.defaultPrevented ? "nothing" : "browser");
+	};
+	const [down, sideways] = [{ deltaY: 100 }, { deltaX: 100 }];
+	check("The wheel zooms, Shift moves sideways and Ctrl moves up and down", wheel({}, down) === "zoom 50 out" && wheel({}, { deltaY: -100 }) === "zoom 50 in" && wheel({ shiftKey: true }, down) === "across 100" && wheel({ shiftKey: true }, sideways) === "across 100" && wheel(ctrl, down) === "down 100");
+	const overList = { clientX: 20 };
+	check("The track list scrolls with or without Ctrl", wheel({}, { ...down, ...overList }) === "browser" && wheel(ctrl, { ...down, ...overList }) === "down 100");
+	check("Pinching a trackpad zooms, but small scrolls with Ctrl held don't", wheel(ctrl, { deltaY: -5 }, {}, false) === "zoom 50 in" && wheel(ctrl, { deltaY: 5 }) === "down 5");
+	check("Trackpads move sideways without keys, and so does Ctrl in single view", wheel({}, sideways) === "across 100" && wheel(ctrl, down, { isSingle: true }) === "across 100");
+	mouse.set("scrollTracks", [""]);
+	mouse.set("wheelZoom", ["Ctrl"]);
+	check("What the wheel does can be swapped", wheel({}, down) === "browser" && wheel(ctrl, down) === "zoom 50 out" && wheel(ctrl, { ...down, ...overList }) === "zoom 0 out");
+	mouse.resetAll(MOUSE);
 	check("Resetting mouse shortcuts keeps keyboard changes", mouse.getFirst("save") === "F8" && mouse.getFirst("stretchWord") === "Shift");
 	check("Shift stretches words and Ctrl separates labels", mouseMatches("stretchWord", { shiftKey: true }) && !mouseMatches("stretchWord", ctrl) &&
 		mouseMatches("separateLabels", ctrl) && !mouseMatches("separateLabels", { shiftKey: true }));
@@ -1979,7 +2425,7 @@ async function checkTimelineTiming() {
 	const [clip] = placeSources(project.state, [library.getSource(audio)], 0, 4);
 	Object.assign(clip, { offset: 0.5, duration: 2, reversed: true });
 	project.state.tracks[0].height = 100;
-	const view = Object.assign(Object.create(TimelineView.prototype), { project, library, scroll: 0, zoom: 0.01, scroller: { scrollTop: 0 }, queueDraw() {}, range: null });
+	const view = Object.assign(Object.create(TimelineView.prototype), { project, library, edges: new Map(), matches: new Map(), mixes: new Map(), scroll: 0, zoom: 0.01, scroller: { scrollTop: 0 }, queueDraw() {}, range: null });
 	const input = Object.assign(Object.create(TimelineInput.prototype), { project, view, chosenTool: "select", snapsTo: {} });
 	const target = (x, y) => input.findTarget({ x, y });
 	check("Multitrack labels move clips and never edit timing", target(500, 24).hit.part === "bar" && !target(500, 24).timing && target(500, 48).hit.part === "body");
@@ -1991,10 +2437,23 @@ async function checkTimelineTiming() {
 	view.range = { top: 0, bottom: 0, start: 4, end: 6 };
 	check("The selected time is only split out with its own key", split(48, { splitRange: true })?.range === view.range && split(48, noKey) === null && split(24, noKey)?.range !== view.range);
 	view.range = null;
+	// Other sessions, where a clip plays "yes" and an edit to it can be undone
+	const createUse = () => {
+		const state = createState();
+		const [word] = placeSources(state, [library.getSource(audio)], 0, 4);
+		Object.assign(word, { offset: 1, duration: 1 });
+		const session = createSession(state);
+		new Project(session).change((state) => { state.clips[0].volume = -6; });
+		session.saved = session.state;
+		return { session: session };
+	};
+	const [other, deleted] = [createUse(), createUse()];
+	const copied = structuredClone(other.session.state);
+	const isUsing = (start, end) => [other.session.state, other.session.undoStack[0], deleted.session.state, copied].every(({ clips: [clip] }) => isClose(clip.offset, start) && isClose(getSourceEnd(clip), end) && isClose(clip.start, 4) && isClose(clip.duration, 1));
 	const tab = createFileTab(library.getSource(audio), file);
 	project.switchTo(tab.session);
 	view.isSingle = true;
-	const timing = new Timing({ project, library, view, tabs: { current: tab, getFileTabs: () => [tab] }, files: { markUnsaved() {} } });
+	const timing = new Timing({ project, library, view, tabs: { current: tab, sessions: [other], getFileTabs: () => [tab] }, files: { markUnsaved() {} }, editing: { copied: copied }, fileHistory: { getDeletedSessions: () => [deleted] } });
 	project.onChange(() => timing.share());
 	const drag = (x, y, stretch = false) => {
 		input.drag = { ...input.findTarget({ x, y, stretch }), clip: project.state.clips[0], point: { noSnap: true, stretch } };
@@ -2004,16 +2463,20 @@ async function checkTimelineTiming() {
 		return file.tiers;
 	};
 	const word = drag(125, 8);
+	check("Sliding a word slides what clips play, without stretching them", isUsing(1.2, 2.2) && other.session.state.clips[0].stretch === undefined && isUnsaved(other.session) && other.session.undoStack.length === 1);
 	check("Single view slides words with their phones", isClose(word[0].labels[0].start, 1.2) && isClose(word[1].labels[0].end, 1.7));
 	check("The shared edit appears in JSON", areSameTiers(await readTranscript(file.name, createTranscript(file.tiers)), word));
 	timing.getLabelResetItem(135, 8).action();
 	check("Resetting a word restores its phones", areSameTiers(file.tiers, tiers));
+	check("Resetting a word also puts back its clips", isUsing(1, 2));
 	const phones = drag(150, 108);
 	check("Single view moves phone boundaries", isClose(phones[1].labels[0].end, 1.7));
 	project.undo();
 	const scaled = drag(200, 8, true);
 	check("Stretching words also stretches their phones", isClose(scaled[0].labels[0].end, 2.2) && isClose(scaled[1].labels[0].end, 1.6));
+	check("Correcting the end of a word stretches its clips to fit, in every session and its undo", isUsing(1, 2.2) && isClose(other.session.state.clips[0].stretch, 1 / 1.2));
 	project.undo();
+	check("Undoing a correction puts back its clips, with nothing to process", isUsing(1, 2) && other.session.state.clips[0].stretch === undefined);
 	input.actions = { setRange: (range) => { view.range = range; } };
 	view.playhead = 0;
 	const clipLength = project.state.clips[0].duration;
@@ -2032,6 +2495,47 @@ async function checkTimelineTiming() {
 	check("Single view undo restores the edit", areSameTiers(file.tiers, scaled));
 }
 
+// Which clips follow when the timing of their transcript is corrected
+function checkFollowing() {
+	const tiers = [
+		{ name: "words", labels: [{ start: 0, end: 1, label: "oh" }, { start: 1, end: 2, label: "my" }, { start: 2.5, end: 3, label: "dog" }] },
+		{ name: "phones", labels: [{ start: 0, end: 1, label: "OW" }, { start: 1, end: 1.4, label: "M" }, { start: 1.4, end: 2, label: "AY" }, { start: 2.5, end: 3, label: "D" }] }
+	];
+	// Gives where a clip begins and ends in its recording afterwards, and its stretch
+	const follow = function(after, offset, end, changes = {}, files = { audio: "a", transcript: "t" }) {
+		const state = createState();
+		addTrack(state);
+		const clip = addClip(state, addGroup(state, "Voice", files, 3), state.tracks[0].id, 5);
+		Object.assign(clip, { offset: offset, duration: (end - offset) * (changes.stretch || 1) }, changes);
+		const before = JSON.stringify(state);
+		const { start, duration } = clip;
+		const isChanged = followTiming(state, "t", tiers, after);
+		if (clip.start !== start || clip.duration !== duration || isChanged !== (JSON.stringify(state) !== before)) return "moved";
+		return [clip.offset, getSourceEnd(clip), clip.stretch ?? 1].map((value) => Number(value.toFixed(4))).join();
+	};
+	const later = moveBoundary(tiers, 1, 1.2).tiers;
+	check("Both clips beside a corrected boundary stretch", follow(later, 1, 2) === "1.2,2,1.25" && follow(later, 0, 1) === "0,1.2,0.8333", `${follow(later, 1, 2)} ${follow(later, 0, 1)}`);
+	check("Clips of phonemes stretch too", follow(moveBoundary(tiers, 1.4, 1.5).tiers, 1, 1.4) === "1,1.5,0.8");
+	check("Clips of several words stretch", follow(later, 1, 3) === "1.2,3,1.1111");
+	check("Clips which were already stretched or reversed still fit", follow(later, 1, 2, { stretch: 2 }) === "1.2,2,2.5" && follow(later, 1, 2, { reversed: true }) === "1.2,2,1.25");
+	check("Separating two words only changes the clip of one", follow(moveBoundary(tiers, 1, 0.8, "end").tiers, 0, 1) === "0,0.8,1.25" && follow(moveBoundary(tiers, 1, 0.8, "end").tiers, 1, 2) === "1,2,1");
+	check("Clips which were cut somewhere else are left alone", follow(later, 1, 1.9) === "1,1.9,1" && follow(later, 0.5, 1) === "0.5,1,1");
+	check("Whole recordings are left alone", follow(moveBoundary(tiers, 0, 0.2).tiers, 0, 3) === "0,3,1");
+	check("Boundaries inside a clip don't change it", follow(moveBoundary(tiers, 1.4, 1.5).tiers, 1, 2) === "1,2,1");
+	check("Clips which don't use the transcript are left alone", follow(later, 1, 2, { kind: "audio" }) === "1,2,1" && follow(later, 1, 2, {}, { audio: "a", transcript: "b" }) === "1,2,1");
+	// The library's timing is used if both were corrected, so the session's clips have to follow that
+	const library = new Library(null);
+	const loaded = library.addTranscript("Voice.json", tiers);
+	Object.assign(loaded, { tiers: later, isListed: true });
+	const opened = createState();
+	addTrack(opened);
+	Object.assign(addClip(opened, addGroup(opened, "Voice", { transcript: "t" }, 3), opened.tracks[0].id, 5), { offset: 1, duration: 1 });
+	const studio = { library: library, files: { markUnsaved() {} }, fileGroups: { apply() {} } };
+	const { isChanged } = Object.assign(Object.create(Saving.prototype), { studio: studio, library: library }).addSessionFiles(opened, new Map([["t", { kind: "transcript", path: "Voice.json", duration: 3, tiers: tiers, importedTiers: tiers }]]));
+	check("Opening a session stretches its clips to timing which was corrected since", isChanged && isClose(opened.clips[0].offset, 1.2) && isClose(getSourceEnd(opened.clips[0]), 2) && isClose(opened.clips[0].duration, 1));
+	check("Clips which would stretch too far are left alone", follow(moveBoundary(tiers, 1.4, 1.02).tiers, 1, 1.4) === "1,1.4,1");
+}
+
 // Presses and lets go of the mouse without moving it, on every kind of edge
 function checkEdgeClicks() {
 	const project = new Project(createSession(createExample()));
@@ -2043,7 +2547,7 @@ function checkEdgeClicks() {
 	project.state.groups[0].files = library.getGroupFiles(audio.id);
 	project.state.tracks.forEach((track) => { track.height = 100; });
 	const lanes = { style: {}, setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
-	const view = Object.assign(Object.create(TimelineView.prototype), { project, library, lanes, scroll: 0, zoom: 0.01, scroller: { scrollTop: 0 }, queueDraw() {}, range: null, selection: new Set(), playhead: 0 });
+	const view = Object.assign(Object.create(TimelineView.prototype), { project, library, edges: new Map(), matches: new Map(), mixes: new Map(), lanes, scroll: 0, zoom: 0.01, scroller: { scrollTop: 0 }, queueDraw() {}, range: null, selection: new Set(), playhead: 0 });
 	const calls = [];
 	const actions = {
 		activateRow() {}, select: (ids) => { view.selection = ids; },
@@ -2062,10 +2566,92 @@ function checkEdgeClicks() {
 	check("Clicking a clip's name only selects it", click(500, 5) === "" && view.selection.has(clip.id));
 	check("Clicking an edge to select several clips leaves the playhead", click(102, 60, { shiftKey: true }) === "" && click(102, 60, { ctrlKey: true }) === "", calls.join());
 
+	// Dragging the playhead past the edge, which waits for the next frame before scrolling
+	const nextFrame = window.requestAnimationFrame;
+	const frames = [];
+	window.requestAnimationFrame = (step) => frames.push(step);
+	const ruler = { setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0 }) };
+	const scrolling = Object.assign(Object.create(TimelineView.prototype), { project, library, lanes: { clientWidth: 800 }, ruler, scroll: 0, zoom: 0.01, lastLength: 30, lastWidth: 800, range: null, recording: null, isSingle: false, queueDraw() {} });
+	const scrolled = [true, false].map((followsPlayhead) => {
+		Object.assign(scrolling, { followsPlayhead, scroll: 0 });
+		const dragger = Object.assign(Object.create(TimelineInput.prototype), { project, view: scrolling, actions: { startSeek() {}, endSeek() {}, seek: (time) => { calls.push(time); } }, snapsTo: {}, canSnap: false, drag: null, rulerDrag: null });
+		dragger.pressRuler({ button: 0, clientX: 850, pointerId: 1 });
+		frames.pop()();
+		dragger.releaseRuler();
+		return `${scrolling.scroll.toFixed(3)} ${calls.pop().toFixed(3)}`;
+	});
+	window.requestAnimationFrame = nextFrame;
+	check("Dragging the playhead past the edge scrolls, even if the view doesn't follow it", scrolled[0] === "0.100 8.600" && scrolled[0] === scrolled[1], scrolled.join(", "));
+
+	// Dragging fades, by the same functions as the mouse
+	view.isClipMissing = () => false;
+	view.isSingle = false;
+	const refresh = () => { view.edges = findEdges(findFades(project.state)); };
+	const drag = (from, to) => {
+		refresh();
+		input.press({ button: 0, clientX: from[0], clientY: from[1], pointerId: 1 });
+		Object.assign(input.drag, { moved: true, point: { x: to[0], y: to[1] } });
+		input.prepare();
+		input.apply();
+		input.release();
+		refresh();
+		return project.state.clips[0];
+	};
+	const corner = view.getFadeHandles(clip).find((handle) => !handle.isStart);
+	const faded = structuredClone(drag([corner.x + 1, corner.y + 2], [corner.x - 199, corner.y + 2]));
+	check("Dragging a corner fades the clip out, even from just outside it", isClose(faded.fadeOut, 2) && faded.duration === clip.duration, JSON.stringify(faded));
+	const findShown = (point, drag = null) => { Object.assign(input, { hover: point, drag: drag }); return input.findFadeClips().length; };
+	const shown = [findShown({ x: 500, y: 60 }), findShown({ x: 1500, y: 60 }), findShown({ x: 500, y: 160 }), findShown(null), findShown({ x: 500, y: 60 }, { type: "bar" }), findShown(null, { fade: {}, clip: clip })].join();
+	findShown(null);
+	check("Fades only have handles while the mouse is over the clip, or dragging one", shown === "1,0,0,0,0,1", shown);
+	const dot = view.getFadeHandles(project.state.clips[0]).find((handle) => handle.part === "middle");
+	const lowered = drag([dot.x, dot.y], [dot.x, dot.y + dot.height / 4]);
+	check("Dragging the dot changes the middle", isClose(lowered.fadeOutMiddle, 0.25), lowered.fadeOutMiddle);
+	input.getPoint = (e) => ({ x: e.clientX, y: e.clientY });
+	const lower = view.getFadeHandles(lowered).find((handle) => handle.part === "middle");
+	input.doubleClick({ clientX: lower.x, clientY: lower.y });
+	refresh();
+	input.doubleClick({ clientX: corner.x - 202, clientY: corner.y + 2 });
+	refresh();
+	check("Double clicking the dot and the corner resets them", project.state.clips[0].fadeOutMiddle === undefined && project.state.clips[0].fadeOut === undefined, JSON.stringify(project.state.clips[0]));
+	delete input.getPoint;
+
 	const range = { top: 0, bottom: 1, start: 5, end: 7 };
 	view.range = range;
 	const ends = [click(502, 60), click(698, 60), click(698, 160)].join(" ");
 	check("Clicking an end of the range moves the playhead to it, and keeps the range", ends === "5 7 7" && view.range === range, ends);
+	// Both ends of the range on the edges of the clip, like double clicking it. The clip is from 1 to 11
+	Object.assign(actions, {
+		setRange: (range) => { view.range = range; },
+		selectRange: (range) => { view.range = range; view.isRangeSelected = true; },
+		finishRange: () => { calls.push("finish"); },
+		activateTrack() {}
+	});
+	const getSpans = () => [project.state.clips[0].start, clipEnd(project.state.clips[0]), view.range.start, view.range.end].map((time) => time.toFixed(2)).join(" ");
+	const resize = (from, to, whole = { top: 0, bottom: 0, start: 1, end: 11 }, tool = "select") => {
+		Object.assign(view, { range: whole, isRangeSelected: true, selection: new Set([clip.id]) });
+		input.chosenTool = tool;
+		calls.length = 0;
+		input.press({ button: 0, clientX: from, clientY: 60, pointerId: 1 });
+		input.drag.moved = true;
+		input.drag.point = { x: to, y: 60 };
+		input.prepare();
+		input.apply();
+		const spans = getSpans();
+		input.cancel();
+		input.chosenTool = "select";
+		return `${spans}, ${getSpans()}`;
+	};
+	const unmoved = "1.00 11.00 1.00 11.00";
+	const inside = [resize(1098, 898), resize(1104, 904), resize(102, 302), resize(97, 297)];
+	check("Resizing a clip resizes a range on the same edge, from either side of it, and Escape puts both back", inside.join() === [
+		`1.00 9.00 1.00 9.00, ${unmoved}`, `1.00 9.00 1.00 9.00, ${unmoved}`, `3.00 11.00 3.00 11.00, ${unmoved}`, `3.00 11.00 3.00 11.00, ${unmoved}`].join(), inside.join("; "));
+	const partly = [resize(1098, 898, { top: 0, bottom: 0, start: 5, end: 11 }), resize(1098, 298, { top: 0, bottom: 0, start: 5, end: 11 }), resize(1098, 898, { top: 0, bottom: 0, start: 1, end: 7 })].map((spans) => spans.split(",")[0]);
+	check("Ends of the range which aren't on the edge stay still", partly.join() === "1.00 9.00 5.00 9.00,1.00 3.00 5.00 5.00,1.00 9.00 1.00 7.00", partly.join());
+	check("Rippling the start of a clip keeps the range around it", resize(102, 302, undefined, "ripple").startsWith("1.00 9.00 1.00 9.00"), resize(102, 302, undefined, "ripple"));
+	view.range = { top: 0, bottom: 0, start: 1, end: 11 };
+	check("Clicking a shared edge keeps the range", click(1098, 60) === "11" && view.range.end === 11, calls.join());
+	view.range = range;
 	check("Clicking anywhere else clears the range", click(600, 60) === "6" && view.range === null);
 
 	project.switchTo(createFileTab({ name: audio.name, files: library.getGroupFiles(audio.id), duration: 10 }, words).session);
@@ -2880,6 +3466,7 @@ checkTimelineLinks();
 
 checkLabels();
 await checkTimelineTiming();
+checkFollowing();
 checkEdgeClicks();
 checkReversing();
 checkCutting();
@@ -2887,6 +3474,7 @@ checkStretching();
 checkDetection();
 checkSpectrogram();
 await checkShifting();
+await checkCrossfades();
 checkDetaching();
 checkPossible();
 checkBoundaries();

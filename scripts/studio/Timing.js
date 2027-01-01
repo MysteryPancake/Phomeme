@@ -1,9 +1,11 @@
 // Edits to the timing and text of labels change the shared transcript.
 
 import { getEnd } from "./Clips.js";
+import { followTiming } from "./ClipTiming.js";
 import { areSameTiers, renameLabel, resetLabel } from "./Labels.js";
 import { createNameBox, getElement } from "./Page.js";
 import { getLeadKind } from "./Recordings.js";
+import { getHistory } from "./Tab.js";
 import { getTiersEnd, getTranscriptLength } from "./Transcripts.js";
 
 export class Timing {
@@ -13,17 +15,29 @@ export class Timing {
 		Object.assign(this, { project, library, view });
 	}
 
-	// Changes the labels of a transcript everywhere. The tab is where it was changed, if it was in one
-	set(file, tiers, from = null) {
+	// Changes the labels of a transcript everywhere. The tab is where it was changed, if it was in one. "before" is what clips were using
+	set(file, tiers, from = null, before = file.tiers) {
 		file.tiers = tiers;
 		if (getTiersEnd(tiers) > file.duration) file.duration = getTranscriptLength(tiers);
 		this.studio.files.markUnsaved(file);
+		this.updateClips(file, before, tiers);
 		for (const tab of this.studio.tabs.getFileTabs(file.id)) {
 			if (tab === from) continue;
 			// Each tab has its own undo
 			tab.markedTiers = tiers;
 			this.studio.tabs.getProject(tab).change((state) => Object.assign(state, { tiers: tiers, importedTiers: file.importedTiers }));
 			if (getLeadKind(tab.files) === "transcript") this.studio.tabs.resizeFileTab(tab, Math.max(file.duration, getEnd(tab.session.state)));
+		}
+	}
+
+	// Stretches clips to fit in every session. The transcript has its own undo, so this isn't part of theirs, and also changes what they
+	// could undo to
+	updateClips(file, before, after) {
+		const { tabs, editing, fileHistory } = this.studio;
+		followTiming(editing.copied, file.id, before, after);
+		for (const { session } of [...tabs.sessions, ...fileHistory.getDeletedSessions()]) {
+			const [isChanged] = getHistory(session).map((state) => followTiming(state, file.id, before, after));
+			if (isChanged) session.saved = null;
 		}
 	}
 
@@ -35,8 +49,9 @@ export class Timing {
 		const { tiers } = this.project.state;
 		file.tiers = tiers;
 		if (this.project.isChanging || tab.markedTiers === tiers) return;
+		const before = tab.markedTiers; // The file already has each step of a drag
 		tab.markedTiers = tiers;
-		this.set(file, tiers, tab);
+		this.set(file, tiers, tab, before);
 	}
 
 	// Resetting undoes every change to the timing and text

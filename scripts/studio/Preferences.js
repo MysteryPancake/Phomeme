@@ -13,6 +13,7 @@ export class Preferences {
 		this.recordingSettings = recordingSettings;
 		this.playbackSettings = playbackSettings;
 		this.playbackQuality = dialog.querySelector("#playbackQuality");
+		this.softensCuts = dialog.querySelector("#softensCuts");
 		this.inputDevice = dialog.querySelector("#inputDevice");
 		this.playsOthers = dialog.querySelector("#playsOthers");
 		this.tabs = [...dialog.querySelectorAll('[role="tab"]')];
@@ -77,6 +78,7 @@ export class Preferences {
 			this.show();
 		});
 		this.playbackQuality.addEventListener("click", () => toggleMenu(this.playbackQuality, this.playbackSettings.getMenuItems()));
+		this.softensCuts.addEventListener("change", () => this.playbackSettings.setSoftensCuts(this.softensCuts.checked));
 		this.inputDevice.addEventListener("click", async () => {
 			this.message.textContent = "";
 			try {
@@ -91,7 +93,7 @@ export class Preferences {
 		this.recordingSettings.onChange(() => this.showRecording());
 		// Pressing outside the window closes it. Only the dialog itself is there, as everything else is inside its form
 		dialog.addEventListener("pointerdown", (e) => {
-			if (this.waiting && !e.target.closest(".waiting")) {
+			if (this.waiting && !e.target.closest(".waiting, .noKeys")) {
 				this.stopWaiting();
 				this.show();
 			} else if (e.target === dialog) {
@@ -126,6 +128,7 @@ export class Preferences {
 
 	showPlayback() {
 		this.playbackQuality.firstElementChild.textContent = this.playbackSettings.label;
+		this.softensCuts.checked = this.playbackSettings.softensCuts;
 	}
 
 	stopWaiting() {
@@ -149,7 +152,7 @@ export class Preferences {
 			const list = [...this.shortcuts.get(id)];
 			list[index] = keys;
 			this.shortcuts.set(id, list);
-			if (other && other !== id) this.message.textContent = `${keys} was moved here from "${(getCommand(other) || MOUSE.find((item) => item.id === other)).label}"`;
+			if (other && other !== id) this.message.textContent = `${keys || "No keys"} was moved here from "${(getCommand(other) || MOUSE.find((item) => item.id === other)).label}"`;
 		}
 		this.show();
 		this.list.querySelector(`[data-id="${id}"] button`).focus();
@@ -167,12 +170,8 @@ export class Preferences {
 		if (!this.list) return;
 		this.resetButton.textContent = this.list === this.lists.mouseTab ? "Reset mouse shortcuts" : "Reset keyboard shortcuts";
 		this.resetButton.disabled = !this.bindings.some(({ id }) => this.shortcuts.isChanged(id));
-		if (this.list === this.lists.mouseTab) {
-			this.list.replaceChildren(...MOUSE.map((item) => this.createRow(item)));
-			return;
-		}
 		const groups = new Map();
-		for (const command of COMMANDS) {
+		for (const command of this.bindings) {
 			groups.set(command.group, [...(groups.get(command.group) || []), command]);
 		}
 		this.list.replaceChildren(...[...groups].flatMap(([name, commands]) => {
@@ -204,6 +203,14 @@ export class Preferences {
 			add.setAttribute("aria-label", `Add a shortcut for ${label}`);
 			add.addEventListener("click", () => this.startWaiting(id, current.length));
 			keys.append(add);
+		}
+		if (alone && this.waiting && this.waiting.id === id && !current.includes("")) {
+			const none = document.createElement("button");
+			none.className = "noKeys";
+			none.textContent = "No keys";
+			none.title = alone;
+			none.addEventListener("click", () => this.setKeys(""));
+			keys.append(none);
 		}
 		if (gesture) {
 			const suffix = document.createElement("span");

@@ -8,8 +8,9 @@ const WHEEL_PAUSE = 500; // Milliseconds before scrolling again is another undo
 // Lets a text box edit a time or another number, by typing, dragging it up or down, or scrolling. Enter or clicking away applies what was typed, Escape cancels.
 // The drag actions are { getScale(), step, isWhole, start(), move(amount, isFine), end(), cancel() }. The scale is seconds
 // per pixel, the step is how much each notch of the mouse wheel changes it, and move gets the total distance from the start.
-// Whole numbers can't change by less than a step, so Ctrl doesn't slow scrolling them
-export function addNumberEditing(input, onChange, actions) {
+// Whole numbers can't change by less than a step, so Ctrl doesn't slow scrolling them.
+// A knob beside the box can scroll it too
+export function addNumberEditing(input, onChange, actions, knob = null) {
 	let before = "";
 	let drag = null;
 	const finishDrag = function(isAccepted) {
@@ -71,7 +72,7 @@ export function addNumberEditing(input, onChange, actions) {
 	window.addEventListener("keydown", function(e) {
 		if (e.key !== "Control" && e.key !== "Meta") finishWheel();
 	}, true);
-	input.addEventListener("wheel", function(e) {
+	const turnWheel = function(e) {
 		if (input.disabled) return;
 		e.preventDefault();
 		if (drag || e.buttons !== 0) return;
@@ -88,7 +89,8 @@ export function addNumberEditing(input, onChange, actions) {
 		clearTimeout(wheel.timer);
 		wheel.timer = setTimeout(finishWheel, WHEEL_PAUSE);
 		actions.move(wheel.amount, isFine(e));
-	}, { passive: false });
+	};
+	for (const element of knob ? [input, knob] : [input]) element.addEventListener("wheel", turnWheel, { passive: false });
 	input.addEventListener("focus", function() {
 		before = input.value;
 		input.select();

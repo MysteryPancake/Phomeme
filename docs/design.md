@@ -104,7 +104,7 @@ It should feel similar to Adobe Audition and FL Studio: a dark interface which e
 Preferences from later feedback, mostly comparing it to Audition and the old editor:
 - The menus along the top are plain words such as File and Edit, not buttons
 - Windows close with an X in the corner instead of a "Close" or "Cancel" button. The only exception is File > Close
-- Playback and zoom are icons, not buttons with text. Each has a box behind it like Ableton's, so it's clear where it ends, and record is red. The author asked for both. The box fills with red while recording. They're at the top beside the menus: playback, then the tools, zoom, the time, the tempo and snapping. Fit to window and continuous scrolling are only in the View menu, as the author finds them too niche for buttons. "Add track" is a + in the empty row below the last track, as the author suggested
+- Playback and zoom are icons, not buttons with text. Each has a box behind it like Ableton's, so it's clear where it ends, and record is red. The author asked for both. The box fills with red while recording. They're at the top beside the menus: playback, then the tools, zoom, the time, the tempo and snapping. Fit to window and how the view follows the playhead are only in the View menu, as the author finds them too niche for buttons. "Add track" is a + in the empty row below the last track, as the author suggested
 - Actions in panels are icons above the content, not buttons with text
 - Panel tabs are the same shade as the panel. Only an underline and brighter text show which is open
 - Items in a list need to look like distinct things: a divider, an icon and some information in columns
@@ -124,12 +124,12 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - Lists should allow box selection. The timeline selects ranges instead
 - The list of files is shared by every session, like the old editor and Audition. Sessions are listed in it beside the audio, and only use files from it. Several can be open, as tabs inside the timeline and not across the whole window
 - Session files are plain JSON which refers to audio, not a container for it. Opening one warns about missing files. Locating one of them should find as many of the others as possible, by looking in the same folder and similar ones
-- Recordings in the Files panel have an arrow which opens them like folders, showing their transcript and audio. Double clicking a recording opens it in the single view instead. Each can be dragged in by itself, and dragging the recording brings both in as one clip
+- Recordings in the Files panel have an arrow which opens them like folders, showing their transcript and audio. The arrow replaces their icon and is the same size, as the author wanted every row to line up with the heading. Double clicking a recording opens it in the single view instead. Each can be dragged in by itself, and dragging the recording brings both in as one clip
 - No import button in the Files panel, the author finds it ugly. The menus and dropping files are enough
 - The Files panel shows names and formats by default. Names don't have an extension like `.wav` or `.phomeme`, there or in the tabs, as the format already says it. The author asked for other columns, such as contents, clips and duration, to be shown by right clicking the header like Audition, and for clicking one to sort by it
 - Tracks are reordered by dragging their left side
-- Volume and panning look like Adobe Audition's: a knob for each with its number beside it, which is always shown, and volume says dB. Both stay together on the left, however wide the track list is. They're labelled V and P instead of having icons. Dragging, scrolling or clicking the number changes it too. Volume has no upper limit, so its knob keeps turning. On tracks, mute and solo are above them beside the name, and the meter is below, with enough room that nothing looks cramped. Tracks and clips share the same controls
-- Every knob and number goes up as the mouse is dragged up, and down as it's dragged down. Knobs turn right as they go up. Moving the mouse sideways does nothing. The author asked for this to be a rule, so new ones should do the same
+- Volume and panning look like Adobe Audition's: a knob for each with its number beside it, which is always shown, and volume says dB. Both stay together on the left, however wide the track list is. They're labelled V and P instead of having icons. Dragging, scrolling or clicking the number changes it too, and the knob can also be scrolled. Volume has no upper limit, so its knob keeps turning. On tracks, mute and solo are above them beside the name, and the meter is below, with enough room that nothing looks cramped. Tracks and clips share the same controls
+- Every knob and number goes up as the mouse is dragged up, and down as it's dragged down. Knobs turn right as they go up. Scrolling matches, so up turns them right and down turns them left. Moving the mouse sideways does nothing. The author asked for this to be a rule, so new ones should do the same
 - Holding Ctrl while dragging makes fine changes, for every slider, dial and number. New ones should do the same. The mouse wheel changes every number too
 - The track list can be made narrower or hidden, so it doesn't take up so much space. The author asked for both
 - Each track has a level meter with a scale and its peak, to see how much headroom is left. The one in the top bar is for everything together, and is only the coloured bars
@@ -148,7 +148,7 @@ The playhead can be moved, and playback starts from it. It plays even when there
 - Double clicking the space between clips selects it as a box (the author didn't want a single click to), and deleting it closes the gap, like Premiere Pro. The box should be more subtle than Premiere's, but the author found 20% white too dim, so it's 40%
 
 ### Navigating the timeline
-- Keeping the playhead centred while playing is an option, called continuous scrolling like in FL Studio. Without it, the view turns a page at a time. The author also asked for an option to stop the view following the playhead at all, including while dragging it
+- Keeping the playhead centred while playing is an option. The names are Ableton's, as the author asked: Follow, and a follow behavior of Page or Scroll. Scroll used to be called continuous scrolling, like in FL Studio. Follow is off by default, and Page is the default behavior. The author also asked for an option to stop the view following the playhead. It used to stop the view scrolling while dragging the playhead too, but they only wanted it to stop jumping while playing
 - Zooming out stops once the whole timeline fits, so it never shows empty space past the end. Scrolling can carry on past it, like in other editors
 - New projects start with one track
 - Dragging a file, clip or track into the blank space below the tracks adds as many as it takes to reach the mouse. A dragged track goes below the new ones
@@ -188,20 +188,18 @@ It works like a regular track folder, but also as a unit. The author chose this 
 **Recording** has a switch for playing the other tracks at the same time, and a choice of input device.
 
 ### Crossfades
-Not being built yet. They should display like FL Studio and Ableton: the fade curves are drawn over the clips, mirrored above and below the middle, so they form an outline around the waveform. Where two clips overlap, one curve closes as the other opens, making an X. The waveform is drawn with the fade applied, so it visibly shrinks.
+Overlapping clips fade by default, see "Crossfades" in `studio.md`. They display like Ableton: each clip has one S-shaped curve drawn over it, from silent at the bottom to its full volume at the top. Where two clips overlap, one curve closes as the other opens, making an X. The waveform is drawn with the fade applied, so it visibly shrinks when a clip fades by itself. The author asked for two clips which fade into each other to look like a single clip instead, with one waveform carrying on between them.
 
-The user could adjust a crossfade by editing the shape of its curve. How that works isn't decided.
+As the author asked, a triangle in the corner of each clip moves that end of the fade, and a dot in the middle moves the curve up and down. Single clips fade in and out the same way. Where two clips fade into each other, the author asked for the total volume to stay the same, so raising one curve lowers the other.
 
 How the sound is joined is covered under "Clip joins" below.
 
 **Suggestions:**
-- Drag the ends of a curve to change the fade's length, and its middle to change its shape. Double click to reset it
-- Editing one side changes the other to match by default, so the volume stays even. Allow separating them
+- Both curves change together to keep the total even. Allow separating them
 - The matching shape depends on the sound. Where the peaks line up, the two volumes should add up to 100%. Noise such as "s" doesn't line up, so that would dip in the middle, and it needs a fade which keeps the power even instead
-- Use the same curves for a single clip's fade in and fade out
 
 ### Correcting a boundary
-When a label's boundary is fixed in either view, every clip using the transcript updates. The clip keeps its start, end and duration in the multitrack. The corrected piece of source audio is always resized to fill the same space, which switches stretching on for that clip.
+When a label's boundary is fixed in either view, every clip using the transcript updates. The clip keeps its start, end and duration in the multitrack. The corrected piece of source audio is always resized to fill the same space, which switches stretching on for that clip. This is built for single view, see "Transcripts" in `studio.md`.
 
 Phonemes generally sit inside words, so where a word and phoneme share a boundary they move together.
 
@@ -232,7 +230,7 @@ This processing should be a standalone web library that the editor uses, not cod
 - Never repeat the burst of a "t", "p" or "k", or it is heard twice
 - Size each side of a grain's window as the smaller of the original and new peak spacing. Raising the pitch then narrows the windows so they still sum to 100% (the author's approach). Lowering it keeps the original size: wider windows would include neighbouring pulses, which was a flaw in the author's old PSOLA test
 - If two clips have different pitches, lining up one peak isn't enough, as the rest drift apart. The spacing has to glide from one to the other during the fade. Where either side has no pitch, use an ordinary crossfade
-- Find the peaks directly from the waveform, and take the pitch from the distance between them. Detectors like YIN work the other way around, and their pitch can disagree with the peaks. Avoid FFT methods, as they are too low resolution to find exact peaks (the author's preference)
+- Find the peaks directly from the waveform, and take the pitch from the distance between them. Detectors like YIN work the other way around, and their pitch can disagree with the peaks. Avoid FFT methods, as they are too low resolution to find exact peaks (the author's preference). This was the default at first, but it missed peaks, so the author asked for pYIN instead. Its pitch only guides the search for peaks, so the final pitch still comes from the distance between them
 
 ### Pitch boxes
 Eventually, pitch is edited with boxes on a piano roll, like Melodyne and most Vocaloid software. Phomeme generates a box for each segment of a note, and the user moves them around. The author's two reference pictures showed:

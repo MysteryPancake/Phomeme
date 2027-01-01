@@ -14,6 +14,14 @@ function capitalize(text) {
 	return text[0].toUpperCase() + text.slice(1);
 }
 
+// Tracks have no room for names, but here they line up with the other settings
+function createRow({ label, element }) {
+	const row = document.createElement("div");
+	row.className = "field";
+	row.append(label, element);
+	return row;
+}
+
 export class ClipPanel {
 	constructor(studio) {
 		this.studio = studio;
@@ -54,7 +62,8 @@ export class ClipPanel {
 		this.shift = new ShiftControls(this.project, (state, name, value) => {
 			CHANGES[name](state, this.getTargetIds(state), value);
 		});
-		getElement("clipReversed").parentElement.before(this.mix.element, this.shift.element);
+		const knobs = [this.mix.volume, this.mix.pan, this.shift.pitch, this.shift.formants, this.shift.stretch];
+		getElement("clipReversed").parentElement.before(...knobs.map(createRow));
 		getElement("clipReversed").addEventListener("change", () => this.studio.editing.toggleReverse());
 		getElement("clipBlend").addEventListener("change", (e) => this.setOption("blend", e.target.checked));
 		getElement("clipWindow").addEventListener("click", () => toggleMenu(getElement("clipWindow"), this.getWindowMenu()));

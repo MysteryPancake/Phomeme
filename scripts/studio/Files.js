@@ -329,6 +329,7 @@ export class Files {
 		}
 		this.fill(file, file.path, blob, buffer);
 		this.library.shifter.update(this.studio.project.state);
+		this.library.crossfades.update(this.studio.project.state);
 		this.studio.setStatus(`Loaded ${file.name}`);
 		this.studio.fileGroups.checkLength(file);
 		return true;

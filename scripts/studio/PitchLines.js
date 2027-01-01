@@ -1,6 +1,7 @@
 // The pitch of recordings, for the line on the spectrogram and the dots on waveforms. Only what's on screen is searched, a piece at a time, and all of it is remembered
 
 const LONGEST = 5; // Seconds to search at once, so the sounds of clips never wait long behind it
+const GROWTH = 0.5; // Seconds to add at once to what was already searched. Dragging shows slightly more each time, and tiny pieces have too little sound to agree on where the peaks are
 const SHORTEST = 0.001; // Seconds. Anything smaller is a rounding error
 
 // The first of some sorted times which is at or after another
@@ -42,10 +43,16 @@ export class PitchLines {
 		const line = this.getLine(file);
 		const found = [];
 		let position = Math.max(0, start);
-		const want = (until) => {
-			if (until - position > SHORTEST && file.buffer) this.wanted.push({ file: file, line: line, start: position, end: Math.min(until, position + LONGEST) });
-		};
 		const last = Math.min(end, file.duration ?? end);
+		// Everything up to a time, which is between two pieces or beside one
+		const want = (until) => {
+			if (until - position <= SHORTEST || !file.buffer) return;
+			const before = line.pieces.findLast((piece) => piece.end <= position);
+			const after = line.pieces.find((piece) => piece.start >= until);
+			const from = after && after.start === until ? Math.min(position, Math.max(before ? before.end : 0, until - GROWTH)) : position;
+			const to = before && before.end === position ? Math.max(until, Math.min(after ? after.start : file.duration ?? until, position + GROWTH)) : until;
+			this.wanted.push({ file: file, line: line, start: from, end: Math.min(to, from + LONGEST) });
+		};
 		for (const piece of line.pieces) {
 			if (piece.end <= position) continue;
 			if (piece.start >= last) break;

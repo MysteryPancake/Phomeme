@@ -3,7 +3,7 @@
 import { getElement } from "./Page.js";
 
 const TRACK_LIST_KEY = "phomeme-track-list"; // Where the browser remembers it
-const USUAL_WIDTH = 236; // Pixels, unless it has been resized
+const USUAL_WIDTH = 200; // Pixels, unless it has been resized. Any less makes the knobs smaller, see studio.css
 const [NARROWEST, WIDEST] = [80, 480];
 
 export class TrackList {
@@ -20,6 +20,7 @@ export class TrackList {
 		}
 		this.show();
 		this.addResizing();
+		new ResizeObserver(() => this.show()).observe(getElement("timeline"));
 	}
 
 	reset() {
@@ -35,7 +36,7 @@ export class TrackList {
 		edge.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
 			edge.setPointerCapture(e.pointerId);
-			drag = { x: e.clientX, width: this.width };
+			drag = { x: e.clientX, width: this.shownWidth };
 		});
 		edge.addEventListener("pointermove", (e) => {
 			if (drag) this.setWidth(drag.width + e.clientX - drag.x);
@@ -52,10 +53,18 @@ export class TrackList {
 		});
 	}
 
+	// Some of the tracks have to stay visible
+	limit(width) {
+		return Math.max(NARROWEST, Math.min(WIDEST, getElement("timeline").clientWidth - NARROWEST, width));
+	}
+
+	// It's narrower than the user chose while the timeline is too narrow for that
+	get shownWidth() {
+		return this.limit(this.width);
+	}
+
 	setWidth(width) {
-		// Some of the tracks have to stay visible
-		const widest = Math.min(WIDEST, getElement("timeline").clientWidth - NARROWEST);
-		this.width = Math.max(NARROWEST, Math.min(widest, width));
+		this.width = this.limit(width);
 		this.show();
 	}
 
@@ -71,7 +80,7 @@ export class TrackList {
 		const isHidden = this.isHidden || this.studio.tabs.isFile;
 		const timeline = getElement("timeline");
 		timeline.classList.toggle("noHeaders", isHidden);
-		timeline.style.setProperty("--header-width", `${isHidden ? 0 : this.width}px`);
+		timeline.style.setProperty("--header-width", `${isHidden ? 0 : this.shownWidth}px`);
 		this.studio.view.queueDraw();
 	}
 

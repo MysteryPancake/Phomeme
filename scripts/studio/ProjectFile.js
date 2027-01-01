@@ -1,12 +1,13 @@
 // Reads and writes sessions as .phomeme files, which are JSON. They refer to audio and videos by their paths, and don't contain them.
 // Transcripts are small and can't be recognised by their length, so they're included
 
-import { findById, getContentLength, getStretch, LONGEST_STRETCH, LOUDEST, MIN_DURATION, SHORTEST_STRETCH, SMALLEST_TRACK, TALLEST_TRACK, TRACK_COLORS, WIDEST_FORMANTS, WIDEST_PITCH } from "./Clips.js";
+import { findById, getContentLength, getStretch, LONGEST_STRETCH, LOUDEST, MIN_DURATION, SHORTEST_STRETCH, SMALLEST_TRACK, TALLEST_TRACK, TRACK_COLORS, WIDEST_SHIFT } from "./Clips.js";
+import { HIGHEST_MIDDLE, LOWEST_MIDDLE } from "./Crossfades.js";
 import { getFileName } from "./FileFinder.js";
 import { BEAT_UNITS, FASTEST, MOST_BEATS, SLOWEST } from "./Grid.js";
 import { areSameTiers, haveSameLabels } from "./Labels.js";
 import { KINDS } from "./Recordings.js";
-import { getUsedSentences } from "./Sentences.js";
+import { getUsedSentences, LONGEST_FADE } from "./Sentences.js";
 import { HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
 import { areTiers } from "./Transcripts.js";
 import { isDetection } from "./PitchDetection.js";
@@ -42,8 +43,9 @@ function isNumber(value, low = -Infinity, high = Infinity) {
 }
 
 function areSettings(settings, isWhole) {
-	return Object.entries(settings).every(([name, value]) => WEIGHTS.includes(name) ? isNumber(value, 0, HIGHEST_WEIGHT) : ["usesWords", "usesSimilar"].includes(name) && typeof value === "boolean") &&
-		(!isWhole || Object.keys(settings).length === WEIGHTS.length + 2);
+	const { fade = 0, ...others } = settings; // Only there if it was changed
+	return isNumber(fade, 0, LONGEST_FADE) && Object.entries(others).every(([name, value]) => WEIGHTS.includes(name) ? isNumber(value, 0, HIGHEST_WEIGHT) : ["usesWords", "usesSimilar"].includes(name) && typeof value === "boolean") &&
+		(!isWhole || Object.keys(others).length === WEIGHTS.length + 2);
 }
 
 function areStrings(list) {
@@ -73,7 +75,8 @@ function check(state, files) {
 		state.clips.every(function(clip) {
 			const group = groups.get(clip.group);
 			return group && (clip.kind === undefined || (KINDS.includes(clip.kind) && group.files[clip.kind])) && (clip.link === undefined || (Number.isInteger(clip.link) && isNumber(clip.link, 1, state.nextId - 1))) && tracks.has(clip.track) && isNumber(clip.start) && isNumber(clip.offset, 0) && isNumber(clip.volume, -Infinity, LOUDEST) && isNumber(clip.pan, -100, 100) && [undefined, true].includes(clip.reversed) &&
-				isNumber(getStretch(clip), SHORTEST_STRETCH, LONGEST_STRETCH) && isNumber(clip.pitch ?? 1, 1 / WIDEST_PITCH, WIDEST_PITCH) && isNumber(clip.formants ?? 1, 1 / WIDEST_FORMANTS, WIDEST_FORMANTS) &&
+				isNumber(getStretch(clip), SHORTEST_STRETCH, LONGEST_STRETCH) && isNumber(clip.pitch ?? 1, 1 / WIDEST_SHIFT, WIDEST_SHIFT) && isNumber(clip.formants ?? 1, 1 / WIDEST_SHIFT, WIDEST_SHIFT) &&
+				[clip.fadeIn, clip.fadeOut, clip.lead, clip.tail].every((length) => length === undefined || isNumber(length, 0)) && [clip.fadeInMiddle, clip.fadeOutMiddle].every((middle) => middle === undefined || isNumber(middle, LOWEST_MIDDLE, HIGHEST_MIDDLE)) &&
 				[undefined, false].includes(clip.blend) && (clip.window === undefined || windowNames.includes(clip.window)) &&
 				(clip.sentence === undefined || (sentences.has(clip.sentence) && Array.isArray(clip.parts) && clip.parts.length > 0 && clip.parts.every(Number.isInteger))) &&
 				isNumber(clip.duration, MIN_DURATION / 2, (getContentLength(state, clip) - clip.offset + 1e-6) * getStretch(clip));
