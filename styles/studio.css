@@ -578,7 +578,7 @@ header {
 }
 
 /* Sentences */
-#sentenceText, #sentenceSay {
+#sentenceText, #sentenceWords, #sentenceSay {
 	background-color: var(--sunken);
 	border: 0;
 	border-radius: 3px;

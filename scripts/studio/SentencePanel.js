@@ -1,5 +1,5 @@
-// The Sentence panel, which has the settings for whichever words are selected on the timeline, and a list of other ways to say them.
-// Sentences are made in SentenceWindow.js
+// The Sentence panel, which has the text and settings of whichever words are selected on the timeline, and a list of other ways to say
+// them. Sentences are made in SentenceWindow.js
 
 import { DEFAULTS, describeRuns, HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
 import { AlternativeList, LISTEN_DELAY } from "./AlternativeList.js";
@@ -8,6 +8,7 @@ import { getElement } from "./Page.js";
 import { getPronunciations, getSettings, isSpoken, setPronunciation, setSentenceSettings } from "./Sentences.js";
 
 const TICKS = { sentenceWholeWords: "usesWords", sentenceSimilar: "usesSimilar" };
+const TYPING_DELAY = 350; // Milliseconds after typing before it plays the result
 const SEARCH_DELAY = 80; // Milliseconds after anything changes before it searches, as dragging changes things constantly
 
 export class SentencePanel {
@@ -15,6 +16,7 @@ export class SentencePanel {
 		this.mixing = mixing;
 		this.studio = mixing.studio;
 		this.project = mixing.project;
+		this.addText();
 		this.addSettings();
 		this.addPronunciation();
 		this.addAlternatives();
@@ -27,6 +29,50 @@ export class SentencePanel {
 		if (words) return words.size === 1 ? [...words][0] : null;
 		const spoken = sentence.words.filter(isSpoken);
 		return spoken.length === 1 ? sentence.words.indexOf(spoken[0]) : null;
+	}
+
+	/* Typing */
+
+	// Enter or clicking elsewhere applies what was typed to whatever was selected when it started, and Escape puts it back
+	addTyping(input, apply) {
+		let typing = null;
+		input.addEventListener("focus", () => typing = { selected: this.mixing.getSelected(), before: input.value });
+		input.addEventListener("keydown", (e) => {
+			if (e.key === "Escape") input.value = typing.before;
+			if (e.key === "Enter" || e.key === "Escape") input.blur();
+		});
+		input.addEventListener("blur", () => {
+			const { selected, before } = typing;
+			if (input.value !== before) apply(selected, input.value.trim());
+			this.update();
+		});
+		// Before the press can select something else
+		window.addEventListener("pointerdown", (e) => {
+			if (document.activeElement === input && e.target !== input) input.blur();
+		}, true);
+	}
+
+	// What the selected words say. Only those which were changed are chosen again. The result plays while it's typed
+	addText() {
+		const input = getElement("sentenceWords");
+		let timer = null;
+		const isChanged = (selected, text) => Boolean(selected && text) && text !== this.mixing.getSelectedText(selected);
+		const stop = () => {
+			clearTimeout(timer);
+			this.mixing.stopListening();
+		};
+		this.addTyping(input, (selected, text) => {
+			if (isChanged(selected, text)) this.mixing.changeText(selected, text);
+		});
+		input.addEventListener("input", () => {
+			stop();
+			timer = setTimeout(() => {
+				const selected = this.mixing.getSelected();
+				const text = input.value.trim();
+				if (this.mixing.data && isChanged(selected, text)) this.mixing.listen(this.mixing.previewText(selected, text));
+			}, TYPING_DELAY);
+		});
+		input.addEventListener("blur", stop);
 	}
 
 	/* The settings */
@@ -98,22 +144,7 @@ export class SentencePanel {
 
 	// How a word is pronounced, for when the dictionary is wrong
 	addPronunciation() {
-		const input = getElement("sentenceSay");
-		let typing = null;
-		input.addEventListener("focus", () => typing = { selected: this.mixing.getSelected(), before: input.value });
-		input.addEventListener("keydown", (e) => {
-			if (e.key === "Escape") input.value = typing.before;
-			if (e.key === "Enter" || e.key === "Escape") input.blur();
-		});
-		input.addEventListener("blur", () => {
-			const { selected, before } = typing;
-			if (input.value !== before) this.applyPronunciation(selected, input.value.trim());
-			this.update();
-		});
-		// Before the press can select something else
-		window.addEventListener("pointerdown", (e) => {
-			if (document.activeElement === input && e.target !== input) input.blur();
-		}, true);
+		this.addTyping(getElement("sentenceSay"), (selected, text) => this.applyPronunciation(selected, text));
 	}
 
 	applyPronunciation(selected, text) {
@@ -224,6 +255,8 @@ export class SentencePanel {
 		getElement("sentenceSettings").hidden = !selected;
 		this.updateAlternatives();
 		if (!selected) return;
+		const text = getElement("sentenceWords");
+		if (document.activeElement !== text) text.value = this.mixing.getSelectedText(selected);
 		for (const name of WEIGHTS) {
 			const input = this.getWeightBox(name);
 			const value = this.getValue(name);

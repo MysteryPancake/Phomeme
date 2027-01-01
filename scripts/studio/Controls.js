@@ -36,6 +36,32 @@ export function releaseFocusAfterMouse() {
 	});
 }
 
+// Enter presses the main button of the window which is open, or closes it if there's nothing to confirm. Browsers only do this
+// inside forms, and not after a button was clicked. Anything which needs Enter for itself should call preventDefault
+export function confirmWithEnter() {
+	let usedTab = false; // Whether the focus was moved with the keyboard, so Enter presses what it reached
+	window.addEventListener("pointerdown", () => usedTab = false, true);
+	window.addEventListener("keydown", (e) => {
+		if (e.key === "Tab") usedTab = true;
+	}, true);
+	window.addEventListener("keydown", (e) => {
+		const dialog = [...document.querySelectorAll("dialog:modal")].pop(); // Questions are last, and can be over another window
+		if (e.key !== "Enter" || e.defaultPrevented || e.isComposing || !dialog) return;
+		if (!e.repeat) {
+			if (usedTab && e.target.matches("button:not([role=tab]), summary")) return;
+			// A text box can have its own button, such as for adding a link
+			if (e.target.matches("input[type=text]") && e.target.form && e.target.value.trim()) return;
+		}
+		// Holding Enter shouldn't confirm a window it just opened
+		e.preventDefault();
+		e.stopImmediatePropagation(); // Or it could also be a shortcut, once the window has closed
+		if (e.repeat) return;
+		const button = dialog.querySelector(".primary");
+		if (button) button.click();
+		else dialog.close();
+	});
+}
+
 // Fills a slider from its default to its value, and marks it if it was changed
 export function fillSlider(slider) {
 	const percent = (value) => 100 * (value - slider.min) / (slider.max - slider.min);

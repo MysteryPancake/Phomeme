@@ -3,10 +3,11 @@
 
 import { Corpus, PAUSE } from "../mixing/Corpus.js";
 import { Dictionary } from "../mixing/Dictionary.js";
+import { Guesser } from "../mixing/Guesser.js";
 import { Symbols } from "../mixing/Symbols.js";
 import { addTrack, clipEnd, findById, removeExtension, toRecordingTime } from "./Clips.js";
 import { getTranscriptKey } from "./Library.js";
-import { addSentence, applyAlternative, canResetWords, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setSentenceText } from "./Sentences.js";
+import { addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getWordStatus, isGuessed, isSpoken, joinClips, resetWords, separateClips, setSentenceText } from "./Sentences.js";
 import { getTiersEnd } from "./Transcripts.js";
 import { SentencePanel } from "./SentencePanel.js";
 import { SentenceWindow } from "./SentenceWindow.js";
@@ -30,7 +31,7 @@ export class Mixing {
 		this.studio = studio;
 		const { project, library, view, engine } = studio;
 		Object.assign(this, { project, library, view, engine });
-		this.data = null; // { dictionary, symbols } once they're loaded
+		this.data = null; // { dictionary, guesser, symbols } once they're loaded
 		this.readings = new WeakMap(); // Corpora with one recording each, by its tiers
 		this.selected = null; // The last answer from getSelected, as it's asked for often
 		this.corpora = new Map(); // The last few sets of recordings, as indexing them takes a moment
@@ -40,17 +41,18 @@ export class Mixing {
 		this.panel = new SentencePanel(this);
 	}
 
-	// The dictionary is a few megabytes, so it's only loaded once it's needed. Returns whether it could be. It's quiet if nobody's waiting
+	// The dictionary and spellings are a few megabytes, so they're only loaded once it's needed. Returns whether it could be. It's quiet if nobody's waiting
 	async prepare(isQuiet = false) {
 		if (this.data) return true;
 		if (!this.loading) {
 			if (!isQuiet) this.studio.setStatus("Loading the dictionary...");
-			this.loading = Promise.all([load("cmudict.dict").then((response) => response.text()), load("symbols.json").then((response) => response.json())]);
+			this.loading = Promise.all([load("cmudict.dict").then((response) => response.text()), load("spelling.txt").then((response) => response.text()), load("symbols.json").then((response) => response.json())]);
 		}
 		try {
-			const [text, tables] = await this.loading;
+			const [text, spelling, tables] = await this.loading;
 			if (!this.data) {
-				this.data = { dictionary: new Dictionary(text), symbols: new Symbols(tables) };
+				const dictionary = new Dictionary(text);
+				this.data = { dictionary: dictionary, guesser: new Guesser(spelling, dictionary), symbols: new Symbols(tables) };
 				if (!isQuiet) this.studio.setStatus("Ready");
 				this.panel.update();
 			}
@@ -128,7 +130,7 @@ export class Mixing {
 		this.corpora.delete(key);
 		this.corpora.set(key, saved);
 		if (this.corpora.size > 3) this.corpora.delete(this.corpora.keys().next().value);
-		return { corpus: saved.corpus, dictionary: this.data.dictionary, getSource: (id) => this.getSource(id) };
+		return { corpus: saved.corpus, dictionary: this.data.dictionary, guesser: this.data.guesser, getSource: (id) => this.getSource(id) };
 	}
 
 	// For joinClips: the transcript of a group, or null if it can't be used
@@ -208,14 +210,18 @@ export class Mixing {
 	}
 
 	describe(id) {
-		const { words } = findById(this.project.state.sentences, id);
+		const { words, sources } = findById(this.project.state.sentences, id);
+		const voices = this.getVoices(sources);
 		const list = (words) => [...new Set(words.map((word) => word.key))].join(", ");
 		const unknown = words.filter((word) => word.key && word.parts.length === 0);
 		const missing = words.filter((word) => word.parts.length > 0 && getWordStatus(word) === "missing");
 		const messages = [];
-		if (unknown.length > 0) messages.push(`Not in the dictionary: ${list(unknown)}. Type phonemes instead, such as JH EH F`);
+		if (unknown.length > 0) messages.push(`Can't guess how to say: ${list(unknown)}. Type phonemes instead, such as JH EH F`);
 		if (missing.length > 0) messages.push(`Couldn't say all of: ${list(missing)}`);
-		this.studio.setStatus(messages.join(". ") || "Ready", messages.length > 0);
+		const isProblem = messages.length > 0;
+		const guessed = words.filter((word) => word.parts.length > 0 && isGuessed(word, voices)).map(({ key, parts }) => ({ key: key, pronunciations: [parts.map((part) => part.key)] }));
+		if (guessed.length > 0) messages.push(describeGuesses(guessed));
+		this.studio.setStatus(messages.join(". ") || "Ready", isProblem);
 	}
 
 	// Puts a new sentence at the playhead and selects it. The options are for addSentence
@@ -238,6 +244,13 @@ export class Mixing {
 		if (isFirst) this.view.keepShowingAll();
 		this.describe(id);
 		this.loadUsed();
+	}
+
+	// What changeText would replace: everything from the first selected word to the last
+	getSelectedText({ sentence, words }) {
+		if (!words) return sentence.text;
+		const [first, last] = [Math.min(...words), Math.max(...words)];
+		return sentence.words.slice(first, last + 1).filter(isSpoken).map(({ text }) => text).join(" ");
 	}
 
 	// Only the selected words are replaced. Sources are undefined to keep the same ones. The same part of it stays selected

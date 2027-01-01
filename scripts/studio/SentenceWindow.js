@@ -3,7 +3,7 @@
 
 import { AlternativeList, LISTEN_DELAY } from "./AlternativeList.js";
 import { addCloseButton, getElement } from "./Page.js";
-import { isSpoken } from "./Sentences.js";
+import { describeGuesses } from "./Sentences.js";
 
 const LIMIT = 8; // How many ways to list
 const TYPING_DELAY = 150; // Milliseconds after typing before it searches
@@ -54,12 +54,6 @@ export class SentenceWindow {
 			this.play(this.options[this.chosen].runs, LISTEN_DELAY);
 		});
 		this.select.addEventListener("change", () => this.search());
-		// Browsers only do this for text boxes
-		this.select.addEventListener("keydown", (e) => {
-			if (e.key !== "Enter") return;
-			e.preventDefault();
-			this.finish();
-		});
 	}
 
 	get sources() {
@@ -70,12 +64,7 @@ export class SentenceWindow {
 	async show(selected = null) {
 		if (this.dialog.open) return;
 		this.editing = selected;
-		this.before = "";
-		if (selected) {
-			const { sentence, words } = selected;
-			const spoken = sentence.words.filter((word, i) => isSpoken(word) && (!words || (i >= Math.min(...words) && i <= Math.max(...words))));
-			this.before = words ? spoken.map(({ text }) => text).join(" ") : sentence.text;
-		}
+		this.before = selected ? this.mixing.getSelectedText(selected) : "";
 		this.tab = this.mixing.studio.tabs.current;
 		getElement("sentenceTitle").textContent = selected ? "Edit sentence" : "Add sentence";
 		this.button.textContent = selected ? "Apply" : "Add";
@@ -117,11 +106,12 @@ export class SentenceWindow {
 			this.playResult(text.trim() && this.isChanged ? this.mixing.previewText(this.editing, text, this.newSources) : []);
 			return;
 		}
-		const { options, unknown } = this.mixing.getTextAlternatives(text, this.sources, LIMIT);
+		const { options, unknown, guessed } = this.mixing.getTextAlternatives(text, this.sources, LIMIT);
 		const messages = [];
 		if (!ready) messages.push(this.mixing.explain(this.sources));
-		else if (unknown.length > 0) messages.push(`Not in the dictionary: ${unknown.join(", ")}. Type phonemes instead, such as JH EH F`);
+		else if (unknown.length > 0) messages.push(`Can't guess how to say: ${unknown.join(", ")}. Type phonemes instead, such as JH EH F`);
 		else if (options.length === 0) messages.push("Nothing in the recordings can say that");
+		else if (guessed.length > 0) messages.push(describeGuesses(guessed));
 		this.showOptions(options, messages.join(""));
 		this.searched = this.key;
 		this.playResult(options.length > 0 ? options[0].runs : []);

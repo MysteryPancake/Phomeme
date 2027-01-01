@@ -34,6 +34,8 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 - `tools/adobe/`: ExtendScript (ES3) run inside After Effects. `convert-audition.jsx` is also a download on `old-mixer.html`
 - `tests/psola/`: test page for the PSOLA library, with automatic checks
 - `tests/studio/`: automatic checks for the new editor
+- `tests/guesser/`: measures how often words missing from the dictionary are guessed correctly. Run `python tools/train-guesser.py --hide 20 tests/tmpref` first
+- `tools/train-guesser.py`: makes `data/mixing/spelling.txt`, which is 2 MB. Don't read it whole
 - `tests/formats/`: example alignment files. Read `docs/test-files.md` before relying on them
 - The rest of `tools/`: standalone development scripts, not used by the apps. `detect-pitch.js` needs `npm install --no-save wav-decoder`, and expects `inputmusic.wav` and `outputmusic.wav` in the current folder
 
@@ -95,6 +97,9 @@ Parts of `scripts/editor/Editor.js` are placeholders:
 - Submitting a transcript only moves to the next step, nothing is aligned
 - Opening a `.phomeme` session only logs the file. Save, Undo, Redo and WebMAUS have no handler
 - No sentence mixing: the matching code only exists in `scripts/index/`
+
+## Enter and Escape
+In `index.html`, Enter should confirm and Escape should cancel or close, in every window, menu and text box where that makes sense. Check both when adding one. See "Enter and Escape" in `docs/studio.md`.
 
 ## Style
 The existing code uses tabs, double quotes, semicolons, `function` callbacks, no frameworks. Prefer no build step. Browser scripts are named in PascalCase, everything else in kebab-case.

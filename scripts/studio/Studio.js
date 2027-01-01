@@ -5,7 +5,7 @@ import { ClipEditing } from "./ClipEditing.js";
 import { ClipPanel } from "./ClipPanel.js";
 import { findById, findGap, getEnd, getRangeClips, linkedIds } from "./Clips.js";
 import { COMMANDS, getCommand, isAvailable } from "./Commands.js";
-import { releaseFocus, releaseFocusAfterMouse } from "./Controls.js";
+import { confirmWithEnter, releaseFocus, releaseFocusAfterMouse } from "./Controls.js";
 import { Docking } from "./Docking.js";
 import { Dropping } from "./Dropping.js";
 import { Engine, MASTER } from "./Engine.js";
@@ -112,6 +112,7 @@ class Studio {
 		this.addButtons();
 		this.addShortcuts();
 		releaseFocusAfterMouse();
+		confirmWithEnter();
 		this.updateTooltips();
 		this.update();
 	}

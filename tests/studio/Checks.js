@@ -9,6 +9,7 @@ import { areSameTiers, canMoveLabel, findBlock, findEdge, moveBlock, moveBoundar
 import { followGroups, getFileUses, getClipFiles } from "../../scripts/studio/Recordings.js";
 import { COLUMNS, FileColumns, getCellText, sortGroups } from "../../scripts/studio/FileColumns.js";
 import { getFileRows } from "../../scripts/studio/FileRows.js";
+import { confirmWithEnter } from "../../scripts/studio/Controls.js";
 import { createNameBox } from "../../scripts/studio/Page.js";
 import { FileGroups } from "../../scripts/studio/FileGroups.js";
 import { FileHistory } from "../../scripts/studio/FileHistory.js";
@@ -1109,6 +1110,38 @@ function checkScrollingPast() {
 	grown.lastLength = 60;
 	grown.setLimits();
 	check("It isn't past the end once the timeline reaches it", !grown.isPast && isClose(grown.scroll, 32) && grown.reach === 60);
+}
+
+function checkConfirming() {
+	confirmWithEnter();
+	const dialog = document.createElement("dialog");
+	dialog.innerHTML = `<button class="other"></button><input type="checkbox"><form><input type="text"><button></button></form><button class="main primary"></button>`;
+	document.body.append(dialog);
+	const [other, box, text, main] = [".other", "[type=checkbox]", "[type=text]", ".main"].map((name) => dialog.querySelector(name));
+	let confirmed = 0;
+	main.addEventListener("click", () => confirmed++);
+	const press = (element, key = "Enter", options = {}) => element.dispatchEvent(new KeyboardEvent("keydown", { key: key, bubbles: true, cancelable: true, ...options }));
+	const confirms = (...args) => {
+		const before = confirmed;
+		press(...args);
+		return confirmed > before;
+	};
+	const closed = confirms(document.body);
+	dialog.showModal();
+	other.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+	check("Enter confirms the open window, even after clicking something in it", !closed && confirms(document.body) && confirms(other) && confirms(box) && confirms(text));
+	text.value = "link";
+	const typed = confirms(text);
+	const held = confirms(box, "Enter", { repeat: true });
+	press(box, "Tab");
+	const reached = confirms(other);
+	check("Enter is left to text boxes with their own button, and buttons reached with Tab", !typed && !reached && confirms(box));
+	main.disabled = true;
+	check("Holding Enter or a disabled button doesn't confirm", !held && !confirms(box) && dialog.open);
+	main.remove();
+	press(box);
+	check("Enter closes windows with nothing to confirm", !dialog.open);
+	dialog.remove();
 }
 
 function checkTapping() {
@@ -2335,6 +2368,7 @@ checkTempo();
 checkFirstClip();
 checkScrollingPast();
 checkTapping();
+checkConfirming();
 checkZoom();
 checkRipples();
 checkGaps();

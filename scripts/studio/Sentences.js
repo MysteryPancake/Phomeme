@@ -17,6 +17,7 @@
 // the sentence match them again, and anything which skips that keeps those clips as they are
 
 import { getWordKey, LONGEST_JOIN } from "../mixing/Corpus.js";
+import { readNumber } from "../mixing/Guesser.js";
 import { DEFAULTS, describeRuns, findAlternatives, findBest, finish, getRuns } from "../mixing/Search.js";
 import { UNKNOWN } from "../mixing/Symbols.js";
 import { clipEnd, findById, fromRecordingTime, linkedIds, MIN_DURATION, toRecordingTime, useGroup } from "./Clips.js";
@@ -39,14 +40,17 @@ function readPhoneme(text, { corpus, dictionary }) {
 	return symbol === symbol.toUpperCase() || !isWord ? phones[0] : null;
 }
 
-// Punctuation counts as a pause, so words which are said before one in the recordings fit better
+// Punctuation counts as a pause, so words which are said before one in the recordings fit better. Numbers become words, unless a transcript
+// has them as they are
 function readWords(text, voices) {
 	const words = [];
 	for (const piece of text.split(/[\s\-\u2013\u2014/]+/)) {
 		const phone = readPhoneme(piece, voices);
 		const key = phone || getWordKey(piece); // Words are never capitals, so they can't be confused
 		const pause = /[.,!?;:\u2026]["')\]\u201d\u2019]*$/.test(piece);
-		if (key) words.push({ text: piece, key: key, pause: pause, say: phone && [phone], settings: {}, parts: [] });
+		const number = !phone && voices.corpus.find("word", key).length === 0 && readNumber(piece);
+		if (number) number.forEach((word, i) => words.push({ text: word, key: word, pause: pause && i === number.length - 1, say: null, settings: {}, parts: [] }));
+		else if (key) words.push({ text: piece, key: key, pause: pause, say: phone && [phone], settings: {}, parts: [] });
 		else if (pause && words.length > 0) words[words.length - 1].pause = true;
 	}
 	return words;
@@ -168,11 +172,24 @@ function renew(sentence, layout, part) {
 	replace(layout, part.id, old, true);
 }
 
-/* Choosing recordings. "voices" is { corpus, dictionary, getSource(id) }, where the source of a recording is what useGroup needs */
+/* Choosing recordings. "voices" is { corpus, dictionary, guesser, getSource(id) }, where the source of a recording is what
+   useGroup needs */
 
-export function getPronunciations(word, { corpus, dictionary }) {
+// If nothing knows how to say a word, so its pronunciation is only a guess. Whole words from a recording don't need one
+export function isGuessed(word, { corpus, dictionary, guesser }) {
+	return isSpoken(word) && !word.say && dictionary.get(word.key).length === 0 && corpus.find("word", word.key).length === 0 && guesser.get(word.key).length > 0;
+}
+
+// Such as "Guessed: yeet (Y IY T)"
+export function describeGuesses(words) {
+	return `Guessed: ${[...new Set(words.map(({ key, pronunciations }) => `${key} (${pronunciations.map((phones) => phones.join(" ")).join(" or ")})`))].join(", ")}`;
+}
+
+// A list of every way to say a word
+export function getPronunciations(word, { corpus, dictionary, guesser }) {
 	if (word.say) return [word.say];
 	const all = [...dictionary.get(word.key), ...corpus.getPronunciations(word.key)];
+	if (all.length === 0) return guesser.get(word.key);
 	return all.filter((phones, i) => all.findIndex((other) => other.join() === phones.join()) === i);
 }
 
@@ -700,11 +717,13 @@ export function applyAlternative(state, id, { selection, chosen }, voices) {
 	return update(state, sentence, new Set(), voices, layout);
 }
 
-// Ways to say something which isn't a sentence yet, like getAlternatives. "unknown" has the words nobody knows how to say
+// Ways to say something which isn't a sentence yet, like getAlternatives. "unknown" has the words which can't be said,
+// and "guessed" has { key, pronunciations } for those which were guessed
 export function getTextAlternatives(text, voices, limit) {
-	const words = readWords(text, voices).map((word) => ({ key: word.key, pronunciations: getPronunciations(word, voices), settings: DEFAULTS, pause: word.pause, held: null }));
+	const typed = readWords(text, voices);
+	const words = typed.map((word) => ({ key: word.key, pronunciations: getPronunciations(word, voices), settings: DEFAULTS, pause: word.pause, held: null }));
 	const unknown = words.filter(({ key, pronunciations }) => pronunciations.length === 0 && voices.corpus.find("word", key).length === 0).map(({ key }) => key);
-	return { options: words.length > 0 ? finish(findAlternatives(voices.corpus, words, limit)) : [], unknown: [...new Set(unknown)] };
+	return { options: words.length > 0 ? finish(findAlternatives(voices.corpus, words, limit)) : [], unknown: [...new Set(unknown)], guessed: words.filter((word, i) => isGuessed(typed[i], voices)) };
 }
 
 // Makes each clip a sentence of its own

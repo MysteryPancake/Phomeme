@@ -17,9 +17,10 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- Clips can be reversed, but mixing doesn't use it
 - [ ] A way to use emphasis (the CMU dictionary uses 0 = none, 1 = most, 2 = a little) **(author)**
 	- `scripts/mixing/Dictionary.js` ignores it, as transcripts don't say which vowels are stressed
-- [ ] Convert numbers to words **(author)**
-- [ ] Guess how to say words which aren't in the dictionary
-	- Their phonemes have to be typed instead
+- [ ] Say money and units, such as $5 and 10km
+	- Other numbers are converted to words, but "$5" is only "five", and "km" is spelled out
+- [ ] Remember corrected pronunciations
+	- "Say as" only changes one word in one sentence, so a wrong guess has to be fixed every time
 - [ ] Auto-completion which says whether or not a word will work **(author)**
 - [ ] Try sentences with the real presets, and adjust the default costs by ear
 	- They were only tested with a short transcript and made up sound

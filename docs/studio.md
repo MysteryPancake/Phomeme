@@ -52,7 +52,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Mixing.js` | Gives sentences the recordings in Files to choose from, and decides what's done to which sentence |
 | `SentenceWindow.js` | The window for typing a sentence, which Tab opens |
 | `AlternativeList.js` | The list of ways to say something, which that window and the Sentence panel both have |
-| `SentencePanel.js` | The Sentence panel, which has settings with the alternatives below them |
+| `SentencePanel.js` | The Sentence panel, which has the selected words, their settings and the alternatives |
 | `Sentences.js` | Every edit to a sentence, like `Clips.js` is for clips |
 | `GridOptions.js` | The tempo, the time signature, their menus and the snapping options |
 | `TempoTapper.js` | The panel for tapping a tempo |
@@ -376,10 +376,21 @@ A sentence is what some clips say. The author wants there to be no difference be
 |---|---|
 | `Symbols.js` | Converts the phonemes of any aligner to shared symbols, which are ARPAbet without stress. It works out which alphabet each tier uses. It also knows which phonemes sound similar |
 | `Dictionary.js` | How words are pronounced |
+| `Guesser.js` | Guesses the words which aren't in the dictionary, and turns numbers into words |
 | `Corpus.js` | Every word and phoneme in some recordings, and what's beside each of them |
 | `Search.js` | Chooses them |
 
-The data is in `data/mixing/`. `cmudict.dict` is the CMU Pronouncing Dictionary, from https://github.com/cmusphinx/cmudict, with its license beside it. `symbols.json` has the alphabets and similar phonemes, and was written by hand.
+The data is in `data/mixing/`. `cmudict.dict` is the CMU Pronouncing Dictionary, from https://github.com/cmusphinx/cmudict, with its license beside it. `symbols.json` has the alphabets and similar phonemes, and was written by hand. `spelling.txt` is made from the dictionary by `tools/train-guesser.py`, which needs Python and explains the format.
+
+### Guessing words
+The dictionary comes first, then how the recordings say the word, then a guess. `Guesser.js` predicts which phonemes each letter makes from the ones before it, as learned from the dictionary.
+
+- With every 20th word left out of the learning, it got 73% of those exactly right, and 94% of their phonemes. Most of the rest are names, or vowels which sound nearly the same. `tests/guesser/` measures this
+- Taking words apart was tried, such as "un" and "friended", or two words joined together. It was wrong much more often than the spelling alone, as most words which look joined are surnames. Only an "s" on the end was better, so that's all it does
+- If a second guess is at least half as likely as the best, both are offered, and the search uses whichever fits the recordings best
+- Short words with no vowels are spelled out, such as "npc"
+- `readNumber` turns numbers into words when a sentence is typed, so they can use whole words from the recordings. A number which a transcript has as it is stays that way
+- Guessed words are shown in the window and the status bar, and "Say as" changes them
 
 `findBest` finds the cheapest way to say the whole sentence, not the best choice for each word separately. Each piece has these costs, which are multiplied by its word's settings:
 - `before` and `after`: how few labels in a row match on that side. There are no special cases for diphones and triphones, every extra match is just worth less than the last
@@ -433,7 +444,7 @@ The Sentence panel lists other ways to say everything that's selected, together.
 - Clips are titled with what they say instead of their file's name, cut off with dots if it's too long. `getTitle` in `TimelineView.js` is for those which were never changed, and the one in `Sentences.js` is for the rest. Clips with no words still show the name
 - A sentence with several clips has one bar along the top of them all. Pressing it selects every clip, so dragging it moves them all. Labels still drag one clip
 - Double clicking a title changes the text. It opens the recording if there are no words. "Open recording" in the right click menu always does
-- The Sentence panel changes the words which are at least half inside the range. The author doesn't want a list of words there
+- The Sentence panel changes the words which are at least half inside the range. The author doesn't want a list of words there, but asked for a text box at the top with the selected words, which can be edited to replace them. It uses `changeText`, like the window, and plays the result while typing. Leaving it empty changes nothing
 - An edit can replace the selected clips. Between `mixing.hold` and `release` the same words stay selected. They're counted without sounds, as an edit can remove the pause between two words
 
 ## Playing
@@ -450,7 +461,7 @@ The stop button pauses, or goes to 0:00 if nothing is playing. The author asked 
 ### Metronome
 `Metronome.js` ticks on every beat while playing or recording, with a higher sound on the first beat of each bar. The engine starts and stops it, and gives it the same passes it uses for clips, so it stays in time while looping. Changing the tempo, time signature or sound while it's running only replaces ticks which haven't played yet.
 
-- The tempo tapper plays the chosen sound on every tap, even while the metronome is running. The first tap and the start of each bar after it are higher, following the time signature. It finds the best fit through up to 32 taps, rounded to a whole number, which replaces "Tap" on the button. It starts again after 3 seconds without one. The tempo only changes with "Apply", which also closes the panel, so it's a single undo. Its panel is a `dialog` which isn't modal, so look for `dialog:modal` to tell if the page is blocked. Any key taps while it has the focus, and clicking elsewhere gives the keys back to the page
+- The tempo tapper plays the chosen sound on every tap, even while the metronome is running. The first tap and the start of each bar after it are higher, following the time signature. It finds the best fit through up to 32 taps, rounded to a whole number, which replaces "Tap" on the button. It starts again after 3 seconds without one. The tempo only changes with "Apply", which also closes the panel, so it's a single undo. Its panel is a `dialog` which isn't modal, so look for `dialog:modal` to tell if the page is blocked. Any key except Enter taps while it has the focus, and clicking elsewhere gives the keys back to the page
 - To add a sound, add it to `SOUNDS`. They're made from numbers, so there are no files to load
 - It plays through `engine.output`, so it's on the level meter in the top bar. That meter shows everything being played, and nothing else. While recording, the microphone is only on its track's meter
 - If recording without the other tracks, it plays by itself, and the recording is lined up with it. The microphone can hear it if it's played through speakers
@@ -508,6 +519,17 @@ Windows close with an X in the top right corner, never a "Close" or "Cancel" but
 - Escape has to do the same as the X. If closing does something else, such as stopping an export, listen for the dialog's `cancel` event too
 - Buttons along the bottom are only for doing something, such as "Export..." or "Apply"
 - Questions from `studio.ask` have the X already, which answers "cancel". Only list the answers which do something, such as "Save" and "Don't save"
+
+### Enter and Escape
+Everything which opens should work without the mouse, as the author asked. Enter confirms and Escape cancels or closes, wherever that makes sense.
+
+- Windows: `confirmWithEnter` in `Controls.js` does this for every modal `dialog`. Enter presses the button with the `primary` class, so give each window one. Nothing happens if it's disabled. Without one, such as in Preferences, Enter closes the window
+- Buttons reached with Tab are pressed by Enter instead. Those which were clicked aren't, so Enter still confirms. Space ticks boxes
+- A text box with its own button, such as the link in Add preset, uses that while it has text in it
+- Text boxes outside windows: Enter applies what was typed, and Escape puts back what was there
+- Menus: Enter chooses, and Escape closes. Escape also cancels dragging
+- If part of a window needs either key for itself, such as choosing a shortcut in Preferences, call `preventDefault`
+- Panels which aren't modal handle both keys themselves. In the tempo tapper, Enter applies the tempo and any other key taps
 
 ### Greying things out
 Anything which would do nothing should be greyed out. `canSplit`, `canTrim` and `canRippleCutRange` in `Clips.js` decide for edits which depend on the playhead or range. Main buttons lose their orange when disabled

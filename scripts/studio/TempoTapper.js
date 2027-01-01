@@ -51,6 +51,9 @@ export class TempoTapper {
 			if (e.key === "Escape") {
 				e.preventDefault();
 				this.close();
+			} else if (e.key === "Enter" && e.target === this.button) {
+				e.preventDefault();
+				if (!e.repeat) this.applyButton.click();
 			} else if (e.target === this.button && !["Tab", "Shift"].includes(e.key)) {
 				e.preventDefault();
 				if (!e.repeat) this.tap(e.timeStamp);

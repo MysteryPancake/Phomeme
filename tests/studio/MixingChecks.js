@@ -2,6 +2,7 @@
 
 import { Corpus, getWordKey } from "../../scripts/mixing/Corpus.js";
 import { Dictionary } from "../../scripts/mixing/Dictionary.js";
+import { Guesser, readNumber } from "../../scripts/mixing/Guesser.js";
 import { DEFAULTS, findAlternatives, findBest, finish } from "../../scripts/mixing/Search.js";
 import { Symbols } from "../../scripts/mixing/Symbols.js";
 import { addGroup, addTrack, clipEnd, copyClips, cutRange, moveClips, pasteClips, pasteOnRow, removeClips, setTempo, splitClips, trimEnd, useGroup } from "../../scripts/studio/Clips.js";
@@ -9,7 +10,7 @@ import { getTranscriptKey, Library } from "../../scripts/studio/Library.js";
 import { Mixing } from "../../scripts/studio/Mixing.js";
 import { createState } from "../../scripts/studio/Project.js";
 import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
-import { addSentence, applyAlternative, canResetWords, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getTitle, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setPronunciation, setSentenceSettings, setSentenceText } from "../../scripts/studio/Sentences.js";
+import { addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getTitle, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setPronunciation, setSentenceSettings, setSentenceText } from "../../scripts/studio/Sentences.js";
 import { readTranscript } from "../../scripts/studio/Transcripts.js";
 
 const LENGTH = 0.1; // Seconds for each phoneme
@@ -36,6 +37,7 @@ function createTiers(text) {
 }
 
 const DICTIONARY = new Dictionary("my M AY1\ndog D AO1 G\nis IH1 Z\nnamed N EY1 M D\njeff JH EH1 F\nbob B AA1 B\nthe DH AH0\nthe(2) DH AH1\nthe(3) DH IY0 # a comment");
+const GUESSER = { get: (word) => word === "bodge" ? [["B", "AA", "JH"]] : [] };
 
 function near(a, b) {
 	return Math.abs(a - b) < 1e-6;
@@ -96,7 +98,7 @@ function checkSearch(check, symbols) {
 function createVoices(symbols, recordings) {
 	const sources = new Map(recordings.map((text, i) => [`words${i}`, { name: `Voice ${i}`, files: { audio: `audio${i}`, transcript: `words${i}` }, duration: 30 }]));
 	const corpus = new Corpus(recordings.map((text, i) => ({ id: `words${i}`, tiers: createTiers(text) })), symbols);
-	return { corpus: corpus, dictionary: DICTIONARY, getSource: (id) => sources.get(id) };
+	return { corpus: corpus, dictionary: DICTIONARY, guesser: GUESSER, getSource: (id) => sources.get(id) };
 }
 
 function checkSentences(check, symbols) {
@@ -190,7 +192,11 @@ function checkSentences(check, symbols) {
 	applyAlternative(state, sentence.id, options.find((option) => describeRuns(option) === "words1:AO"), voices);
 	check("The rest of its word stays the same", sentence.words[1].parts.map((part) => part.key).join() === "D,AO,G" && near(sentence.words[1].parts[1].end - sentence.words[1].parts[1].start, 0.2) && near(sentence.words[1].parts[0].start, 1.2) && isTidy(state, sentence), describe(state, sentence));
 	const typed = getTextAlternatives("bob blah HH", voices, 5);
-	check("Typed text has alternatives before it's added", typed.options.length > 0 && typed.unknown.join() === "blah");
+	check("Typed text has alternatives before it's added", typed.options.length > 0 && typed.unknown.join() === "blah" && typed.guessed.length === 0);
+	const guess = getTextAlternatives("bob bodge", voices, 5);
+	check("Words which aren't in the dictionary are guessed", guess.unknown.length === 0 && guess.options[0].chosen[1].map((piece) => piece.unit.key).join() === "B,AA,JH" && describeGuesses(guess.guessed) === "Guessed: bodge (B AA JH)", describeGuesses(guess.guessed));
+	const numbers = create("my 21, dog");
+	check("Typed numbers become words", numbers.sentence.words.map(({ key, pause }) => key + (pause ? "," : "")).join(" ") === "my twenty one, dog" && numbers.sentence.text === "my 21, dog");
 	const single = create("AO");
 	check("A single phoneme can be typed", single.sentence.words[0].parts.map((part) => `${part.type} ${part.said}`).join() === "phone AO" && getSentenceClips(single.state, single.sentence.id).length === 1);
 	const option = getTextAlternatives("my dog", voices, 5).options[1];
@@ -364,6 +370,15 @@ async function checkSaving(check, symbols) {
 async function checkFiles(check, symbols) {
 	const dictionary = new Dictionary(await (await fetch(new URL("../../data/mixing/cmudict.dict", import.meta.url))).text());
 	check("The whole dictionary only uses known phonemes", dictionary.words.size > 125000 && [...dictionary.words.values()].flat(2).every((phone) => phone.replace(/\d$/, "") in symbols.substitutes), dictionary.words.size);
+	const guesser = new Guesser(await (await fetch(new URL("../../data/mixing/spelling.txt", import.meta.url))).text(), dictionary);
+	const guess = (words) => words.split(" ").map((word) => guesser.get(word).map((phones) => phones.join(" ")).join("/")).join(", ");
+	check("Words are guessed from their spelling", guess("yeet doomscrolling vlogger") === "Y IY T, D UW M S K R OW L IH NG, V L AA G ER", guess("yeet doomscrolling vlogger"));
+	check("Plurals and abbreviations use the words they're from", dictionary.get("quiz's").length === 0 && guess("quiz's npc") === "K W IH Z IH Z, EH N P IY S IY", guess("quiz's npc"));
+	check("Accents are ignored, and other alphabets can't be said", guess("b\u00e9yonc\u00e9") === guess("beyonce") && guess("\u043f\u0440\u0438\u0432\u0435\u0442") === "" && guesser.get("").length === 0);
+	check("Every letter can be guessed", [..."abcdefghijklmnopqrstuvwxyz"].every((letter) => guesser.guessFromSpelling(`${letter}${letter}ozk`).every((phones) => phones.length > 1 && phones.every((phone) => phone in symbols.substitutes))));
+	const numbers = { "0": "zero", "15": "fifteen", "342": "three hundred forty two", "1,000,001": "one million one", "1999": "nineteen ninety nine", "1905": "nineteen oh five", "2000": "two thousand", "2024": "twenty twenty four", "007": "zero zero seven", "3.5": "three point five", "50%": "fifty percent", "21st": "twenty first", "20th": "twentieth", "1990s": "nineteen nineties", "mp3": "mp three", "3:30pm": "three thirty pm", "(42)!": "forty two" };
+	const wrong = Object.keys(numbers).filter((text) => readNumber(text).join(" ") !== numbers[text]);
+	check("Numbers are read out", wrong.length === 0 && readNumber("dog") === null, wrong.map((text) => `${text}: ${readNumber(text).join(" ")}`).join(", "));
 	const load = async (name) => readTranscript(name, await (await fetch(new URL(`../formats/${name}`, import.meta.url))).blob());
 	const gentle = new Corpus([{ id: "a", tiers: await load("gentle/rosen.json") }], symbols);
 	const maus = new Corpus([{ id: "a", tiers: await load("textgrid/rosen-long.TextGrid") }], symbols);

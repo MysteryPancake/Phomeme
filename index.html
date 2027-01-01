@@ -76,6 +76,7 @@
 			</div>
 			<div id="sentencePanel" class="panel">
 				<div id="sentenceSettings" class="settings" hidden>
+					<input type="text" id="sentenceWords" aria-label="Selected words" autocomplete="off">
 					<label class="field" title="How much it matters that the same sounds come before">Before <input type="text" id="sentenceBefore" class="time" autocomplete="off" spellcheck="false"></label>
 					<label class="field" title="How much it matters that the same sounds come after">After <input type="text" id="sentenceAfter" class="time" autocomplete="off" spellcheck="false"></label>
 					<label class="field" title="How much it matters that the length is normal">Duration <input type="text" id="sentenceDuration" class="time" autocomplete="off" spellcheck="false"></label>
@@ -160,7 +161,7 @@
 							<dt>Fix the timing of a word or phoneme</dt><dd>Drag a boundary in single view. This updates every clip using the transcript</dd>
 							<dt>Change the text of a word or phoneme</dt><dd>Double click its label in single view. This also updates every clip using the transcript</dd>
 							<dt>Move or select a whole sentence</dt><dd>Drag or click its title. Double click it to change its text or pack</dd>
-							<dt>Change words or phonemes in a clip</dt><dd>Select them, then use the Sentence panel. Click an alternative to use it</dd>
+							<dt>Change words or phonemes in a clip</dt><dd>Select them, then type others in the Sentence panel, or click an alternative</dd>
 							<dt>Select the gap between clips</dt><dd>Double click it</dd>
 							<dt>Clear the range</dt><dd>Click a track, or Escape</dd>
 							<dt>Resize a track</dt><dd>Drag its bottom edge, double click to reset</dd>
@@ -289,7 +290,7 @@
 		</dialog>
 		<dialog id="tempoTapper" aria-labelledby="tapperTitle">
 			<h2 id="tapperTitle">Tempo tapper</h2>
-			<button class="tap" title="Click, or press any key" aria-live="polite">Tap</button>
+			<button class="tap" title="Click, or press any key except Enter" aria-live="polite">Tap</button>
 			<div>
 				<button class="apply primary">Apply</button>
 				<button class="reset">Reset</button>
