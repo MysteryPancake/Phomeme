@@ -37,14 +37,25 @@ export class ClipEditing {
 		});
 	}
 
+	// The Files panel has its own undo, so this is for whichever changed last
 	undo() {
-		this.project.undo();
-		this.studio.setStatus("Ready"); // The last message might not be true any more
+		this.step("undoStack", "undo", "Undid");
 	}
 
 	redo() {
-		this.project.redo();
-		this.studio.setStatus("Ready");
+		this.step("redoStack", "redo", "Redid");
+	}
+
+	step(stack, name, verb) {
+		const history = this.studio.fileHistory;
+		if (!history.isLast(stack, this.project)) {
+			this.project[name]();
+			this.studio.setStatus("Ready"); // The last message might not be true any more
+			return;
+		}
+		const { label } = history[stack][history[stack].length - 1];
+		history[name]();
+		this.studio.setStatus(`${verb} ${label}`);
 	}
 
 	setTool(tool) {

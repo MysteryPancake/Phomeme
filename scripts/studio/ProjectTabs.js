@@ -5,7 +5,7 @@ import { createNameBox, getElement } from "./Page.js";
 const DRAG_START = 4; // Pixels before a click becomes a drag
 
 export class ProjectTabs {
-	// The actions are { show(tab), close(tab), rename(tab, name), move(tab, index) }. Closing only hides it, as everything stays in the Files panel.
+	// The actions are { show(tab), close(tab), rename(tab, name), move(tab, index), finishMove(tab, startIndex) }. Closing only hides it, as everything stays in the Files panel.
 	// Tabs with "files" are recordings or single files, which can't be renamed
 	constructor(list, actions) {
 		this.list = list;
@@ -82,7 +82,11 @@ export class ProjectTabs {
 			if (index !== order.indexOf(drag.tab)) this.actions.move(drag.tab, index);
 			this.holders.get(drag.tab).scrollIntoView({ block: "nearest", inline: "nearest" });
 		});
-		window.addEventListener("pointerup", () => this.finishDrag());
+		window.addEventListener("pointerup", () => {
+			const drag = this.drag;
+			this.finishDrag();
+			if (drag && drag.moved && this.holders.has(drag.tab)) this.actions.finishMove(drag.tab, drag.startIndex);
+		});
 		window.addEventListener("pointercancel", () => this.cancel());
 	}
 

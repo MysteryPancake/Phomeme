@@ -47,11 +47,16 @@ export class Downloads {
 		file.status = "downloading";
 		try {
 			await this.fetch(file, (progress) => {
+				if (!file.isListed) throw new Error("it was deleted"); // Stops the download
 				file.progress = progress;
 				this.onChange();
 			});
 			file.status = "ready";
 		} catch (error) {
+			if (!file.isListed) {
+				file.status = "missing";
+				return;
+			}
 			Object.assign(file, { status: "failed", problem: error.message });
 		}
 		this.onChange();

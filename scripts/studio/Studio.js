@@ -9,6 +9,7 @@ import { releaseFocus, releaseFocusAfterMouse } from "./Controls.js";
 import { Docking } from "./Docking.js";
 import { Dropping } from "./Dropping.js";
 import { Engine, MASTER } from "./Engine.js";
+import { FileHistory } from "./FileHistory.js";
 import { Files } from "./Files.js";
 import { GridOptions } from "./GridOptions.js";
 import { Library } from "./Library.js";
@@ -92,6 +93,7 @@ class Studio {
 		this.grid = new GridOptions(this);
 		this.files = new Files(this);
 		this.fileGroups = new FileGroups(this);
+		this.fileHistory = new FileHistory(this);
 		this.timing = new Timing(this);
 		this.presets = new PresetFiles(this);
 		this.missing = new MissingSearch(this);
@@ -102,6 +104,7 @@ class Studio {
 
 		this.setArea("clips");
 		this.project.onChange(() => this.update());
+		this.project.onEdit = () => this.fileHistory.clearRedo();
 		this.addAreas();
 		this.addButtons();
 		this.addShortcuts();

@@ -137,6 +137,8 @@ The playhead can be moved, and playback starts from it. It plays even when there
 - Zooming out stops once the whole timeline fits. It should never show empty space past the end
 - New projects start with one track
 - Dragging a file, clip or track into the blank space below the tracks adds as many as it takes to reach the mouse. A dragged track goes below the new ones
+- Anything with edges, such as clips, the selected time, words and phonemes, should work the same: drag an edge to move it, and click it to move the playhead there
+- Edits to one side of a clip should show which side, with a bracket like Premiere Pro's on the edge of the clip. The author asked for this, as it was hard to tell which clip would change when two touch. They found a thick red one with a dark outline ugly, and wanted a flat design. It should be thin and see-through, as 4 pixels at 80% was too much
 - The mouse's shape should show what it can do: an open hand over anything which can be moved, a closed one while moving it, arrows over edges, the normal pointer over the ruler, which moves the playhead, and the text cursor where a range can be selected (the author finds the crosshair ugly)
 - Importing from the timeline's right click menu puts the file where the click was
 - Clips can be dragged to begin before 0:00. That part is hidden and silent, but not lost

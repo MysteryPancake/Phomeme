@@ -13,9 +13,9 @@ export function describeChannels(channels) {
 }
 
 // "get" returns what to sort a row by, which is null or empty if there's nothing to show. "format" turns that into text.
-// The width is in pixels. The name is always shown, and has whatever room is left
+// The width is in pixels, until the user changes it. The name is always shown, and also has whatever room is left
 export const COLUMNS = [
-	{ id: "name", label: "Name", get: (row) => row.name },
+	{ id: "name", label: "Name", width: 120, get: (row) => row.name },
 	{ id: "format", label: "Format", width: 88, get: (row) => row.format },
 	{ id: "contents", label: "Contents", width: 98, get: (row) => row.contents },
 	{ id: "clips", label: "Clips", width: 44, get: (row) => row.clips, format: (clips) => clips || "" },
@@ -53,18 +53,22 @@ export class FileColumns {
 		this.storageKey = storageKey;
 		this.shownIds = ["name", "format"];
 		this.sort = null; // As for sortGroups
+		this.widths = {}; // Only those the user changed, by ID
 		this.listeners = [];
 		try {
-			const { shown, sort } = JSON.parse(storage.getItem(storageKey)) || {};
+			const { shown, sort, widths } = JSON.parse(storage.getItem(storageKey)) || {};
 			if (Array.isArray(shown)) this.shownIds = COLUMNS.map(({ id }) => id).filter((id) => id === "name" || shown.includes(id));
 			if (sort && this.shownIds.includes(sort.id)) this.sort = { id: sort.id, isDown: Boolean(sort.isDown) };
+			for (const { id } of COLUMNS) {
+				if (widths && Number.isFinite(widths[id]) && widths[id] > 0) this.widths[id] = widths[id];
+			}
 		} catch (error) {
 			// Damaged, or the browser doesn't allow storage, so use the defaults
 		}
 	}
 
 	get shown() {
-		return COLUMNS.filter(({ id }) => this.shownIds.includes(id));
+		return COLUMNS.filter(({ id }) => this.shownIds.includes(id)).map((column) => ({ ...column, width: this.widths[column.id] || column.width }));
 	}
 
 	onChange(listener) {
@@ -74,8 +78,23 @@ export class FileColumns {
 	change(shownIds, sort) {
 		this.shownIds = shownIds;
 		this.sort = sort;
+		this.finishChange();
+	}
+
+	// Hidden columns keep theirs
+	setWidths(widths) {
+		Object.assign(this.widths, widths);
+		this.finishChange();
+	}
+
+	resetWidths() {
+		this.widths = {};
+		this.finishChange();
+	}
+
+	finishChange() {
 		try {
-			this.storage.setItem(this.storageKey, JSON.stringify({ shown: shownIds, sort: sort }));
+			this.storage.setItem(this.storageKey, JSON.stringify({ shown: this.shownIds, sort: this.sort, widths: this.widths }));
 		} catch (error) {
 			// It still works until the page is closed
 		}
@@ -103,7 +122,8 @@ export class FileColumns {
 		return [
 			...COLUMNS.map(({ id, label }) => ({ label: label, checked: this.shownIds.includes(id), disabled: id === "name", action: () => this.toggle(id) })),
 			null,
-			{ label: "Stop sorting", disabled: !this.sort, action: () => this.change(this.shownIds, null) }
+			{ label: "Stop sorting", disabled: !this.sort, action: () => this.change(this.shownIds, null) },
+			{ label: "Reset column widths", disabled: Object.keys(this.widths).length === 0, action: () => this.resetWidths() }
 		];
 	}
 }

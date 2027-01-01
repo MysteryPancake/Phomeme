@@ -26,6 +26,7 @@ export class TimelineInput {
 		this.drag = null;
 		this.rulerDrag = null;
 		this.view.onGlide = () => this.updateDrag();
+		this.view.getTrimEdge = () => this.findTrimEdge();
 		this.addListeners();
 	}
 
@@ -54,6 +55,11 @@ export class TimelineInput {
 		lanes.addEventListener("pointermove", (e) => this.move(e));
 		lanes.addEventListener("pointerup", (e) => this.release(e));
 		lanes.addEventListener("pointercancel", () => this.cancel());
+		lanes.addEventListener("pointerleave", () => {
+			if (this.drag) return;
+			this.hover = null;
+			this.view.queueDraw();
+		});
 		lanes.addEventListener("dblclick", (e) => this.doubleClick(e));
 		// Refresh the cursor and active boundary when the held keys change.
 		for (const type of ["keydown", "keyup"]) {
@@ -214,7 +220,20 @@ export class TimelineInput {
 		return range && findBlock(tiers, range);
 	}
 
+	// Which edge is being trimmed, or would be by dragging from where the mouse is, as { ids, isStart, isRipple }. It's null if
+	// there isn't one. Linked clips are trimmed together
+	findTrimEdge() {
+		const describe = (clip, part, isRipple) => part === "start" || part === "end" ?
+			{ ids: linkedIds(this.project.state, new Set([clip.id])), isStart: part === "start", isRipple: isRipple } : null;
+		if (this.drag) return this.drag.clip && !this.drag.isSlip ? describe(this.drag.clip, this.drag.type, this.drag.isRipple) : null;
+		if (!this.hover || this.rulerDrag || this.tool === "slip") return null;
+		const { hit, timing } = this.findTarget(this.hover);
+		if (!hit || timing || this.getRangeEnd(this.hover.x, this.hover.y) || this.findPiece(this.hover)) return null;
+		return describe(hit.clip, hit.part, this.tool === "ripple");
+	}
+
 	showCursor(point) {
+		this.view.queueDraw(); // For the brackets on the edge under the mouse
 		const { x, y } = point;
 		const { hit, timing } = this.findTarget(point);
 		if (timing) {
@@ -264,6 +283,15 @@ export class TimelineInput {
 		return toStart < toEnd ? "start" : "end";
 	}
 
+	// The time of whichever edge is being pressed, or null. Anything new with edges which can be dragged belongs here, so clicking
+	// one moves the playhead to it
+	getEdgeTime({ hit, timing }, rangeEnd) {
+		if (rangeEnd) return this.view.range[rangeEnd];
+		if (timing) return timing.edge ? fromRecordingTime(timing.clip, timing.edge.time) : null;
+		if (!hit) return null;
+		return { start: hit.clip.start, end: clipEnd(hit.clip) }[hit.part] ?? null;
+	}
+
 	// The split shortcut is read on press. Boundary shortcuts can change while dragging.
 	press(e) {
 		if (e.button !== 0 || this.isDragging) return;
@@ -287,6 +315,7 @@ export class TimelineInput {
 			isAdding: isAdding,
 			timing: timing,
 			rangeEnd: rangeEnd,
+			edgeTime: this.getEdgeTime({ hit, timing }, rangeEnd),
 			fixed: rangeEnd && (rangeEnd === "start" ? range.end : range.start), // The other end stays still
 			before: { selection: selection, range: range, isRangeActive: this.view.isRangeActive },
 			moved: false,
@@ -587,25 +616,34 @@ export class TimelineInput {
 
 	release() {
 		if (!this.drag) return;
-		const { type, clip, moved, wasSelected, isAdding, kept, startTime, startRow, rangeEnd, point } = this.drag;
-		if (type === "range" || (this.drag.timing && !moved)) {
-			if (moved) {
-				this.actions.finishRange();
-			} else if (!rangeEnd) {
-				this.actions.select(kept);
-				if (!isAdding) this.actions.clearRange();
-				this.actions.seek(this.snapTime(startTime, point.noSnap, [], startRow));
-			}
-		} else if (moved) {
+		const { type, clip, moved, timing } = this.drag;
+		if (!moved) {
+			this.click();
+		} else if (type === "range") {
+			this.actions.finishRange();
+		} else {
 			this.project.commit();
-			if (this.drag.timing && this.drag.timing.block) this.actions.finishRange(); // It moved too
+			if (timing && timing.block) this.actions.finishRange(); // It moved too
 			if (type === "bar") this.actions.activateTrack(findById(this.project.state.clips, clip.id).track);
+		}
+		this.finish();
+	}
+
+	// Letting go without dragging moves the playhead there, whatever was pressed. On an edge it goes exactly to it. The name of a
+	// clip is the exception, as that only selects it, and so is choosing several clips
+	click() {
+		const { type, clip, wasSelected, isAdding, kept, startTime, startRow, rangeEnd, edgeTime, timing, point } = this.drag;
+		const isClip = type !== "range" && !timing;
+		if (!isClip) {
+			if (!rangeEnd) this.actions.select(kept);
 		} else if (wasSelected) {
 			// Pressing a selected clip might have been the start of moving them all, so this waits until now
 			if (isAdding) for (const id of linkedIds(this.project.state, new Set([clip.id]))) kept.delete(id);
 			this.actions.select(isAdding ? kept : new Set([clip.id]));
 		}
-		this.finish();
+		if (type === "bar" || (isClip && isAdding)) return;
+		if (!isAdding && !rangeEnd) this.actions.clearRange(); // Clicking an end of the range keeps it
+		this.actions.seek(edgeTime ?? this.snapTime(startTime, point.noSnap, [], startRow));
 	}
 
 	// Double clicking a phoneme selects its time, and anywhere else within a word selects the word's. Between words it

@@ -30,7 +30,7 @@ export class FileGroups {
 		if (groups.length > 0) this.apply();
 	}
 
-	// Makes everything which uses files follow their groups. Sessions can't undo this, so it also changes what they could undo to
+	// Makes everything which uses files follow their groups. This isn't part of their undo, so it also changes what they could undo to
 	apply() {
 		// Tabs for all of a recording don't show anything which was added to it, so they have to be opened again
 		this.studio.tabs.forget(this.studio.tabs.fileTabs.filter(({ files }) => {
@@ -56,10 +56,11 @@ export class FileGroups {
 			return;
 		}
 		this.studio.tabs.finishEditing();
-		const group = this.library.group(files);
-		group.isOpen = true;
-		this.apply();
-		this.studio.files.list.select([group.id]);
+		this.studio.fileHistory.record("grouping", () => {
+			this.library.group(files).isOpen = true;
+			this.apply();
+		});
+		this.studio.files.list.select([this.library.getGroup(files[0].id).id]);
 		this.studio.setStatus(`Grouped ${files.map((file) => file.name).join(" and ")}`);
 	}
 
@@ -71,7 +72,7 @@ export class FileGroups {
 			return;
 		}
 		this.studio.tabs.finishEditing();
-		this.remove(groups, files);
+		this.studio.fileHistory.record("ungrouping", () => this.remove(groups, files));
 		this.studio.files.list.select(files.map((file) => file.id));
 		this.studio.setStatus(`Ungrouped ${groups.length === 1 ? groups[0].name : count(groups.length, "recording")}`);
 	}
@@ -101,6 +102,13 @@ export class FileGroups {
 
 	// Imports a transcript and groups it with audio, whatever they're called. If it had another, that becomes separate
 	async useTranscript(audio, blob) {
+		const known = new Set(this.library.listed);
+		const added = [];
+		let isRecorded = false;
+		const record = (label, change) => {
+			isRecorded = true;
+			this.studio.fileHistory.record(label, change, added);
+		};
 		try {
 			const tiers = await readTranscript(blob.name, blob);
 			if (!audio.isListed) throw new Error("its audio was deleted");
@@ -112,14 +120,18 @@ export class FileGroups {
 			}
 			// The same transcript can be used for other audio, but as its own file
 			const file = this.library.getGroup(same.id) ? this.studio.files.add(this.library.addTranscript(blob.name, tiers)) : same;
+			if (!known.has(file)) added.push(file);
 			if (this.library.isTooLong(file, audio)) throw new Error(`it's longer than ${audio.name}, so it was only added to the list`);
 			this.studio.tabs.finishEditing();
-			if (old) this.library.ungroup(old);
 			const others = old ? Object.values(old.files).filter((id) => id !== old.files.transcript).map((id) => this.library.get(id)) : [audio];
-			this.library.group([...others, file], old && old.name);
-			this.apply();
+			record(added.length > 0 ? "importing" : "grouping", () => {
+				if (old) this.library.ungroup(old);
+				this.library.group([...others, file], old && old.name);
+				this.apply();
+			});
 			this.studio.setStatus(`Grouped ${blob.name} with ${audio.name}`);
 		} catch (error) {
+			if (added.length > 0 && !isRecorded) record("importing", () => {});
 			this.studio.update();
 			this.studio.setStatus(`Couldn't group ${blob.name}: ${error.message}`, true);
 		}

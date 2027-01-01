@@ -3,11 +3,12 @@ import { mouseMatches } from "./MouseBindings.js";
 // Files which are grouped are one row, which opens to show them.
 // Dragging reorders them unless they're sorted by a column, and everything except sessions and folders can also be dragged to the timeline
 
-import { getCellText } from "./FileColumns.js";
+import { COLUMNS, getCellText } from "./FileColumns.js";
 import { createNameBox, getPicture, isTyping } from "./Page.js";
 
 const DRAG_START = 3; // Pixels before a click becomes a drag
-const NAME_WIDTH = 120; // The narrowest it can be, in pixels
+const NARROWEST = 32; // How far columns can be resized, in pixels
+const NARROWEST_NAME = 60;
 const COLUMN_GAP = 8; // The style sheet uses the same numbers for these
 const ROW_PADDING = 24;
 
@@ -29,6 +30,7 @@ export class FileList {
 		this.selection = new Set(); // IDs
 		this.anchor = null; // Where Shift selects from
 		this.press = null;
+		this.resize = null; // While a column is being resized
 		this.dragged = null; // IDs, while they're being dragged
 		this.dropIndex = null;
 		this.isRenaming = false;
@@ -69,9 +71,7 @@ export class FileList {
 	showHeader() {
 		const { shown, sort } = this.columns;
 		const focused = this.header.contains(document.activeElement) ? document.activeElement.dataset.id : null;
-		const style = this.header.parentElement.style;
-		style.setProperty("--columns", shown.map(({ width }) => width ? `${width}px` : `minmax(${NAME_WIDTH}px, 1fr)`).join(" "));
-		style.setProperty("--columns-width", `${shown.reduce((total, { width = NAME_WIDTH }) => total + width + COLUMN_GAP, ROW_PADDING - COLUMN_GAP)}px`);
+		this.showWidths(shown.map(({ width }) => width));
 		this.header.replaceChildren(...shown.map(({ id, label }) => {
 			const button = document.createElement("button");
 			const direction = sort && sort.id === id ? (sort.isDown ? "descending" : "ascending") : null;
@@ -82,9 +82,116 @@ export class FileList {
 			button.setAttribute("aria-label", direction ? `${button.title}, ${direction}` : button.title);
 			button.addEventListener("click", () => this.columns.sortBy(id));
 			return button;
-		}));
+		}), ...shown.map((column, i) => this.createEdge(i)));
 		const button = [...this.header.children].find((button) => button.dataset.id === focused);
 		if (button) button.focus();
+	}
+
+	/* Resizing columns. The name fills whatever room is left. While an edge is dragged the last column does instead, so
+	   everything before the edge stays still and the edge follows the mouse */
+
+	showWidths(widths, filler = 0) {
+		const style = this.header.parentElement.style;
+		style.setProperty("--columns", widths.map((width, i) => i === filler ? `minmax(${width}px, 1fr)` : `${width}px`).join(" "));
+		style.setProperty("--columns-width", `${this.getTotal(widths)}px`);
+	}
+
+	getTotal(widths) {
+		return widths.reduce((total, width) => total + width + COLUMN_GAP, ROW_PADDING - COLUMN_GAP);
+	}
+
+	// What's on screen, including the room the filler has
+	measureWidths() {
+		return getComputedStyle(this.header).gridTemplateColumns.split(" ").map(parseFloat);
+	}
+
+	fits(widths) {
+		return this.getTotal(widths) <= this.header.clientWidth + 0.5;
+	}
+
+	// The right edge of a column
+	createEdge(index) {
+		const edge = document.createElement("span");
+		edge.className = "edge";
+		edge.style.gridColumn = `${index + 1} / ${index + 2}`;
+		edge.title = "Drag to resize, double click to fit";
+		edge.addEventListener("pointerdown", (e) => {
+			if (e.button !== 0) return;
+			e.preventDefault();
+			edge.setPointerCapture(e.pointerId);
+			this.resize = { index, x: e.clientX, widths: this.measureWidths(), moved: false };
+		});
+		edge.addEventListener("pointermove", (e) => {
+			if (!this.resize) return;
+			if (!this.resize.moved && Math.abs(e.clientX - this.resize.x) < DRAG_START) return;
+			this.resize.moved = true;
+			this.resizeTo(e.clientX - this.resize.x);
+		});
+		edge.addEventListener("pointerup", () => this.finishResize());
+		edge.addEventListener("pointercancel", () => this.cancelResize());
+		edge.addEventListener("dblclick", () => this.fitColumn(index));
+		return edge;
+	}
+
+	resizeTo(distance) {
+		const { index, widths: before } = this.resize;
+		const last = before.length - 1;
+		const widths = [...before];
+		widths[index] = Math.max(index === 0 ? NARROWEST_NAME : NARROWEST, before[index] + distance);
+		if (index === last) {
+			// Nothing is after it to fill the room, so the name does as usual
+			widths[0] = this.columns.shown[0].width;
+			this.showWidths(widths, 0);
+			return;
+		}
+		// Gives up its spare room before anything has to scroll
+		if (this.fits(before)) widths[last] = Math.min(before[last], COLUMNS.find(({ id }) => id === this.columns.shown[last].id).width);
+		this.showWidths(widths, last);
+	}
+
+	finishResize() {
+		const resize = this.resize;
+		this.resize = null;
+		if (resize && resize.moved) this.keepWidths();
+	}
+
+	// Keeps what's on screen. If there's room for everything, the name can still shrink as usual when the panel does
+	keepWidths() {
+		const widths = this.measureWidths();
+		const [name] = COLUMNS;
+		if (this.fits(widths)) widths[0] = Math.min(name.width, widths[0]);
+		this.columns.setWidths(Object.fromEntries(this.columns.shown.map(({ id }, i) => [id, Math.floor(widths[i])])));
+	}
+
+	cancelResize() {
+		if (!this.resize) return;
+		this.resize = null;
+		this.showWidths(this.columns.shown.map(({ width }) => width));
+	}
+
+	// Makes a column just wide enough for its longest text
+	fitColumn(index) {
+		const range = document.createRange();
+		const measure = (element) => {
+			range.selectNodeContents(element);
+			return range.getBoundingClientRect(); // Includes any text which is cut off
+		};
+		const button = this.header.children[index];
+		let width = measure(button).width + (button.className ? 15 : 0); // The arrow for sorting
+		for (const { children: cells } of this.items) {
+			const text = measure(index === 0 ? cells[0].querySelector(".name") : cells[index]);
+			if (text.width > 0) width = Math.max(width, text.right - cells[index].getBoundingClientRect().left);
+		}
+		width = Math.max(index === 0 ? NARROWEST_NAME : NARROWEST, Math.ceil(width) + 1);
+		if (index > 0 || this.columns.shown.length === 1) {
+			this.columns.setWidths({ [this.columns.shown[index].id]: width });
+			return;
+		}
+		const widths = this.measureWidths();
+		this.resize = { index, widths };
+		this.resizeTo(width - widths[0]);
+		this.resize = null;
+		this.keepWidths();
 	}
 
 	update() {
@@ -341,6 +448,7 @@ export class FileList {
 
 	// Escape puts the selection back
 	cancel() {
+		this.cancelResize();
 		if (this.press && this.press.moved) this.select(this.press.kept);
 		this.finish();
 	}

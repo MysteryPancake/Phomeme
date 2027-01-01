@@ -935,6 +935,7 @@ dialog::backdrop {
 #fileColumns {
 	color: var(--dim);
 	overflow: hidden;
+	position: relative;
 	scrollbar-gutter: stable;
 	scrollbar-width: thin;
 }
@@ -944,6 +945,8 @@ dialog::backdrop {
 	border-radius: 0;
 	gap: 5px;
 	height: 26px;
+	min-width: 0;
+	overflow: hidden;
 	padding: 0;
 }
 
@@ -962,6 +965,28 @@ dialog::backdrop {
 
 #fileColumns .descending::after {
 	content: "\25be";
+}
+
+/* In the gap after each column, for resizing it */
+#fileColumns .edge {
+	bottom: 0;
+	cursor: ew-resize;
+	position: absolute;
+	right: -8px;
+	top: 0;
+	touch-action: none;
+	width: 8px;
+}
+
+#fileColumns .edge::after {
+	background-color: #30363e;
+	content: "";
+	inset: 6px 3px 6px 4px;
+	position: absolute;
+}
+
+#fileColumns .edge:hover::after, #fileColumns .edge:active::after {
+	background-color: var(--text);
 }
 
 /* If the panel is too narrow for every column, they scroll sideways */
@@ -1233,8 +1258,19 @@ dialog::backdrop {
 	padding: 12px 18px 0;
 }
 
-#addPreset form button {
+#addPreset form button,
+#addPreset .add,
+#exportPreset .windowEnd button {
 	flex: none;
+}
+
+/* Two lines fit beside the button without making the window taller */
+#addPreset .message,
+#exportPreset .message {
+	flex: 1;
+	margin: -10px 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 
 #exportAudio .window {
@@ -1313,15 +1349,6 @@ dialog::backdrop {
 	font-size: 11px;
 	text-align: right;
 	width: 140px;
-}
-
-#addPreset .message, #exportPreset .message {
-	overflow-wrap: anywhere;
-	padding: 6px 18px 0;
-}
-
-#addPreset .message:empty, #exportPreset .message:empty {
-	padding: 0;
 }
 
 .link {

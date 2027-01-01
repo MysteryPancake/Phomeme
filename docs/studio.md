@@ -18,7 +18,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 - Renaming words and phonemes in single view, and files, recordings, folders, sessions and tracks
 - Reordering, renaming and resizing tracks. Dragging one below the last adds more tracks above it. Volume, panning, mute and solo
 - Selecting, dragging, reordering and deleting several files at once
-- Choosing the columns of the Files panel by right clicking them, and sorting by clicking one
+- Choosing the columns of the Files panel by right clicking them, sorting by clicking one, and resizing them by dragging their edges
 - Right click menus for clips, tracks, files, the ruler, the overview and panel tabs
 - A tempo and time signature for each session, beside the time. The grid and ruler can show time, or bars and beats. Right clicking the tempo has presets, a reset and a tempo tapper. Right clicking the time signature has presets and a reset
 - A metronome, beside the time signature. Right clicking it chooses the sound. The browser remembers both
@@ -27,7 +27,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 - Keyboard shortcuts which can be changed, under Edit > Preferences
 - The track list can be resized by dragging its right edge, or hidden with Window > Track list or by right clicking it. The browser remembers both, and Window > Reset layout restores them
 - Panels which can be moved, stacked as tabs, resized and closed. The browser remembers the layout
-- Undo for everything which changes the project
+- Undo for everything which changes the project, and for importing, grouping, renaming, reordering and deleting files and sessions
 - Saving and opening sessions as `.phomeme` files, and locating audio which is missing
 - Importing Gentle and TextGrid transcripts, and showing their labels on clips
 - Double clicking a word or phoneme to select its time, and dragging words, phonemes or any selected time out of their clip with Shift
@@ -53,6 +53,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `TrackList.js` | How wide the track list is, and hiding it |
 | `Files.js` | Everything which can be done to the files in the Files panel |
 | `FileGroups.js` | Grouping and ungrouping files, and choosing transcripts for audio |
+| `FileHistory.js` | Undo for the Files panel, and for reordering tabs |
 | `Timing.js` | Sharing changes to a transcript's timing between tabs |
 | `PresetFiles.js` | Adding files from presets, and downloading them again |
 | `MissingSearch.js` | Finding missing files |
@@ -151,10 +152,11 @@ This follows the old editor. The Files panel is one list of everything which is 
 
 - `tabs.sessions` is every session in the list, and `tabs.open` is the ones which are open, along with recordings. `library.listed` is the files
 - Names and formats are shown by default, as the author asked. Names never have an extension, in the panel or the tabs, as the format says it. A row's tooltip has the whole file name. Right clicking the header shows other columns, and clicking one sorts by it: up, down, then back to the user's own order. The browser remembers both. To add a column, add it to `COLUMNS` in `FileColumns.js`, and give the rows its value in `FileRows.js`, and in `getEntries` for sessions
+- Dragging the right edge of a column's heading resizes it, and double clicking the edge fits it to its longest text. The name has whatever room is left. While an edge is dragged the last column fills the room instead, so the edge follows the mouse. If they can't all fit, the list scrolls sideways. Widths are remembered by the browser, and Reset column widths is in the header's right click menu
 - Sorting never changes `order`, so the user's own order comes back afterwards. Dragging can't reorder rows while they're sorted. Folders sort like anything else, and so do the recordings inside them. Rows with nothing in the column are last
 - There's no column for sample rate, as the browser converts audio to its own rate and doesn't say what it was
 - `FileList` doesn't update while rows are being dragged, as sorting could rebuild the list, and the browser then never says the drag ended
-- Importing only adds to the list, so it isn't an edit and can't be undone. Dragging a file, or "Add at playhead" in its menu, puts it in the current session
+- Importing only adds to the list, so it isn't an edit of any session. Dragging a file, or "Add at playhead" in its menu, puts it in the current session
 - Double clicking a session opens it in a tab. So does double clicking a file or a grouped recording. A recording's arrow shows its files as rows inside it, and double clicking one of those opens only that. Double clicking used to show the rows, but the author didn't like it
 - Those rows can be dragged separately, which gives a clip with only that file. `findChosen` turns selected rows into a file with a `kind`, and `library.getSource` makes what `placeSources` needs from it. Choosing every file is the same as choosing the recording
 - Every row has `files`, the IDs of everything which belongs to it, so commands don't need to know what kind of row it is. `getRowFiles` collects them
@@ -163,7 +165,7 @@ This follows the old editor. The Files panel is one list of everything which is 
 - Loading exactly the same file twice gives the one which is already listed
 - Closing a tab only hides the session. It stays in the list with its undo, view and unsaved changes, so closing doesn't ask anything. That's why its close button is safe, when the author otherwise finds those too easy to click by accident
 - Deleting a session from the list is what removes it, and asks about unsaved changes. Its files stay in the list
-- Deleting a file deletes it from the clips of every session, as an edit each of them can undo. It asks first if any session uses it, open or not. Files are only marked as not listed, and recordings deleted whole stay grouped, so `files.addUsed` can bring them back if undo or pasting needs them. Ungrouping can't be undone, so deleting only a transcript can't be either
+- Deleting a file deletes it from the clips of every session, as an edit each of them can undo. It asks first if any session uses it, open or not. Files are only marked as not listed, and recordings deleted whole stay grouped, so `files.addUsed` can bring them back if undo or pasting needs them
 - Only deleting takes something off the list, even a session which was never used
 - There can be no sessions open. Then `tabs.current` is `tabs.nothing`, an empty stand-in so other code doesn't need to check, and the timeline is hidden. It must never be edited: commands which work without a session have `where: "anywhere"` in `Commands.js`. Menu items which aren't commands have to check `hasSession`
 
@@ -171,7 +173,7 @@ This follows the old editor. The Files panel is one list of everything which is 
 
 - Group (Ctrl+G) makes a recording from up to one file of each kind. Ungroup (Ctrl+Shift+G) separates the selected files from their group. The library stores these groups in `library.groups`. The Files panel uses `fileGroup` for the expandable row and `groupFile` for each member. Presets and sessions can supply groups. Imports group unique matching filenames automatically.
 - The leading file is audio, then video, then transcript. It determines the duration. Dropping a transcript onto audio or choosing "Import transcript..." associates it with the recording. `getGroupProblem` checks kinds and lengths.
-- `fileGroups.apply` updates the clipboard and every session history using `followGroups`, and closes tabs whose grouping changed. File grouping is independent of timeline undo.
+- `fileGroups.apply` updates the clipboard and every session history using `followGroups`, and closes tabs whose grouping changed. File grouping isn't part of any session's undo, see "Undo for files".
 
 ### Exporting audio
 Choose File > Export audio... in a session. An active time selection is the default. The selection sets the start and end across all tracks. The whole session runs from zero to the last clip's end. Both follow playback volume, pan, mute and solo, without looping or the metronome.
@@ -201,6 +203,20 @@ Importing a video lists two grouped files: the video, and its sound as ordinary 
 - The preview follows the playhead through trims, cuts, loops and trims. It seeks when paused or reversed. During forward playback it corrects drift over 80 ms and seeks at cuts. Short clips can pass before the browser has decoded a frame
 - A missing video only turns a clip red if the clip has no audio or transcript
 
+### Undo for files
+Files are shared by every session, so `FileHistory` has its own undo for importing, adding presets, grouping, renaming, resetting names, reordering and deleting, which includes sessions and folders. Reordering tabs is also in it. Ctrl+Z undoes whichever was last, out of that and the tab on screen. Redo does the same with whichever was undone last. `push` in `Project.js` remembers the order.
+
+- Wrap anything new in `fileHistory.record(label, change)`. It compares the library before and after, and only keeps what's different. The change can't wait for anything, and can only edit each session once
+- Files which were listed before `record` was called, as importing them took a while, go in its `added` list
+- Importing and deleting files edit the sessions which use them, and undoing that undoes all of those edits. A session which was edited since keeps its edits, and its own undo brings its clips back later
+- Undoing an import leaves files which another session has started using. Undoing a preset stops its downloads, and `presets.resume` starts them again if the files come back
+- Deleted sessions are kept in the history, along with their files. They're shown again if they were on screen. `addSessions` catches them up with files which were renamed or grouped while they were gone. If their file was opened again meanwhile, they come back unsaved and without it
+- A tab moves while it's being dragged, but only `finishMove` records it, so a drag is one undo
+- Undoing something makes sessions as saved as they were before it, unless they were saved since
+- Editing the session on screen clears what could be redone. Changing files doesn't clear a session's redo
+- Tabs which closed because of a change aren't opened again, and lose their own undo. The timing and text in them stays
+- Making or opening a session, opening and closing tabs, and finding missing files can't be undone
+
 ### Switching
 There is one `Project`, one `TimelineView` and one of everything else on the page. Switching tabs changes what they hold, instead of building the page again. `tabs.show` puts the current one away and brings out another.
 
@@ -216,7 +232,7 @@ The Files panel, copied clips, snapping, the kind of grid, following the playhea
 - Anything which waits, such as importing, has to remember which tab it began in, as the user can switch or delete it meanwhile. `getProject(tab)` edits a session which isn't on screen
 - Switching pauses playback, and finishes a recording or a drag in the session it was started in
 - IDs are only unique inside one session. File IDs are unique across all of them, as they share one `Library`. `pasteOnRow` uses this to bring recordings along with pasted clips
-- Files are only removed from the library once they aren't listed, copied, or in any session's undo
+- Files are only removed from the library once they aren't listed, copied, or in any session's undo or `FileHistory`. Those which only `FileHistory` needs are unloaded, so their audio is decoded again when it's next used
 - Opening a file which is already loaded shows its session, if the browser can tell. Files which were dropped in can't be recognised
 
 ### Recordings in tabs
@@ -247,7 +263,7 @@ A recording can be open in a tab beside the sessions. `design.md` calls this the
 ### Names
 Double click a tab or track to rename it, or right click anything in the Files panel. Double clicking there already opens things. `createNameBox` in `Page.js` is the text box, apart from tracks, whose names are always text boxes.
 
-Renaming a file or recording only changes what Phomeme calls it. Its `path` stays the same, as that's how sessions find it again, and they save its `name` if it's different. Files keep their extension, which isn't shown. Renaming a recording also renames the files inside it which had the same name as its lead. Every session follows, but it isn't part of their undo. `files.renameFiles` does this, and "Reset name" (`files.resetNames`) puts back the names from before, including of everything inside a recording. Preset folders aren't saved, so neither are their names.
+Renaming a file or recording only changes what Phomeme calls it. Its `path` stays the same, as that's how sessions find it again, and they save its `name` if it's different. Files keep their extension, which isn't shown. Renaming a recording also renames the files inside it which had the same name as its lead. Every session follows, but it isn't part of their undo, see "Undo for files". `files.renameFiles` does this, and "Reset name" (`files.resetNames`) puts back the names from before, including of everything inside a recording. Preset folders aren't saved, so neither are their names.
 
 A session's name is always its file's name, and the editor can't rename files. So renaming one which has a file counts as an unsaved change, and saving it asks where to put a new file. The old one is left alone.
 
@@ -368,6 +384,10 @@ Recording starts at the playhead on the selected track, or on the blank row whic
 Nothing has a delete button beside it, because those are too easy to click by accident. Use Delete or the right click menu.
 
 Double clicking the space before a clip selects the gap, and Delete closes it. That cuts the time out of every track, unless Ripple all tracks is off, where only that track moves. There's no gap after the last clip. `view.gap` and selected clips are never set together.
+
+A bracket, `[` or `]`, marks the edge which is being trimmed, or would be from where the mouse is: white for trimming, orange for the ripple edit tool. `findTrimEdge` decides, and has to match what `press` would do. Linked clips each get one, as they trim together.
+
+Every edge works the same way, whether it belongs to a clip, the range, a word or a phoneme: dragging moves it, and clicking moves the playhead exactly to it. `getEdgeTime` says which edge was pressed, so add anything new with edges there. `click` does everything which happens when the mouse is let go without dragging. Clicking an end of the range keeps the range, and clicking anywhere else clears it. Clicking with Shift or Ctrl on a clip only changes what's selected.
 
 `findClip` says which part of a clip the mouse is over. Dragging the bar with its name (`"bar"`) moves it, dragging its edges trims it, and dragging anywhere else (`"body"`, or empty space) selects a range. It covers every row between where the drag began and the mouse, including empty ones below the tracks. Its ends can be dragged afterwards, which keeps the same rows. A range can be any length, but one with no length is cleared when the mouse is released. Loops last at least 0.01 seconds, however short the range is. There's no separate box selection. Double clicking on a phoneme's label selects its time as a range, and anywhere else within a word's time selects the word. Between words, or without a transcript, it selects all of the clip. On the clip's name, it opens the recording. Holding Shift or Ctrl extends the range to reach it. `findLabel` in `TimelineView.js` finds labels, and ignores ones which are too small to have lines around them. Holding Shift and dragging a word or phoneme splits it out of its clip (`splitWord`), using the same places as double clicking. Without a key, dragging a label moves the whole clip. Users can right click it in Preferences and choose "Use no keys" to split by dragging labels with no key. Holding Shift and dragging inside the range (`splitPiece`) cuts that part out instead and moves it, leaving a gap, as one undo. Everything in the range moves, on every track it covers, whether or not it lines up with words. `findPiece` in `TimelineInput.js` decides which, and `pickUpPiece` turns it into the same kind of drag as moving a clip by its bar. Clicking the bar or a label on the timeline selects the clip. Clicking the rest of it is the same as clicking empty space: it moves the playhead, and clears the range and selection. Escape clears the range too.
 

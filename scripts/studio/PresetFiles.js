@@ -16,7 +16,7 @@ export class PresetFiles {
 		this.downloads = new Downloads(() => this.studio.files.queueUpdate(), (file) => this.finish(file));
 		this.window = new PresetWindow(getElement("addPreset"), window.localStorage, "phomeme-presets", (chosen) => {
 			this.studio.docking.open("files");
-			chosen.forEach(({ preset, recordings }) => this.add(preset, recordings));
+			this.add(chosen);
 		});
 		this.exportWindow = new ExportWindow(getElement("exportPreset"), {
 			ask: (text, buttons) => this.studio.ask(text, buttons),
@@ -37,18 +37,31 @@ export class PresetFiles {
 		this.exportWindow.show(recordings, folder || {});
 	}
 
-	// Adds recordings from a preset to its folder, and downloads whatever isn't already here
-	async add(preset, recordings) {
+	// Adds recordings from presets, as { preset, recordings }. They all download at once
+	add(chosen) {
+		const added = [];
+		this.studio.fileHistory.record(chosen.length === 1 ? "adding a preset" : "adding presets", () => {
+			for (const { preset, recordings } of chosen) added.push(this.list(preset, recordings));
+			this.studio.fileGroups.apply();
+		});
+		return Promise.all(added.map(({ folder, files }) => this.download(folder, files)));
+	}
+
+	// Lists recordings in their preset's folder. Returns whichever files aren't already here. Folders are hidden while they're empty
+	list(preset, recordings) {
 		const library = this.library;
 		let folder = library.folders.find((folder) => folder.url === preset.url);
 		if (!folder) {
 			folder = { id: library.createId("folder"), name: preset.name, author: preset.author, description: preset.description, url: preset.url, order: getNextOrder(), isOpen: true };
 			library.folders.push(folder);
 		}
-		const files = recordings.flatMap((recording) => this.addRecording(folder, recording));
-		this.studio.fileGroups.apply();
+		return { folder: folder, files: recordings.flatMap((recording) => this.addRecording(folder, recording)) };
+	}
+
+	async download(folder, files) {
 		this.studio.setStatus(`Downloading ${folder.name}...`);
 		await this.downloads.add(files);
+		if (files.length > 0 && !files.some((file) => file.isListed)) return; // Undone or deleted
 		const failed = files.filter((file) => file.status === "failed").length;
 		this.studio.setStatus(`Downloaded ${folder.name}${failed > 0 ? `, but ${count(failed, "file")} failed` : ""}`, failed > 0);
 	}
@@ -82,6 +95,12 @@ export class PresetFiles {
 		if (file.kind !== "transcript") this.studio.files.prepare(file);
 		else this.studio.timing.set(file, file.tiers);
 		this.studio.update();
+	}
+
+	// Downloads stop if their file is deleted, so this is for when it comes back
+	resume(files) {
+		const stopped = files.filter((file) => file.folder && file.status === "missing" && isLink(file.path));
+		if (stopped.length > 0) this.downloads.add(stopped);
 	}
 
 	retry(files) {

@@ -32,7 +32,7 @@ export class Library {
 		// The duration is null until it's known
 		// The status is "waiting" or "downloading", then "ready" or "failed", or it's "missing" if a session needs a file which isn't here
 		// The problem is why it failed, or null
-		// Files stay here after they're deleted if a session might still need them for undo, but they aren't listed
+		// Files stay here after they're deleted if undo might still need them, but they aren't listed
 		// The folder is the ID of the preset it's from, or null. Files from presets can also have a title to show instead of the name,
 		// which is kept in originalTitle if the user renames it. Recordings and folders have an originalName once they're renamed
 		//
@@ -97,6 +97,11 @@ export class Library {
 	// Throws if the file isn't audio
 	async decode(blob) {
 		return this.context.decodeAudioData(await blob.arrayBuffer());
+	}
+
+	// Decoded audio takes a lot of memory, so this drops it until it's used again. Files.js decodes it
+	unload(file) {
+		if (file.blob && file.buffer) Object.assign(file, { buffer: null, peaks: new GrowingPeaks() });
 	}
 
 	remove(id) {

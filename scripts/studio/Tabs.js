@@ -5,7 +5,7 @@ import { getLeadKind } from "./Recordings.js";
 import { getElement, getPicture, isTyping } from "./Page.js";
 import { createState, isUnsaved, Project } from "./Project.js";
 import { ProjectTabs } from "./ProjectTabs.js";
-import { createFileTab, createNewProject, createTab, DEFAULT_NAME, getSessionFileIds, getHistory } from "./Tab.js";
+import { createFileTab, createNewProject, createTab, DEFAULT_NAME } from "./Tab.js";
 
 const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "selectTool", "slipTool", "rippleTool"]; // Disabled for recordings
 
@@ -25,11 +25,22 @@ export class Tabs {
 			close: (tab) => this.close(tab),
 			rename: (tab, name) => this.rename(tab, name),
 			move: (tab, index) => {
-				this.open = this.open.filter((other) => other !== tab);
-				this.open.splice(index, 0, tab);
+				this.move(tab, index);
+				this.studio.update();
+			},
+			// It already moved while it was being dragged, and the whole drag is one undo
+			finishMove: (tab, startIndex) => {
+				const index = this.open.indexOf(tab);
+				this.move(tab, startIndex);
+				this.studio.fileHistory.record("reordering", () => this.move(tab, index));
 				this.studio.update();
 			}
 		});
+	}
+
+	move(tab, index) {
+		this.open = this.open.filter((other) => other !== tab);
+		this.open.splice(index, 0, tab);
 	}
 
 	get hasSession() {
@@ -125,11 +136,13 @@ export class Tabs {
 			this.studio.files.renameFiles(Object.values(tab.files).map((id) => this.library.get(id)), name);
 			return;
 		}
-		tab.name = name;
-		if (!tab.isNew) {
-			tab.handle = null;
-			tab.session.saved = null;
-		}
+		this.studio.fileHistory.record("renaming", () => {
+			tab.name = name;
+			if (!tab.isNew) {
+				tab.handle = null;
+				tab.session.saved = null;
+			}
+		});
 		this.studio.update();
 	}
 
@@ -155,8 +168,8 @@ export class Tabs {
 		}
 	}
 
-	// Asks about unsaved changes first. Returns whether it was deleted. The files it used stay in the Files panel
-	async deleteSession(tab) {
+	// Asks about unsaved changes before deleting a session. Returns whether it can be
+	async confirmDelete(tab) {
 		if (tab === this.current) {
 			this.finishEditing();
 			if (this.studio.recording.isOn) this.studio.playback.pause();
@@ -166,11 +179,13 @@ export class Tabs {
 			// It might have been edited again while it was saving
 			if (answer === "save" ? !(await this.studio.saving.save(tab)) || isUnsaved(tab.session) : answer !== "discard") return false;
 		}
+		return true;
+	}
+
+	// Deletes a session. The files it used stay in the Files panel
+	remove(tab) {
 		if (this.open.includes(tab)) this.close(tab);
 		this.sessions = this.sessions.filter((other) => other !== tab);
-		this.studio.files.release(new Set(getHistory(tab.session).flatMap(getSessionFileIds)));
-		this.studio.update();
-		return true;
 	}
 
 	/* Recordings and files, see createFileTab in Tab.js */

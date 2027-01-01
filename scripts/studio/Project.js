@@ -9,9 +9,22 @@
 // Reversed clips also have "reversed", and play the same part of the recording backwards
 
 
-const UNDO_LIMIT = 200;
+export const UNDO_LIMIT = 200;
 export const DEFAULT_TEMPO = 120;
 export const DEFAULT_SIGNATURE = { beats: 4, beatUnit: 4 };
+
+// When each thing was last put on an undo or redo stack, so the newest of several stacks can be found
+const orders = new WeakMap();
+let lastOrder = 0;
+
+export function push(stack, item) {
+	orders.set(item, ++lastOrder);
+	stack.push(item);
+}
+
+export function getLastOrder(stack) {
+	return stack.length > 0 ? orders.get(stack[stack.length - 1]) : 0;
+}
 
 export function createState() {
 	return { nextId: 1, bpm: DEFAULT_TEMPO, ...DEFAULT_SIGNATURE, groups: [], tracks: [], clips: [] };
@@ -32,6 +45,7 @@ export function isUnsaved(session) {
 export class Project {
 	constructor(session = createSession(createState())) {
 		this.listeners = [];
+		this.onEdit = () => {}; // Called after each new edit, but not after undo
 		this.session = session;
 	}
 
@@ -99,9 +113,10 @@ export class Project {
 		if (JSON.stringify(before) === JSON.stringify(session.state)) {
 			session.state = before;
 		} else {
-			session.undoStack.push(before);
+			push(session.undoStack, before);
 			if (session.undoStack.length > UNDO_LIMIT) session.undoStack.shift();
 			session.redoStack = [];
+			this.onEdit();
 		}
 		this.notify();
 	}
@@ -128,7 +143,7 @@ export class Project {
 	step(from, to) {
 		this.cancel();
 		if (from.length === 0) return;
-		to.push(this.state);
+		push(to, this.state);
 		this.session.state = from.pop();
 		this.notify();
 	}

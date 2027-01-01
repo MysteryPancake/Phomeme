@@ -19,7 +19,7 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 
 ## Layout
 - `index.html`, `old-mixer.html`, `old-editor.html`: must stay in the root. GitHub Pages serves `index.html` at `https://mysterypancake.github.io/Phomeme`, and the others by name under it
-- FileGroups.js handles Group and Ungroup in Files. Recordings.js resolves source files for clips. Link and Unlink in multitrack coordinate edits across separate clips using clip.link. Volume and pan belong to each clip. Clips have no expandable children.
+- FileGroups.js handles Group and Ungroup in Files. FileHistory.js is the undo for the Files panel (importing, presets, grouping, renaming, reordering and deleting), which is separate from each session's. Recordings.js resolves source files for clips. Link and Unlink in multitrack coordinate edits across separate clips using clip.link. Volume and pan belong to each clip. Clips have no expandable children.
 - Transcript timing and text are shared across all uses of the file. Edit it in single view. Double clicking a clip title opens its recording. Double clicking a label selects its time range, and in single view also lets its text be changed. Timing.js updates open file tabs and marks affected sessions unsaved. Version 0 needs no compatibility code for earlier session formats
 - `scripts/studio/VideoPanel.js`: the optional Video panel follows the playhead. Video stays muted because the audio engine plays sound separately
 - `scripts/lib/`: vendored libraries, don't edit. `midi.js` and `tonal.js` aren't loaded by any page. The studio's MP3 export worker loads `lamejs.js`

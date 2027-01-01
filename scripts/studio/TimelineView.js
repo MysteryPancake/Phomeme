@@ -15,6 +15,10 @@ const TIER_HEIGHT = 16;
 export const SMALLEST_LABEL = 9; // Pixels before a label gets lines and text
 const SMALLEST_BOX = 70; // Pixels, for typing in a label
 const BOUNDARY_REACH = 5;
+const TRIM_COLOR = "rgba(255, 255, 255, 0.6)"; // The brackets on an edge
+const RIPPLE_COLOR = "rgba(255, 154, 60, 0.65)";
+const TRIM_WIDTH = 2;
+const TRIM_GAP = 3; // Pixels around them
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
 const GLIDE_TIME = 40; // Milliseconds to cover most of the distance
 const EMPTY_LENGTH = 30; // Seconds shown before there are any clips
@@ -80,6 +84,7 @@ export class TimelineView {
 		this.isCentring = false; // If it's happening now. Scrolling away pauses it
 		this.glide = null; // Target zoom and the point to keep in view, see startGlide
 		this.onGlide = () => {};
+		this.getTrimEdge = () => null; // Which edge has brackets: { ids, isStart, isRipple }
 		this.onRetime = () => {}; // Gets how much longer each beat became
 		this.preview = []; // Where dragged files would land: { row, start, duration }
 		this.snapLine = null;
@@ -496,6 +501,7 @@ export class TimelineView {
 				context.fillRect(Math.max(left, right - 1), y, 1, laneHeight);
 			}
 		}
+		this.drawTrimEdge(context, lanes);
 		context.fillStyle = "rgba(255, 255, 255, 0.14)";
 		for (const { row, start, duration } of this.preview) {
 			context.fillRect(this.toX(start), rowToY(state.tracks, row) - top, duration / this.zoom, getHeight(state.tracks[row]) - LANE_GAP);
@@ -505,6 +511,29 @@ export class TimelineView {
 			context.fillRect(Math.round(this.toX(this.snapLine)), 0, 1, height);
 		}
 		this.drawPlayhead();
+	}
+
+	// A [ or ] just inside the edge which is being trimmed, so it's clear which clip that is when two touch
+	drawTrimEdge(context, lanes) {
+		const edge = this.getTrimEdge();
+		if (!edge) return;
+		for (const clip of this.project.state.clips) {
+			if (!edge.ids.has(clip.id)) continue;
+			// Floats inside the clip below its name, or it would run into the name when that's white
+			const lane = lanes.get(clip.track);
+			const width = clip.duration / this.zoom;
+			const gap = width > 20 ? TRIM_GAP : 0;
+			const top = lane.y + this.nameHeight + TRIM_GAP;
+			const height = lane.height - this.nameHeight - TRIM_GAP * 2;
+			const arm = Math.max(TRIM_WIDTH, Math.min(12, Math.floor(width / 2)));
+			const x = Math.round(this.toX(edge.isStart ? clip.start + gap * this.zoom : clipEnd(clip) - gap * this.zoom));
+			context.fillStyle = edge.isRipple ? RIPPLE_COLOR : TRIM_COLOR;
+			// The parts can't overlap, as they're see-through
+			context.fillRect(edge.isStart ? x : x - TRIM_WIDTH, top, TRIM_WIDTH, height);
+			for (const y of [top, top + height - TRIM_WIDTH]) {
+				context.fillRect(edge.isStart ? x + TRIM_WIDTH : x - arm, y, arm - TRIM_WIDTH, TRIM_WIDTH);
+			}
+		}
 	}
 
 	// Including the one being recorded, unless its track was deleted

@@ -85,11 +85,12 @@ export class Files {
 		const row = next ? before.indexOf(next) : before.length;
 		const isMoving = (entry) => ids.includes(entry.id);
 		const order = [...before.slice(0, row).filter((entry) => !isMoving(entry)), ...before.filter(isMoving), ...before.slice(row).filter((entry) => !isMoving(entry))];
-		order.forEach(({ id, type, files }, i) => {
+		if (order.every((entry, i) => entry === before[i])) return;
+		this.studio.fileHistory.record("reordering", () => order.forEach(({ id, type, files }, i) => {
 			// Grouped files move together, so they're still beside each other if they're ungrouped
 			const items = ["file", "fileGroup"].includes(type) ? files.map((id) => this.library.get(id)) : [...this.studio.tabs.sessions, ...this.library.folders].filter((item) => item.id === id);
 			for (const item of items) item.order = i + 1;
-		});
+		}));
 		this.list.update();
 	}
 
@@ -174,7 +175,15 @@ export class Files {
 			}
 		}
 		const files = [...new Set([...added.values()].flat())];
-		this.studio.fileGroups.groupSameNames(files.filter((file) => !known.has(file)));
+		const isNew = (file) => file.isListed && !known.has(file);
+		this.studio.fileHistory.record("importing", () => this.finishImport(files, files.filter(isNew), tab, place), files.filter(isNew));
+		this.studio.update();
+		this.studio.setStatus(problems.length > 0 ? problems.join(". ") : `Imported ${[...new Set(files.map((file) => file.name))].join(", ")}`, problems.length > 0);
+	}
+
+	// Groups what was imported and puts it on the timeline
+	finishImport(files, added, tab, place) {
+		this.studio.fileGroups.groupSameNames(added);
 		// A transcript which was grouped with something already listed doesn't need a clip of its own
 		const leads = new Set(files.filter((file) => file.kind !== "transcript" || files.includes(this.library.getLead(file.id))).map((file) => this.library.getLead(file.id)));
 		const sources = [...leads].map((file) => this.library.getSource(file));
@@ -187,8 +196,6 @@ export class Files {
 				this.studio.tabs.getProject(tab).change((state) => placeSources(state, sources, place.row, place.start));
 			}
 		}
-		this.studio.update();
-		this.studio.setStatus(problems.length > 0 ? problems.join(". ") : `Imported ${[...new Set(files.map((file) => file.name))].join(", ")}`, problems.length > 0);
 	}
 
 	// Lists a transcript, unless the same one is already there
@@ -244,9 +251,11 @@ export class Files {
 
 	// Undo and pasting can bring back clips whose files were deleted
 	addUsed() {
-		for (const id of getFileUses(this.project.state).keys()) {
-			if (!this.library.get(id).isListed) Object.values(this.library.getGroupFiles(id)).forEach((id) => this.add(this.library.get(id)));
-		}
+		const unlisted = [...getFileUses(this.project.state).keys()].filter((id) => !this.library.get(id).isListed);
+		if (unlisted.length === 0) return;
+		const files = this.library.addGrouped(unlisted.map((id) => this.library.get(id)));
+		files.forEach((file) => this.add(file));
+		this.studio.presets.resume(files);
 	}
 
 	/* Using files */
@@ -374,8 +383,10 @@ export class Files {
 		if (tab) {
 			this.studio.tabs.rename(tab, name);
 		} else if (folder) {
-			folder.originalName ??= folder.name;
-			folder.name = name;
+			this.studio.fileHistory.record("renaming", () => {
+				folder.originalName ??= folder.name;
+				folder.name = name;
+			});
 		} else {
 			this.renameFiles(this.getEntryFiles(id), name);
 		}
@@ -393,7 +404,7 @@ export class Files {
 		if (!folder) return this.getResetFilesItem(this.getEntryFiles(id));
 		const { originalName = folder.name } = folder;
 		return { label: "Reset name", disabled: folder.name === originalName, action: () => {
-			folder.name = originalName;
+			this.studio.fileHistory.record("resetting", () => { folder.name = originalName; });
 			this.studio.update();
 		} };
 	}
@@ -416,14 +427,16 @@ export class Files {
 	// Every name goes back to what it was before the user changed it
 	resetNames(files) {
 		const groupName = this.getOriginalGroupName(files);
-		for (const file of files) {
-			const name = getFileName(file.path);
-			if (file.name === name) continue;
-			this.rename(file, name);
-			file.title = file.originalTitle || null;
-			this.markUnsaved(file);
-		}
-		if (groupName !== null) this.library.getGroup(files[0].id).name = groupName;
+		this.studio.fileHistory.record("resetting", () => {
+			for (const file of files) {
+				const name = getFileName(file.path);
+				if (file.name === name) continue;
+				this.rename(file, name);
+				file.title = file.originalTitle || null;
+				this.markUnsaved(file);
+			}
+			if (groupName !== null) this.library.getGroup(files[0].id).name = groupName;
+		});
 		this.view.queueDraw();
 		this.studio.update();
 	}
@@ -434,15 +447,17 @@ export class Files {
 		const [lead] = this.library.sort(files);
 		const old = removeExtension(lead.name);
 		const group = this.library.getGroup(lead.id);
-		if (group) group.originalName ??= group.name;
-		for (const file of files.filter((file) => removeExtension(file.name) === old)) {
-			const extension = getExtension(file.name);
-			this.rename(file, extension ? `${name}.${extension}` : name);
-			if (file.title) file.originalTitle = file.title;
-			file.title = null;
-			this.markUnsaved(file);
-		}
-		if (files.length > 1) group.name = name;
+		this.studio.fileHistory.record("renaming", () => {
+			if (group) group.originalName ??= group.name;
+			for (const file of files.filter((file) => removeExtension(file.name) === old)) {
+				const extension = getExtension(file.name);
+				this.rename(file, extension ? `${name}.${extension}` : name);
+				if (file.title) file.originalTitle = file.title;
+				file.title = null;
+				this.markUnsaved(file);
+			}
+			if (files.length > 1) group.name = name;
+		});
 		this.view.queueDraw();
 		this.studio.update();
 	}
@@ -471,46 +486,56 @@ export class Files {
 		const tabs = this.studio.tabs.sessions.filter((tab) => ids.has(tab.id));
 		const files = this.getRowFiles(ids);
 		for (const tab of tabs) {
-			if (!(await this.studio.tabs.deleteSession(tab))) return;
+			if (!(await this.studio.tabs.confirmDelete(tab))) return;
 		}
-		if (files.length === 0) {
-			if (tabs.length > 0) this.studio.setStatus(`Deleted ${count(tabs.length, "session")}`);
-			return;
-		}
-		await this.delete(files);
+		if (tabs.length + files.length > 0) await this.delete(files, tabs);
 	}
 
-	// Deleting one file of a recording ungroups it first, so the others stay
-	async delete(files) {
+	// Deleting one file of a recording ungroups it first, so the others stay. Sessions are deleted along with them, as one undo
+	async delete(files, tabs = []) {
 		const ids = files.map((file) => file.id);
-		const users = this.studio.tabs.sessions.filter((tab) => this.getClipsUsing(tab.session.state, ids).length > 0);
+		const users = this.studio.tabs.sessions.filter((tab) => !tabs.includes(tab) && this.getClipsUsing(tab.session.state, ids).length > 0);
 		if (users.length > 0) {
 			const answer = await this.studio.ask(`Delete ${files.length === 1 ? files[0].name : count(files.length, "file")}? This also deletes ${files.length === 1 ? "it" : "them"} from the clips in ${users.map((tab) => tab.name).join(", ")}.`, [["Delete", "delete"]]);
 			if (answer !== "delete") return;
 		}
 		this.studio.tabs.finishEditing();
-		const clips = this.countClips(ids);
-		// Recordings which are deleted whole stay grouped, so undo in a session brings all of them back
-		this.studio.fileGroups.remove(this.library.groups.filter((group) => {
-			const kept = Object.values(group.files).filter((id) => !ids.includes(id)).length;
-			return kept > 0 && kept < Object.keys(group.files).length;
-		}), files);
-		this.studio.tabs.forget(ids.flatMap((id) => this.studio.tabs.getFileTabs(id)));
-		for (const file of files) file.isListed = false;
-		for (const tab of this.studio.tabs.sessions) {
-			const groups = tab.session.state.groups.filter((group) => Object.values(group.files).some((id) => ids.includes(id)));
-			if (groups.length > 0) this.studio.tabs.getProject(tab).change((state) => groups.forEach((group) => removeGroup(state, group.id)));
-		}
+		let clips = 0;
+		this.studio.fileHistory.record("deleting", () => {
+			tabs.forEach((tab) => this.studio.tabs.remove(tab));
+			clips = this.countClips(ids);
+			// Recordings which are deleted whole stay grouped, so undo in a session brings all of them back
+			this.studio.fileGroups.remove(this.library.groups.filter((group) => {
+				const kept = Object.values(group.files).filter((id) => !ids.includes(id)).length;
+				return kept > 0 && kept < Object.keys(group.files).length;
+			}), files);
+			this.studio.tabs.forget(ids.flatMap((id) => this.studio.tabs.getFileTabs(id)));
+			for (const file of files) file.isListed = false;
+			for (const tab of this.studio.tabs.sessions) this.deleteUses(tab, ids);
+		});
 		this.release(ids);
 		this.studio.update();
-		this.studio.setStatus(`Deleted ${files.length === 1 ? files[0].name : count(files.length, "file")}${clips > 0 ? `, which ${count(clips, "clip")} used` : ""}`);
+		const deleted = [...(files.length > 0 ? [files.length === 1 ? files[0].name : count(files.length, "file")] : []), ...(tabs.length > 0 ? [count(tabs.length, "session")] : [])];
+		this.studio.setStatus(`Deleted ${deleted.join(" and ")}${clips > 0 ? `, which ${count(clips, "clip")} used` : ""}`);
 	}
 
-	// Forgets files which nothing needs any more, including to undo or paste
+	// Deletes files from the clips of a session, as an edit. Returns whether it had any
+	deleteUses(tab, ids) {
+		const groups = tab.session.state.groups.filter((group) => Object.values(group.files).some((id) => ids.includes(id)));
+		if (groups.length > 0) this.studio.tabs.getProject(tab).change((state) => groups.forEach((group) => removeGroup(state, group.id)));
+		return groups.length > 0;
+	}
+
+	// Forgets files which nothing needs any more, including to undo or paste. Those which only undo in the Files panel needs are unloaded
 	release(ids) {
-		const used = new Set([this.studio.editing.copied, ...this.studio.tabs.sessions.flatMap((tab) => getHistory(tab.session))].flatMap(getSessionFileIds));
+		const undoable = this.studio.fileHistory.getFileIds();
+		const sessions = [...this.studio.tabs.sessions, ...this.studio.fileHistory.getDeletedSessions()];
+		const used = new Set([this.studio.editing.copied, ...sessions.flatMap((tab) => getHistory(tab.session))].flatMap(getSessionFileIds));
 		for (const id of ids) {
-			if (!used.has(id) && this.library.get(id) && !this.library.get(id).isListed) this.library.remove(id);
+			const file = this.library.get(id);
+			if (!file || file.isListed || used.has(id)) continue;
+			if (undoable.has(id)) this.library.unload(file);
+			else this.library.remove(id);
 		}
 	}
 }

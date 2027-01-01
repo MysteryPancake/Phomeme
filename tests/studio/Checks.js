@@ -10,6 +10,8 @@ import { followGroups, getFileUses, getClipFiles } from "../../scripts/studio/Re
 import { COLUMNS, FileColumns, getCellText, sortGroups } from "../../scripts/studio/FileColumns.js";
 import { getFileRows } from "../../scripts/studio/FileRows.js";
 import { createNameBox } from "../../scripts/studio/Page.js";
+import { FileGroups } from "../../scripts/studio/FileGroups.js";
+import { FileHistory } from "../../scripts/studio/FileHistory.js";
 import { Files } from "../../scripts/studio/Files.js";
 import { Library } from "../../scripts/studio/Library.js";
 import { GrowingPeaks, Peaks } from "../../scripts/studio/Peaks.js";
@@ -26,7 +28,11 @@ import { createTranscript, findFirstLabel, findRecording, readTranscript } from 
 import { isVideo, readVideo } from "../../scripts/studio/Video.js";
 import { getPicture, isBuffering } from "../../scripts/studio/VideoPanel.js";
 import { TimelineInput } from "../../scripts/studio/TimelineInput.js";
+import { ClipEditing } from "../../scripts/studio/ClipEditing.js";
+import { Downloads } from "../../scripts/studio/Downloads.js";
+import { PresetFiles } from "../../scripts/studio/PresetFiles.js";
 import { createFileTab } from "../../scripts/studio/Tab.js";
+import { Tabs } from "../../scripts/studio/Tabs.js";
 import { addTap, getTappedTempo, TempoTapper } from "../../scripts/studio/TempoTapper.js";
 import { Timing } from "../../scripts/studio/Timing.js";
 import { TimelineView } from "../../scripts/studio/TimelineView.js";
@@ -1222,7 +1228,7 @@ async function checkCommands() {
 
 	const list = (place) => COMMANDS.filter((command) => isAvailable(command, place)).map(({ id }) => id).join();
 	const nothing = { hasSession: false, isFile: false, area: "clips" };
-	check("Without a session, only commands which don't need one work", list(nothing) === "new,open,exportPreset,import,preferences" && list({ ...nothing, area: "files" }) === "delete,selectAll,group,ungroup,new,open,exportPreset,import,preferences");
+	check("Without a session, only commands which don't need one work", list(nothing) === "undo,redo,new,open,exportPreset,import,preferences" && list({ ...nothing, area: "files" }) === "undo,redo,delete,selectAll,group,ungroup,new,open,exportPreset,import,preferences");
 	const file = list({ hasSession: true, isFile: true, area: "clips" }).split(",");
 	check("Recordings can be played and copied, but not cut", ["playStop", "copy", "selectAll", "undo"].every((id) => file.includes(id)) && ["cut", "delete", "split", "record", "addTrack"].every((id) => !file.includes(id)));
 	check("Everything works in a session", list({ hasSession: true, isFile: false, area: "clips" }) === ids.join());
@@ -1379,7 +1385,8 @@ function checkRenaming() {
 	placeSources(state, [library.getSource(audio)], 0, 0);
 	const tab = { id: "session", session: createSession(state) };
 	const view = { queueDraw() {} };
-	const studio = { tabs: { sessions: [tab], getFileTabs: () => [], rename: (tab, name) => { tab.name = name; } }, editing: { copied: createState() }, update() {} };
+	const studio = { tabs: { sessions: [tab], open: [tab], getFileTabs: () => [], rename: (tab, name) => { tab.name = name; } }, editing: { copied: createState() }, view, library, update() {} };
+	studio.fileHistory = new FileHistory(studio);
 	const files = Object.assign(Object.create(Files.prototype), { studio, library, view, engine: {} });
 	const describe = () => [group, audio, words, video, state.groups[0]].map(({ name }) => name).join();
 	files.renameEntry(group.id, "Poem");
@@ -1490,6 +1497,51 @@ async function checkTimelineTiming() {
 	check("Reset all restores imported timing", areSameTiers(file.tiers, tiers));
 	project.undo();
 	check("Single view undo restores the edit", areSameTiers(file.tiers, scaled));
+}
+
+// Presses and lets go of the mouse without moving it, on every kind of edge
+function checkEdgeClicks() {
+	const project = new Project(createSession(createExample()));
+	const library = new Library(null);
+	const tiers = [{ name: "words", labels: [{ start: 2, end: 4, label: "yes" }] }];
+	const words = library.addTranscript("Yes.json", tiers);
+	const audio = library.add("audio", "Yes.wav", { duration: 10 });
+	library.group([audio, words]);
+	project.state.groups[0].files = library.getGroupFiles(audio.id);
+	project.state.tracks.forEach((track) => { track.height = 100; });
+	const lanes = { style: {}, setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+	const view = Object.assign(Object.create(TimelineView.prototype), { project, library, lanes, scroll: 0, zoom: 0.01, scroller: { scrollTop: 0 }, queueDraw() {}, range: null, selection: new Set(), playhead: 0 });
+	const calls = [];
+	const actions = {
+		activateRow() {}, select: (ids) => { view.selection = ids; },
+		clearRange: () => { view.range = null; },
+		seek: (time) => { calls.push(time); }
+	};
+	const input = Object.assign(Object.create(TimelineInput.prototype), { project, view, actions, chosenTool: "select", snapsTo: {}, canSnap: false, drag: null, rulerDrag: null });
+	const click = (x, y, keys = {}) => {
+		calls.length = 0;
+		input.press({ button: 0, clientX: x, clientY: y, pointerId: 1, ...keys });
+		input.release();
+		return calls.join();
+	};
+	const clip = project.state.clips[0];
+	check("Clicking an edge of a clip moves the playhead to it", click(102, 60) === "1" && click(1098, 60) === "11" && view.selection.has(clip.id));
+	check("Clicking a clip's name only selects it", click(500, 5) === "" && view.selection.has(clip.id));
+	check("Clicking an edge to select several clips leaves the playhead", click(102, 60, { shiftKey: true }) === "" && click(102, 60, { ctrlKey: true }) === "", calls.join());
+
+	const range = { top: 0, bottom: 1, start: 5, end: 7 };
+	view.range = range;
+	const ends = [click(502, 60), click(698, 60), click(698, 160)].join(" ");
+	check("Clicking an end of the range moves the playhead to it, and keeps the range", ends === "5 7 7" && view.range === range, ends);
+	check("Clicking anywhere else clears the range", click(600, 60) === "6" && view.range === null);
+
+	project.switchTo(createFileTab({ name: audio.name, files: library.getGroupFiles(audio.id), duration: 10 }, words).session);
+	view.isSingle = true;
+	const edges = [click(203, 8), click(397, 8)].join(" ");
+	check("Clicking an edge of a word moves the playhead to it", edges === "2 4" && project.undoStack.length === 0, edges);
+	check("Clicking inside a word moves the playhead to the mouse", click(300, 8) === "3", calls.join());
+	project.state.clips[0].reversed = true;
+	check("Edges of reversed words are where they're drawn", click(602, 8) === "6", calls.join());
 }
 
 // "ab" and "cd" touch at 2, and "ef" is after a gap
@@ -1643,6 +1695,227 @@ function checkFileGroups() {
 	check("Unlinking clips preserves their file group", library.getGroupFiles(audio.id).transcript === more.id && !state.clips[1].link);
 }
 
+// The Files panel with two sessions which use the same recording. Only the parts which need a page are replaced
+function createFileStudio() {
+	const library = new Library(null);
+	const tiers = [{ name: "words", labels: [{ start: 0, end: 0.5, label: "hello" }] }];
+	const list = (file) => Object.assign(file, { isListed: true, order: library.files.size });
+	const sound = () => new AudioBuffer({ length: RATE, sampleRate: RATE });
+	const audio = list(library.addAudio("Voice.wav", new Blob(["voice"]), sound()));
+	const words = list(library.addTranscript("words.json", tiers));
+	const spare = list(library.addAudio("Spare.wav", new Blob(["spare"]), sound()));
+	const handle = {};
+	const createSessionTab = (id, order) => {
+		const state = createState();
+		addTrack(state);
+		placeSources(state, [library.getSource(audio)], 0, 0);
+		return { id: id, name: id, order: order, handle: handle, isNew: false, session: createSession(state) };
+	};
+	const [first, second] = [createSessionTab("first", 10), createSessionTab("second", 11)];
+	const project = new Project(first.session);
+	const studio = { library, project, view: { queueDraw() {} }, update() {}, setStatus() {}, ask: async () => "delete", engine: {} };
+	const tabs = studio.tabs = Object.assign(Object.create(Tabs.prototype), {
+		studio, project, sessions: [first, second], open: [first, second], fileTabs: [], current: first, lastSession: first, nothing: {}, forget() {}, finishEditing() {}, getFileTabs: () => [],
+		show(tab) {
+			tabs.current = tab;
+			if (tab.session) project.switchTo(tab.session);
+		}
+	});
+	const files = studio.files = Object.assign(Object.create(Files.prototype), { studio, library, project, view: studio.view, engine: {}, list: { select() {}, update() {} }, columns: { sort: null } });
+	const groups = studio.fileGroups = new FileGroups(studio);
+	const downloads = [];
+	const presets = studio.presets = Object.assign(Object.create(PresetFiles.prototype), { studio, library, downloads: { add: async (files) => downloads.push(files.map((file) => file.name).join()) } });
+	const history = studio.fileHistory = new FileHistory(studio);
+	const editing = studio.editing = Object.assign(Object.create(ClipEditing.prototype), { studio, project, copied: createState() });
+	project.onEdit = () => history.clearRedo();
+	project.onChange(() => files.addUsed());
+	const describe = ({ session }) => session.state.clips.map((clip) => describeKinds(session.state, clip)).join() || "none";
+	return { studio, library, tiers, list, audio, words, spare, handle, first, second, project, tabs, files, groups, downloads, presets, history, editing, describe };
+}
+
+async function checkFileHistory() {
+	const { studio, library, list, audio, words, spare, handle, first, second, project, files, groups, history, editing, describe } = createFileStudio();
+	const move = (by) => project.change((state) => moveClips(state, idsOf(state.clips), by, 0));
+
+	groups.group([audio, words]);
+	const grouped = library.getGroup(audio.id);
+	const wasGrouped = describe(first) === "audio+transcript" && isUnsaved(first.session);
+	editing.undo();
+	check("Grouping can be undone, along with its clips and being unsaved", wasGrouped && library.groups.length === 0 && [first, second].every((tab) => describe(tab) === "audio" && !isUnsaved(tab.session)));
+	editing.redo();
+	check("Grouping can be redone", library.getGroup(words.id).id === grouped.id && describe(second) === "audio+transcript" && isUnsaved(second.session));
+
+	move(3);
+	groups.ungroup([audio]);
+	editing.undo();
+	const regrouped = library.getGroup(audio.id) !== null && project.state.clips[0].start === 3;
+	editing.undo();
+	check("Undo goes back through the files and the session in order", regrouped && project.state.clips[0].start === 0 && library.getGroup(audio.id) !== null);
+	editing.redo();
+	editing.redo();
+	check("Redo goes forward in the same order", project.state.clips[0].start === 3 && library.groups.length === 0);
+	editing.undo();
+
+	const video = list(library.addVideo("Camera.mp4", null, 1));
+	library.group([audio, video]);
+	groups.apply();
+	editing.undo();
+	editing.undo();
+	check("Undoing a group leaves files which were added to it since", library.groups.length === 0 && video.isListed && describe(first) === "audio", describe(first));
+	library.group([audio, words]);
+	groups.apply();
+
+	const group = library.getGroup(audio.id);
+	group.name = "Title";
+	const names = () => [group.name, audio.name, words.name, project.state.groups[0].name].join();
+	const before = names();
+	files.renameFiles([audio, words], "Poem");
+	const renamed = names();
+	editing.undo();
+	check("Renaming a recording can be undone, even if its name was different from its file's", renamed === "Poem,Poem.wav,words.json,Poem.wav" && names() === before && group.originalName === undefined, names());
+	editing.redo();
+	check("Renaming can be redone", names() === renamed, names());
+	editing.undo();
+
+	first.session.saved = first.session.state;
+	Tabs.prototype.rename.call({ studio }, first, "Mix");
+	const wasRenamed = first.name === "Mix" && first.handle === null && isUnsaved(first.session);
+	editing.undo();
+	check("Undoing a session's new name keeps its file", wasRenamed && first.name === "first" && first.handle === handle && !isUnsaved(first.session));
+	editing.redo();
+	Object.assign(first, { handle: {} });
+	first.session.saved = first.session.state;
+	editing.undo();
+	check("A session which was saved with its new name becomes unsaved", first.name === "first" && first.handle === null && isUnsaved(first.session));
+
+	await files.delete([spare]);
+	const wasDeleted = !spare.isListed && spare.buffer === null && library.get(spare.id) === spare;
+	editing.undo();
+	check("Deleting a file nothing uses can be undone, and its audio isn't kept decoded", wasDeleted && spare.isListed && spare.blob !== null);
+	editing.redo();
+	move(1);
+	check("Redoing deletes it again", !spare.isListed && library.get(spare.id) === spare);
+
+	const order = audio.order;
+	await files.delete([audio, words]);
+	const wereDeleted = [first, second].every((tab) => describe(tab) === "none") && !audio.isListed && !words.isListed;
+	editing.undo();
+	check("Deleting a recording is one undo for every session", wereDeleted && [first, second].every((tab) => describe(tab) === "audio+transcript") && audio.isListed && words.isListed && audio.order === order && audio.buffer !== null);
+	editing.redo();
+	check("Redoing it deletes the clips again", [first, second].every((tab) => describe(tab) === "none") && !audio.isListed && !words.isListed);
+	new Project(second.session).change(addTrack);
+	editing.undo();
+	check("A session which was edited since keeps its edits, and can undo later", describe(first) === "audio+transcript" && describe(second) === "none" && second.session.state.tracks.length === 2);
+	new Project(second.session).undo();
+	new Project(second.session).undo();
+	check("Its own undo then brings back the clips", describe(second) === "audio+transcript");
+	editing.redo();
+	check("Redoing still deletes every clip", [first, second].every((tab) => describe(tab) === "none") && !audio.isListed);
+	editing.undo();
+	check("Undoing that brings them back again", [first, second].every((tab) => describe(tab) === "audio+transcript") && audio.isListed);
+
+	await files.delete([words]);
+	const wasSplit = library.groups.length === 0 && describe(first) === "audio" && audio.isListed && !words.isListed;
+	editing.undo();
+	check("Deleting part of a recording can be undone", wasSplit && words.isListed && library.getGroup(words.id) === library.getGroup(audio.id) && describe(first) === "audio+transcript");
+	await files.delete([words]);
+	editing.undo();
+	move(1);
+	check("Editing a session clears what could be redone", history.redoStack.length === 0);
+
+	await files.delete([video]);
+	for (let i = 0; i < 201; i++) files.renameFiles([audio], `Name ${i}`);
+	check("Deleted files are forgotten once they can't be undone", library.get(video.id) === undefined && library.get(spare.id) === undefined && history.undoStack.length === 200);
+}
+
+async function checkMoreHistory() {
+	const { library, tiers, list, audio, words, spare, first, second, project, tabs, files, groups, downloads, presets, history, editing, describe } = createFileStudio();
+	const names = () => files.getEntries().map(({ name }) => name).join();
+
+	const before = names();
+	files.moveEntries([spare.id], 0);
+	const moved = names();
+	files.moveEntries([spare.id], 0);
+	editing.undo();
+	check("Reordering files can be undone, and moving nothing isn't an undo", moved.startsWith("Spare,") && names() === before && history.undoStack.length === 0, names());
+	tabs.move(second, 0);
+	tabs.move(second, 1);
+	history.record("reordering", () => tabs.move(second, 0));
+	const wereMoved = tabs.open[0] === second;
+	editing.undo();
+	check("Reordering tabs can be undone", wereMoved && tabs.open[0] === first);
+
+	groups.group([audio, words]);
+	tabs.sessions.forEach(({ session }) => { session.saved = session.state; });
+	await files.delete([words], [first]);
+	const wasDeleted = !tabs.sessions.includes(first) && !tabs.open.includes(first) && tabs.current === second && !words.isListed;
+	files.renameFiles([audio], "Poem");
+	files.rename(audio, "Later.wav");
+	editing.undo();
+	files.rename(audio, "Voice.wav");
+	editing.undo();
+	check("Deleting a session with some files is one undo, and shows it again", wasDeleted && tabs.sessions.length === 2 && tabs.open[0] === first && tabs.current === first && project.state === first.session.state && words.isListed && [first, second].every((tab) => describe(tab) === "audio+transcript" && !isUnsaved(tab.session)));
+	editing.redo();
+	check("Redoing deletes it again", tabs.sessions.join() === [second].join() && !words.isListed && history.getDeletedSessions()[0] === first);
+	files.rename(audio, "New.wav");
+	editing.undo();
+	check("A session which comes back follows files which were renamed without it", first.session.state.groups[0].name === "New.wav" && isUnsaved(first.session));
+	await files.delete([audio, words]);
+	await files.delete([], [first, second]);
+	check("Files which only a deleted session needs are kept", library.get(audio.id) === audio && audio.buffer !== null);
+	editing.undo();
+	editing.undo();
+
+	const importFile = (name) => {
+		const file = list(library.addTranscript(name, tiers));
+		history.record("importing", () => files.finishImport([file], [file], first, null), [file]);
+		return file;
+	};
+	groups.ungroup([audio]);
+	const added = importFile("New.json");
+	const wasGrouped = library.getGroup(audio.id) !== null && describe(first) === "audio+transcript";
+	editing.undo();
+	check("Importing can be undone, including what it was grouped with", wasGrouped && !added.isListed && library.groups.length === 0 && describe(first) === "audio");
+	editing.redo();
+	check("Importing can be redone", added.isListed && library.getGroup(added.id) === library.getGroup(audio.id) && describe(first) === "audio+transcript");
+	editing.undo();
+
+	const clip = list(library.addAudio("Clip.wav", new Blob(["clip"]), new AudioBuffer({ length: RATE, sampleRate: RATE })));
+	history.record("importing", () => new Project(second.session).change((state) => placeSources(state, [library.getSource(clip)], 0, 20)), [clip]);
+	const count = second.session.state.clips.length;
+	editing.undo();
+	const wasUndone = second.session.state.clips.length === count - 1 && !clip.isListed;
+	editing.redo();
+	check("Importing onto the timeline is one undo", wasUndone && second.session.state.clips.length === count && clip.isListed);
+	editing.undo();
+	editing.redo();
+	new Project(second.session).change(addTrack);
+	editing.undo();
+	check("Undoing an import leaves files which another session has used since", clip.isListed && second.session.state.clips.length === count);
+
+	const link = (name) => `https://example.com/${name}`;
+	presets.add([{ preset: { name: "Preset", url: link("index.json") }, recordings: [{ name: "One", audio: link("One.wav"), transcript: link("One.json") }, { name: "Two", audio: link("Two.wav") }] }]);
+	const has = () => names().split(",").filter((name) => ["Preset", "One", "Two"].includes(name)).join();
+	const shown = has();
+	const waiting = library.listed.filter((file) => file.folder);
+	editing.undo();
+	const hidden = has();
+	Object.assign(waiting[0], { status: "missing" });
+	downloads.length = 0;
+	editing.redo();
+	check("Adding a preset can be undone, and redoing it carries on downloading", shown === "Preset,One,Two" && hidden === "" && has() === shown && downloads.join() === "One.wav", `${shown} ${hidden} ${has()} ${downloads}`);
+
+	const file = { kind: "audio", isListed: true };
+	const finished = [];
+	const queue = new Downloads(() => {}, () => finished.push(file));
+	queue.fetch = async (file, onProgress) => {
+		file.isListed = false;
+		onProgress(0.5);
+	};
+	await queue.add([file]);
+	check("Downloads stop if their file is deleted", file.status === "missing" && finished.length === 0);
+}
+
 // Records a moment of a changing canvas, as browsers have no other way to make a video
 async function createVideo() {
 	const canvas = Object.assign(document.createElement("canvas"), { width: 32, height: 32 });
@@ -1682,7 +1955,7 @@ async function checkVideos() {
 	check("Adding a file keeps the others grouped", library.groups.length === 1 && Object.keys(group.files).join() === "audio,transcript,video" && group.name === "Voice");
 	check("Only one video can be grouped", library.getGroupProblem([audio, library.addVideo("b.mp4", null, 1)]) !== null);
 	const [row] = getFileRows(library, new Map(), []).flatMap(({ rows }) => rows);
-	check("The Files panel says which recordings have a video", row.contents === "Transcript + audio + video" && row.format === "WAV + JSON + MP4", `${row.contents}, ${row.format}`);
+	check("The Files panel says which recordings have a video", row.contents === "Transcript + audio + video" && row.format === "WAV/JSON/MP4", `${row.contents}, ${row.format}`);
 
 	followGroups(state, getGroupFiles);
 	check("Placing a video by itself was a choice, so it doesn't gain audio", describeKinds(state, state.clips[0]) === "video");
@@ -1807,6 +2080,13 @@ function checkColumns() {
 	check("Only names and formats are shown at first, and clicking a column sorts up, down, then stops", steps.join("; ") === "name,format none; name,format,contents,size size up; name,format,contents,size size down; name,format,contents,size none", steps.join("; "));
 	columns.sortBy("size");
 	const remembered = describe(new FileColumns(storage, "keys"));
+	columns.setWidths({ format: 140 });
+	const getWidth = ({ shown }) => shown.find(({ id }) => id === "format").width;
+	const resized = getWidth(new FileColumns(storage, "keys"));
+	columns.resetWidths();
+	const reset = getWidth(new FileColumns(storage, "keys"));
+	stored.set("keys", "{\"widths\": {\"format\": \"wide\"}}");
+	check("Column widths are remembered and can be reset", resized === 140 && reset === 88 && getWidth(new FileColumns(storage, "keys")) === 88, `${resized}, ${reset}`);
 	columns.toggle("size");
 	stored.set("keys", "{\"shown\": 5, \"sort\": {\"id\": \"wrong\"}}");
 	check("Columns are remembered, and damage is ignored", remembered === "name,format,contents,size size up" && describe(new FileColumns(storage, "keys")) === "name,format none", remembered);
@@ -1882,12 +2162,15 @@ function checkTimelineLinks() {
 
 checkEditing();
 checkFileGroups();
+await checkFileHistory();
+await checkMoreHistory();
 await checkVideos();
 checkColumns();
 checkTimelineLinks();
 
 checkLabels();
 await checkTimelineTiming();
+checkEdgeClicks();
 checkReversing();
 checkCutting();
 checkDetaching();

@@ -38,7 +38,7 @@ function getProperties(files) {
 	const [{ duration, buffer }] = files;
 	const sizes = files.filter((file) => file.blob).map((file) => file.blob.size);
 	return {
-		duration: duration, channels: buffer ? buffer.numberOfChannels : null, format: files.map((file) => getExtension(file.name).toUpperCase()).filter(Boolean).join(" + "),
+		duration: duration, channels: buffer ? buffer.numberOfChannels : null, format: files.map((file) => getExtension(file.name).toUpperCase()).filter(Boolean).join("/"),
 		size: sizes.length > 0 ? sizes.reduce((total, size) => total + size, 0) : null
 	};
 }

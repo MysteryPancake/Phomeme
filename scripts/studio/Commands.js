@@ -33,8 +33,8 @@ export const COMMANDS = [
 	{ id: "loop", group: "Playback", label: "Loop on or off", name: "Loop", keys: ["L"], where: "open", once: true, hasButton: true, run: (studio) => studio.playback.toggleLoop(), isChecked: (studio) => studio.view.isLooping },
 	{ id: "metronome", group: "Playback", label: "Metronome on or off", name: "Metronome", keys: ["Ctrl+M"], once: true, hasButton: true, run: (studio) => studio.playback.toggleMetronome(), isChecked: (studio) => studio.metronome.isOn },
 
-	{ id: "undo", group: "Editing", label: "Undo", keys: ["Ctrl+Z"], where: "open", dragging: "wait", run: (studio) => studio.editing.undo(), canRun: (studio) => studio.project.undoStack.length > 0 },
-	{ id: "redo", group: "Editing", label: "Redo", keys: ["Ctrl+Y", "Ctrl+Shift+Z"], where: "open", dragging: "wait", run: (studio) => studio.editing.redo(), canRun: (studio) => studio.project.redoStack.length > 0 },
+	{ id: "undo", group: "Editing", label: "Undo", keys: ["Ctrl+Z"], where: "anywhere", dragging: "wait", run: (studio) => studio.editing.undo(), canRun: (studio) => studio.project.undoStack.length + studio.fileHistory.undoStack.length > 0 },
+	{ id: "redo", group: "Editing", label: "Redo", keys: ["Ctrl+Y", "Ctrl+Shift+Z"], where: "anywhere", dragging: "wait", run: (studio) => studio.editing.redo(), canRun: (studio) => studio.project.redoStack.length + studio.fileHistory.redoStack.length > 0 },
 	{ id: "cut", group: "Editing", label: "Cut", keys: ["Ctrl+X"], dragging: "edit", run: (studio) => studio.editing.cut(), canRun: (studio) => studio.copyable.length > 0 },
 	{ id: "copy", group: "Editing", label: "Copy", keys: ["Ctrl+C"], where: "open", run: (studio) => studio.editing.copy(), canRun: (studio) => studio.copyable.length > 0 },
 	{ id: "paste", group: "Editing", label: "Paste at playhead", keys: ["Ctrl+V"], dragging: "edit", run: (studio) => studio.editing.paste(), canRun: (studio) => studio.editing.copied.clips.length > 0 },

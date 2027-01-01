@@ -97,6 +97,7 @@ export class Saving {
 				return;
 			}
 			const { state, files: saved } = await readProjectFile(file);
+			await this.forgetHandle(handle);
 			this.studio.tabs.finishEditing();
 			const { files, different, isChanged } = this.addSessionFiles(state, saved);
 			const tab = createTab(state, file.name.replace(/\.phomeme$/, ""), handle);
@@ -120,6 +121,15 @@ export class Saving {
 			if (missing > 0) this.studio.missing.window.show(`${tab.name} uses ${missing === 1 ? "a file which isn't" : `${missing} files which aren't`} loaded. Locate one, or choose a folder to look for them all.`);
 		} catch (error) {
 			this.studio.setStatus(`Couldn't open ${file.name}: ${error.message}`, true);
+		}
+	}
+
+	// If undo brings back a deleted session, it can't save to a file which was opened again
+	async forgetHandle(handle) {
+		for (const tab of this.studio.fileHistory.getDeletedSessions()) {
+			if (!handle || !tab.handle || !await tab.handle.isSameEntry(handle)) continue;
+			tab.handle = null;
+			tab.session.saved = null;
 		}
 	}
 
