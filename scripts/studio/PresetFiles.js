@@ -55,7 +55,11 @@ export class PresetFiles {
 			folder = { id: library.createId("folder"), name: preset.name, author: preset.author, description: preset.description, url: preset.url, order: getNextOrder(), isOpen: true };
 			library.folders.push(folder);
 		}
-		return { folder: folder, files: recordings.flatMap((recording) => this.addRecording(folder, recording)) };
+		const byPath = new Map(); // The first listed file with each path, as there can be thousands to look for
+		for (const file of library.listed) {
+			if (!byPath.has(file.path)) byPath.set(file.path, file);
+		}
+		return { folder: folder, files: recordings.flatMap((recording) => this.addRecording(folder, recording, byPath)) };
 	}
 
 	async download(folder, files) {
@@ -67,18 +71,18 @@ export class PresetFiles {
 	}
 
 	// Lists one recording's files and groups them, unless the user already has them. Returns the ones to download
-	addRecording(folder, recording) {
+	addRecording(folder, recording, byPath) {
 		const library = this.library;
-		const find = (path) => library.listed.find((file) => file.path === path);
-		const audio = recording.audio && find(recording.audio);
+		const audio = recording.audio && byPath.get(recording.audio);
 		// It could already have another transcript or video, from a session or chosen by the user
 		const grouped = audio ? library.getGroupFiles(audio.id) : {};
 		const kinds = KINDS.filter((kind) => recording[kind] && (!grouped[kind] || library.get(grouped[kind]).path === recording[kind]));
 		const added = [];
 		const files = kinds.map((kind) => {
-			let file = find(recording[kind]);
+			let file = byPath.get(recording[kind]);
 			if (!file) {
 				file = this.studio.files.add(library.add(kind, recording[kind], { status: "waiting", title: kinds.length === 1 ? recording.name : null }));
+				byPath.set(file.path, file);
 				added.push(file);
 			}
 			if (file.folder === null) file.folder = folder.id;

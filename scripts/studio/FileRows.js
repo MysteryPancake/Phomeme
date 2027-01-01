@@ -26,19 +26,18 @@ function describeStatus({ status, progress, kind }) {
 	return { waiting: "Waiting", downloading: progress === null ? "Downloading" : `${Math.floor(progress * 100)}%`, missing: "Missing", failed: "Failed" }[status] || describeContents({ [kind]: true });
 }
 
-function getDetails({ kind, problem, status, buffer }) {
+function getDetails({ kind, problem, status, channels }) {
 	if (problem) return `Problem: ${problem}`;
 	if (status === "missing") return "The file is missing";
-	if (kind !== "audio" || !buffer) return null;
-	return describeChannels(buffer.numberOfChannels);
+	return channels ? describeChannels(channels) : null;
 }
 
 // For the columns. The number of channels isn't known until the audio is decoded, and only audio keeps its original file
 function getProperties(files) {
-	const [{ duration, buffer }] = files;
+	const [{ duration, channels = null }] = files;
 	const sizes = files.filter((file) => file.blob).map((file) => file.blob.size);
 	return {
-		duration: duration, channels: buffer ? buffer.numberOfChannels : null, format: files.map((file) => getExtension(file.name).toUpperCase()).filter(Boolean).join("/"),
+		duration: duration, channels: channels, format: files.map((file) => getExtension(file.name).toUpperCase()).filter(Boolean).join("/"),
 		size: sizes.length > 0 ? sizes.reduce((total, size) => total + size, 0) : null
 	};
 }

@@ -6,6 +6,7 @@ import { ClipPanel } from "./ClipPanel.js";
 import { findById, findGap, getEnd, getRangeClips, linkedIds } from "./Clips.js";
 import { COMMANDS, getCommand, isAvailable } from "./Commands.js";
 import { confirmWithEnter, releaseFocus, releaseFocusAfterMouse } from "./Controls.js";
+import { DecodedAudio } from "./DecodedAudio.js";
 import { Docking } from "./Docking.js";
 import { Dropping } from "./Dropping.js";
 import { Engine, MASTER } from "./Engine.js";
@@ -94,6 +95,7 @@ class Studio {
 		this.videoPanel = new VideoPanel(this, getElement("videoPanel"));
 		this.grid = new GridOptions(this);
 		this.files = new Files(this);
+		this.decoded = new DecodedAudio(this);
 		this.fileGroups = new FileGroups(this);
 		this.fileHistory = new FileHistory(this);
 		this.timing = new Timing(this);
@@ -176,6 +178,7 @@ class Studio {
 		if (this.view.blankRow < state.tracks.length) this.view.blankRow = null;
 		this.headers.update(this.view.blankRow === null ? this.view.activeTrack : null);
 		this.files.addUsed();
+		this.decoded.update();
 		this.files.list.update();
 		this.clipPanel.update();
 		this.mixing.panel.update();

@@ -157,16 +157,6 @@ export class Mixing {
 		return { ...source, duration: source.duration ?? getTiersEnd(file.tiers) };
 	}
 
-	// Decodes what the sentences on screen use, which can't be heard until then
-	async loadUsed() {
-		const { groups, clips } = this.project.state;
-		const used = new Set(clips.filter((clip) => clip.sentence).map((clip) => findById(groups, clip.group).files.audio));
-		for (const id of used) {
-			const file = this.library.get(id);
-			if (file && !file.buffer && file.status === "ready") await this.studio.files.prepare(file);
-		}
-	}
-
 	/* Editing */
 
 	// Tries an edit from Sentences.js, which returns whether there's anything left to hear. If not, nothing changes
@@ -198,7 +188,6 @@ export class Mixing {
 		const isPossible = this.try((state) => this.join(state, ids) && edit(state, sentence.id, this.getVoices(sources)));
 		if (isPossible) this.describe(sentence.id);
 		else this.studio.setStatus(this.explain(sources), true);
-		this.loadUsed(); // This can take a while, and nothing has to wait for it
 		return isPossible;
 	}
 
@@ -243,7 +232,6 @@ export class Mixing {
 		this.select(id);
 		if (isFirst) this.view.keepShowingAll();
 		this.describe(id);
-		this.loadUsed();
 	}
 
 	// What changeText would replace: everything from the first selected word to the last

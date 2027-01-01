@@ -4,7 +4,7 @@ Phomeme is a sentence mixing tool. It takes a voice recording with a phoneme-tim
 
 This file describes what the code does today. Read `docs/design.md` for where the project is heading before adding features or making design decisions. `docs/todo.md` lists everything still to do: put unfinished work there instead of in the other docs.
 
-These notes are for AI tools. `README.md` is for people: don't edit it unless asked. Keep this file up to date when the structure or behaviour described here changes.
+These notes are for AI tools. `README.md` is for people: don't edit it unless asked. The exception is its credits: whenever you use something from elsewhere, such as a library, data or a method, add it there. Keep this file up to date when the structure or behaviour described here changes.
 
 ## Three pages
 `index.html` is the new editor, called the studio in the code, and is the main page. It is replacing the other two, which were renamed from `index.html` and `editor.html`. `index.html` can make sentences from typed text. `old-mixer.html` is still the only one which can mix from a timed transcript, so keep it working.
@@ -23,8 +23,8 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 - Transcript timing and text are shared across all uses of the file. Edit it in single view. Any clip with a transcript is a sentence: it's titled with its words, and double clicking the title edits them. Double clicking the title of any other clip opens its recording. Double clicking a label selects its time range, and in single view also lets its text be changed. Timing.js updates open file tabs and marks affected sessions unsaved. Version 0 needs no compatibility code for earlier session formats
 - `scripts/studio/WavReader.js`: reads WAV chunks and Microsoft ADPCM. WAVs from Source engine games have a FacePoser transcript inside (`VDAT`), which importing lists beside the audio. See "FacePoser" in `docs/studio.md`
 - `scripts/mixing/` and `data/mixing/`: chooses recordings for typed sentences, for `index.html`. `scripts/studio/Sentences.js`, `Mixing.js`, `SentenceWindow.js`, `SentencePanel.js` and `AlternativeList.js` use it. Sentences stay editable forever, see "Sentences" in `docs/studio.md`
-- `scripts/studio/VideoPanel.js`: the optional Video panel follows the playhead. Video stays muted because the audio engine plays sound separately
-- `scripts/lib/`: vendored libraries, don't edit. `midi.js` and `tonal.js` aren't loaded by any page. The studio's MP3 export worker loads `lamejs.js`
+- `scripts/studio/VideoPanel.js`: the optional Video panel follows the playhead. `FrameCache.js` and `VideoReader.js` decode its pictures before they're needed, and a video element plays anything they can't read. Video stays muted because the audio engine plays sound separately
+- `scripts/lib/`: vendored libraries, don't edit. `midi.js` and `tonal.js` aren't loaded by any page. The studio's MP3 export worker loads `lamejs.js`, and `VideoReader.js` loads `mediabunny.js`. Keep its licence beside it
 - `styles/theme.css`: the look of the new pages, shared by `index.html` and the test pages
 - `scripts/audio/Resample.js`: interpolation and sample rate conversion shared by the studio audio exporter and PSOLA
 - `scripts/psola/`: pitch, stretch and formant shifting library, not used by any of the pages yet. Read `docs/psola.md` before changing it
@@ -34,6 +34,7 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 - `tools/adobe/`: ExtendScript (ES3) run inside After Effects. `convert-audition.jsx` is also a download on `old-mixer.html`
 - `tests/psola/`: test page for the PSOLA library, with automatic checks
 - `tests/studio/`: automatic checks for the new editor
+- `tests/video/`: measures how often the Video panel shows the right picture during fast cuts, with and without decoding ahead
 - `tests/guesser/`: measures how often words missing from the dictionary are guessed correctly. Run `python tools/train-guesser.py --hide 20 tests/tmpref` first
 - `tools/train-guesser.py`: makes `data/mixing/spelling.txt`, which is 2 MB. Don't read it whole
 - `tests/formats/`: example alignment files. Read `docs/test-files.md` before relying on them

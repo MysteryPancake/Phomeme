@@ -1,4 +1,4 @@
-// The volume and panning controls, shared by tracks and clips. Laid out like Adobe Audition's: each is a letter, a knob and a number.
+// The volume and panning controls, shared by tracks and clips. Each is a knob and a number, and its tooltip says which it is.
 // Drag the knob or the number up or down to change it. Double click the knob to reset it, or click the number to type
 import { LOUDEST, SILENT } from "./Clips.js";
 import { getDragSpeed, isCtrl, isFine } from "./Controls.js";
@@ -51,7 +51,7 @@ export function findControl(target) {
 }
 
 class Knob {
-	// Options are { label, letter, low, high, perPixel, step, fineStep, wheelStep, format(value), parse(text), apply(state, value) }.
+	// Options are { label, low, high, perPixel, step, fineStep, wheelStep, format(value), parse(text), apply(state, value) }.
 	// They all start at 0, which points up. parse returns null if it doesn't understand
 	constructor(project, options) {
 		this.project = project;
@@ -61,10 +61,6 @@ class Knob {
 
 		this.element = document.createElement("div");
 		this.element.className = `control ${this.label.toLowerCase()}`;
-		const letter = document.createElement("span");
-		letter.className = "letter";
-		letter.textContent = this.letter;
-		letter.setAttribute("aria-hidden", "true");
 
 		this.knob = document.createElement("div");
 		this.knob.className = "knob";
@@ -82,7 +78,7 @@ class Knob {
 		this.number.spellcheck = false;
 		this.number.setAttribute("aria-label", this.label);
 
-		this.element.append(letter, this.knob, this.number);
+		this.element.append(this.knob, this.number);
 		controls.set(this.element, this);
 		this.addListeners();
 		this.addTyping();
@@ -229,11 +225,11 @@ class Knob {
 export class MixControls {
 	constructor(project, change) {
 		this.volume = new Knob(project, {
-			label: "Volume", letter: "V", low: SILENT, high: LOUDEST, perPixel: 0.25, step: 0.5, fineStep: 0.1, wheelStep: 1,
+			label: "Volume", low: SILENT, high: LOUDEST, perPixel: 0.25, step: 0.5, fineStep: 0.1, wheelStep: 1,
 			format: formatVolume, parse: parseVolume, apply: (state, value) => change(state, "volume", value)
 		});
 		this.pan = new Knob(project, {
-			label: "Panning", letter: "P", low: -100, high: 100, perPixel: 1.25, step: 1, fineStep: 1, wheelStep: 10,
+			label: "Panning", low: -100, high: 100, perPixel: 1.25, step: 1, fineStep: 1, wheelStep: 10,
 			format: formatPan, parse: parsePan, apply: (state, value) => change(state, "pan", value)
 		});
 		this.element = document.createElement("div");

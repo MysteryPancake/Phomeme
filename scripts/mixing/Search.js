@@ -7,8 +7,8 @@
 // cuts: the same for every time it stops following on from the one before in the same recording
 // similar: for using a phoneme which only sounds similar
 //
-// Every cost is multiplied by its setting. To add one for each unit, such as pitch, add it to getCosts. To add one for each cut, such as
-// a jump in pitch, change getCut
+// Every cost is multiplied by its setting. To add one for each unit, such as pitch, add it to measure and getCosts. To add one for each cut, such as
+// a jump in pitch, change getCut and addPiece, which relies on knowing the most a cut can cost
 
 import { isJoined, PAUSE } from "./Corpus.js";
 
@@ -20,6 +20,7 @@ const SIMILAR_COST = 4; // Compared with a cut
 const MISSING_COST = 20; // So a pronunciation which can be said is always better than one which can't
 const LONGEST_MATCH = 32; // Longer runs hardly change the cost
 const SHORTEST = 0.005; // Seconds
+const MOST_MEASURED = 2e6; // How many units to remember the fit of, at 10 bytes each
 const REUSE_COST = 0.5; // For each phoneme an earlier alternative already used, so they aren't all nearly the same
 const ENOUGH = 5; // How many alternatives to find before stopping early, if it's taking too long
 const TRIES = 3; // How many searches to do for each alternative wanted, as some give the same answer
@@ -70,18 +71,44 @@ function countMatches(wanted, sequence, place, step) {
 	return total;
 }
 
-function getCosts(unit, { settings, context, length, similarity }) {
-	const { sequence, phone } = unit.recording;
-	const { before, after } = context[phone.length > 0 ? "phone" : "word"];
-	const ratio = Math.max(SHORTEST, unit.end - unit.start) / length;
-	return settings.before / 100 / (1 + countMatches(before, sequence, unit.first, -1)) +
-		settings.after / 100 / (1 + countMatches(after, sequence, unit.last, 1)) +
-		settings.duration / 100 * Math.abs(Math.log2(ratio)) +
+// How well each unit fits, before any settings. The lists are in the same order as the units
+function measure(units, context, length) {
+	const [before, after, duration] = [new Uint8Array(units.length), new Uint8Array(units.length), new Float64Array(units.length)];
+	units.forEach((unit, i) => {
+		const { sequence, phone } = unit.recording;
+		const wanted = context[phone.length > 0 ? "phone" : "word"];
+		before[i] = countMatches(wanted.before, sequence, unit.first, -1);
+		after[i] = countMatches(wanted.after, sequence, unit.last, 1);
+		duration[i] = Math.abs(Math.log2(Math.max(SHORTEST, unit.end - unit.start) / length));
+	});
+	return { before, after, duration };
+}
+
+// This is most of the work, and none of it changes while a weight is being dragged, so it's kept for each corpus
+const measured = new WeakMap();
+
+function getMeasured(corpus, type, key, units, context, length) {
+	if (!measured.has(corpus)) measured.set(corpus, { results: new Map(), total: 0 });
+	const kept = measured.get(corpus);
+	const sides = [context.phone, context.word].flatMap(({ before, after }) => [before, after]);
+	const name = [type, key, length, ...sides.map((side) => side.slice(0, LONGEST_MATCH).join(" "))].join("|");
+	if (!kept.results.has(name)) {
+		if (kept.total > MOST_MEASURED) Object.assign(kept, { results: new Map(), total: 0 });
+		kept.results.set(name, measure(units, context, length));
+		kept.total += units.length;
+	}
+	return kept.results.get(name);
+}
+
+function getCosts({ before, after, duration }, i, settings, similarity) {
+	return settings.before / 100 / (1 + before[i]) +
+		settings.after / 100 / (1 + after[i]) +
+		settings.duration / 100 * duration[i] +
 		similarity * SIMILAR_COST;
 }
 
-function getCut(before, after, settings) {
-	return isJoined(before, after) ? 0 : settings.cuts / 100;
+function getCut(settings) {
+	return settings.cuts / 100;
 }
 
 // Everything which could be used for a piece, as { unit, cost }
@@ -91,12 +118,19 @@ function getCandidates(corpus, piece, settings, context) {
 	const keys = [[key, 0]];
 	if (type === "phone" && (exact.length === 0 || settings.usesSimilar)) keys.push(...corpus.symbols.getSubstitutes(key));
 	const length = corpus.getLength(type, key) ?? corpus.getLength(type, (keys.find(([other]) => corpus.find(type, other).length > 0) || [key])[0]);
-	return keys.flatMap(([other, similarity]) => corpus.find(type, other).map((unit) => ({ unit: unit, cost: getCosts(unit, { settings, context, length, similarity }) })));
+	return keys.flatMap(([other, similarity]) => {
+		const units = corpus.find(type, other);
+		if (units.length === 0) return [];
+		const fits = getMeasured(corpus, type, other, units, context, length);
+		return units.map((unit, i) => ({ unit: unit, cost: getCosts(fits, i, settings, similarity) }));
+	});
 }
 
 // The ends of the cheapest ways to say everything so far, as { unit, total, back, piece }. This adds one more piece to them.
-// Only the cheapest matters for a cut, and only one unit can be carried on from, so there's no need to compare every pair
-function addPiece(front, piece, candidates, settings, uses) {
+// Only the cheapest matters for a cut, and only one unit can be carried on from, so there's no need to compare every pair.
+// Cutting from the cheapest is always better than carrying on from anything which costs more than it by over a whole cut, so those are left
+// out. "highestCut" is the most any cut can cost
+function addPiece(front, piece, candidates, settings, uses, highestCut) {
 	let best = front[0];
 	const ends = new Map();
 	for (const end of front) {
@@ -109,14 +143,20 @@ function addPiece(front, piece, candidates, settings, uses) {
 	}
 	const isStart = best.back === null;
 	if (candidates.length === 0) return [{ unit: null, total: best.total + (piece.isHeld ? 0 : MISSING_COST), back: best, piece: piece }];
-	return candidates.map((candidate) => {
+	const cut = best.total + (isStart ? 0 : getCut(settings));
+	const added = [];
+	let lowest = Infinity;
+	for (const candidate of candidates) {
 		const { unit } = candidate;
 		const cost = candidate.cost + getReuse(unit, uses);
 		const joined = ends.get(unit.recording)?.get(unit.first - 1);
-		const cut = best.total + (isStart ? 0 : getCut(null, unit, settings));
 		const isCarriedOn = joined && joined.total <= cut;
-		return { unit: unit, total: cost + (isCarriedOn ? joined.total : cut), back: isCarriedOn ? joined : best, piece: piece };
-	});
+		const total = cost + (isCarriedOn ? joined.total : cut);
+		if (total > lowest + highestCut) continue;
+		lowest = Math.min(lowest, total);
+		added.push({ unit: unit, total: total, back: isCarriedOn ? joined : best, piece: piece });
+	}
+	return added.filter(({ total }) => total <= lowest + highestCut); // The first ones were added before the cheapest was known
 }
 
 // What getting the same sounds again costs, as "uses" has how many times each place in a recording was used
@@ -153,8 +193,9 @@ function* getChoices(corpus, words, usesBoth = false) {
 
 function* search(choices, uses = null) {
 	let front = [{ unit: null, total: 0, back: null, piece: null }];
+	const highestCut = choices.flat(2).reduce((highest, { settings }) => Math.max(highest, getCut(settings)), 0);
 	for (const ways of choices) {
-		const ends = ways.map((way) => way.reduce((front, { piece, candidates, settings }) => addPiece(front, piece, candidates, settings, uses), front));
+		const ends = ways.map((way) => way.reduce((front, { piece, candidates, settings }) => addPiece(front, piece, candidates, settings, uses, highestCut), front));
 		if (ends.length > 0) front = ends.flat();
 		yield;
 	}

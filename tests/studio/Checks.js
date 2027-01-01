@@ -13,6 +13,7 @@ import { confirmWithEnter } from "../../scripts/studio/Controls.js";
 import { createNameBox } from "../../scripts/studio/Page.js";
 import { FileGroups } from "../../scripts/studio/FileGroups.js";
 import { FileHistory } from "../../scripts/studio/FileHistory.js";
+import { DecodedAudio } from "../../scripts/studio/DecodedAudio.js";
 import { Files } from "../../scripts/studio/Files.js";
 import { Library } from "../../scripts/studio/Library.js";
 import { GrowingPeaks, Peaks } from "../../scripts/studio/Peaks.js";
@@ -26,8 +27,10 @@ import { createSound, getBeats, Metronome, SOUNDS } from "../../scripts/studio/M
 import { MixControls, parsePan, parseVolume } from "../../scripts/studio/MixControls.js";
 import { RecordingSettings } from "../../scripts/studio/RecordingSettings.js";
 import { createTranscript, findFirstLabel, findRecording, readEmbedded, readTranscript } from "../../scripts/studio/Transcripts.js";
+import { FrameCache } from "../../scripts/studio/FrameCache.js";
 import { isVideo, readVideo } from "../../scripts/studio/Video.js";
-import { getPicture, isBuffering } from "../../scripts/studio/VideoPanel.js";
+import { getPicture, getPictures, isBuffering, VideoPanel } from "../../scripts/studio/VideoPanel.js";
+import { VideoReader } from "../../scripts/studio/VideoReader.js";
 import { TimelineInput } from "../../scripts/studio/TimelineInput.js";
 import { ClipEditing } from "../../scripts/studio/ClipEditing.js";
 import { Downloads } from "../../scripts/studio/Downloads.js";
@@ -1919,6 +1922,68 @@ function createFileStudio() {
 	return { studio, library, tiers, list, audio, words, spare, handle, first, second, project, tabs, files, groups, downloads, presets, history, editing, describe };
 }
 
+async function waitUntil(isReady) {
+	for (let i = 0; i < 200 && !isReady(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+async function checkDecodedAudio() {
+	const library = new Library(null);
+	const create = () => new AudioBuffer({ length: RATE, sampleRate: RATE });
+	const size = RATE * 4; // Bytes in each
+	const list = Array.from({ length: 6 }, (_, i) => Object.assign(library.add("audio", `${i}.wav`, { duration: 1, blob: new Blob(["sound"]) }), { isListed: true }));
+	const createSessionWith = (files) => {
+		const state = createState();
+		files.forEach((file, i) => placeSources(state, [library.getSource(file)], 0, i));
+		return createSession(state);
+	};
+	const [shown, other] = [{ session: createSessionWith(list.slice(0, 5)) }, { session: createSessionWith([list[5]]) }];
+	const project = new Project(shown.session);
+	let [running, most] = [0, 0];
+	const studio = { library, project, tabs: { open: [shown, other] }, files: { prepare: async (file) => {
+		most = Math.max(most, ++running);
+		file.decoding = Promise.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		file.decoding = null;
+		running--;
+		if (file === list[1]) file.status = "failed";
+		else library.fill(file, file.path, file.blob, create());
+	} } };
+	const decoded = new DecodedAudio(studio, size * 2, 0);
+	const names = () => list.filter((file) => file.buffer).map((file) => file.name[0]).join("");
+	project.begin();
+	decoded.update();
+	const wasWaiting = running === 0;
+	project.commit();
+	decoded.update();
+	await waitUntil(() => running === 0 && list[4].buffer);
+	check("Everything on screen is decoded, a few at a time", wasWaiting && names() === "0234" && most > 1 && most <= 3, `${names()}, ${most} at once`);
+
+	clearTimeout(decoded.timer);
+	decoded.trim();
+	check("Open tabs keep their audio, however much there is", names() === "0234", names());
+	project.change((state) => { state.clips = state.clips.slice(0, 1); });
+	library.fill(list[5], list[5].path, list[5].blob, create());
+	list[2].isUnsaved = true;
+	decoded.touch(list[4]);
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	decoded.touch(list[3]);
+	decoded.limit = size * 4;
+	decoded.trim();
+	const wasOldest = names() === "0235";
+	decoded.limit = size;
+	decoded.keepTime = 60000;
+	decoded.trim();
+	const wasRecent = names() === "0235";
+	decoded.keepTime = 0;
+	decoded.trim();
+	check("Unused audio is forgotten if there's too much, oldest first", wasOldest && wasRecent && names() === "025" && list[3].channels === 1 && !library.isMissing(list[3].id), names());
+	project.undo();
+	decoded.update();
+	await waitUntil(() => running === 0 && list[3].buffer && list[4].buffer);
+	check("Undo decodes it again", names() === "02345", names());
+	clearTimeout(decoded.timer);
+}
+
 async function checkFileHistory() {
 	const { studio, library, list, audio, words, spare, handle, first, second, project, files, groups, history, editing, describe } = createFileStudio();
 	const move = (by) => project.change((state) => moveClips(state, idsOf(state.clips), by, 0));
@@ -2103,6 +2168,108 @@ async function checkMoreHistory() {
 }
 
 // Records a moment of a changing canvas, as browsers have no other way to make a video
+// Each frame of shades.mp4 is a slightly lighter grey, 10 a second, with a whole picture every second. Some are decoded out of order
+async function checkDecodingAhead() {
+	const blob = await (await fetch("shades.mp4")).blob();
+	const canDecode = "VideoDecoder" in window;
+	const openVideo = (source) => VideoReader.open(source, new AbortController().signal);
+	if (canDecode) {
+		const reader = await openVideo(blob);
+		const groups = [];
+		while (!groups.length || !groups[groups.length - 1].isLast) groups.push(await reader.loadGroup(groups.length ? groups[groups.length - 1].end / 1e6 : 0));
+		const times = groups.flatMap((group) => group.times);
+		check("Reads when every picture in a video is shown, in order", times.length === 40 && times.every((time, i) => Math.abs(time - i * 1e5) < 1000) && Math.abs(groups[3].end - 4e6) < 1000, times.length);
+		check("Reads which pictures need each other, and are decoded out of order", groups.length === 4 && groups.every(({ times, packets }) => times.length === 10 && packets.length === 10) && groups[0].packets.some(({ time }, i) => time !== groups[0].times[i]));
+		const find = (time) => reader.findGroup(time).times[reader.findGroup(time).find(time)];
+		check("Finds the picture on screen at a time", [[0, 0], [0.05, 0], [0.1, 1], [3.99, 39], [9, 39]].every(([time, frame]) => find(time) === times[frame]));
+		const isRefused = (source) => openVideo(source).then(() => false, () => true);
+		const bytes = new Uint8Array(await blob.arrayBuffer());
+		check("Refuses files which aren't videos, or are cut short", await isRefused(new Blob(["no"])) && await isRefused(new Blob([new Uint8Array(100)])) && await isRefused(new Blob([bytes.slice(0, 200)])));
+		check("Reads links from sites which can't send part of a file", (await openVideo(new URL("shades.mp4", location.href).href)).width === 320);
+	}
+
+	const files = new Map(["a", "b"].map((id) => [id, { id: id, kind: "video", status: "ready", blob: blob, duration: 4 }]));
+	const library = { get: (id) => files.get(id) };
+	const clip = (track, start, offset, duration, reversed = false, group = "a") => ({ id: `${track} ${start}`, track, start, offset, duration, reversed, group });
+	const state = { tracks: [{ id: 1 }, { id: 2 }], groups: ["a", "b"].map((id) => ({ id: id, files: { video: id } })), clips: [clip(2, 0, 0, 3), clip(1, 1, 3, 1, true, "b")] };
+	const list = (from, to) => getPictures(state, library, from, to).map(({ file, from, to }) => [file.id, ...[from, to].map((time) => Math.round(time * 100) / 100)].join(" ")).join();
+	check("Lists the pictures which are coming up, across cuts and backwards", list(0.5, 2.5) === "a 0.5 1,b 4 3,a 2 2.5", list(0.5, 2.5));
+	check("Lists no pictures where there are none", list(3, 5) === "");
+	state.clips = [clip(1, 0, 3, 2)];
+	check("Stops listing pictures where a video ends", getPictures(state, library, 0, 2).length === 1 && getPictures(state, library, 1.5, 2).length === 0);
+
+	if (!canDecode) return;
+	const getShade = (image) => {
+		const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+		context.drawImage(image, 0, 0);
+		return context.getImageData(image.width / 2, image.height / 2, 1, 1).data[0];
+	};
+	// Each is 5.8 lighter than the last, and compressing them made most about 3 darker
+	const isFrame = (image, frame) => Boolean(image) && Math.round((getShade(image) + 2.5) / (5 * 255 / 219)) === frame;
+	const load = async (cache, source) => {
+		const video = cache.open(source);
+		await waitUntil(() => video.status !== "loading");
+		return video;
+	};
+	let ready = 0;
+	const frameBytes = 160 * 90 * 4;
+	const cache = new FrameCache({ onVideo: () => {}, onPicture: () => ready++, limit: frameBytes * 12 });
+	cache.setSize(160, 90);
+	const video = await load(cache, blob);
+	for (const time of [0, 1, 2, 3]) await video.reader.loadGroup(time);
+	const getFrame = (frame) => cache.findFrame(video, frame / 10);
+	const getImage = (frame) => cache.get(getFrame(frame));
+	const want = (frames) => cache.want(frames.map(getFrame));
+	want([35, 12, 11, 3]);
+	await waitUntil(() => [35, 12, 11, 3].every(getImage));
+	check("Decodes the right pictures from anywhere, and shrinks them", [35, 12, 11, 3].every((frame) => isFrame(getImage(frame), frame)) && getImage(3).width === 160 && getImage(10) === null && ready > 0);
+	want([3, 20, 21, 22]);
+	await waitUntil(() => [3, 20, 21, 22].every(getImage));
+	check("Forgets the pictures which were used longest ago", cache.bytes <= frameBytes * 12 && !getImage(35) && [3, 20, 21, 22].every(getImage), cache.bytes / frameBytes);
+	check("Doesn't ask for more pictures than it can keep", want([1, 1, ...Array.from({ length: 20 }, (_, i) => i + 2)]) === 10);
+	await waitUntil(() => cache.workers.every(({ isBusy }) => !isBusy));
+	for (const { decoder } of cache.workers) if (decoder) decoder.close();
+	want([38]);
+	await waitUntil(() => getImage(38));
+	check("Carries on if the browser takes its decoders away", isFrame(getImage(38), 38) && video.status === "ready");
+	check("Videos it can't read are left to the video element", (await load(cache, new Blob(["no"]))).status === "failed");
+	cache.close();
+	check("Closing it frees everything", cache.bytes === 0 && cache.pictures.size === 0);
+
+	const element = document.createElement("div");
+	element.style.cssText = "position: fixed; width: 320px; height: 180px; visibility: hidden";
+	element.innerHTML = `<video></video><canvas hidden></canvas><span></span><i class="loading" hidden></i>`;
+	document.body.append(element);
+	state.clips = [clip(1, 0, 0, 1), clip(1, 1, 3, 1, true, "b"), clip(1, 3, 0, 1, false, "c")];
+	state.groups.push({ id: "c", files: { video: "c" } });
+	files.set("c", { id: "c", kind: "video", status: "ready", blob: new Blob(["no"]), duration: null });
+	const studio = { project: { state: state }, library: library, view: { playhead: 0.35 }, engine: { playing: null } };
+	const panel = new VideoPanel(studio, element);
+	const show = async (time, frame) => {
+		studio.view.playhead = time;
+		panel.update();
+		await waitUntil(() => panel.shown && Math.round(panel.shown.time / 1e5) === frame && !panel.isWaiting);
+		return isFrame(panel.canvas, frame) && !panel.canvas.hidden && panel.video.hidden;
+	};
+	check("The Video panel shows the exact picture, forwards and backwards", await show(0.35, 3) && await show(1.25, 37) && await show(0.95, 9));
+	studio.engine.playing = { part: { start: 0, end: 0.5, repeats: true } };
+	studio.view.playhead = 0.45;
+	panel.update();
+	check("It decodes the start of a loop before getting there", panel.cache.wanted.some(({ time }) => time === 0));
+	studio.engine.playing = null;
+	studio.view.playhead = 2.5;
+	panel.update();
+	check("It shows nothing in a gap", panel.canvas.hidden && panel.video.hidden && element.querySelector("span").textContent === "No video at the playhead");
+	studio.view.playhead = 3.1;
+	panel.update();
+	await waitUntil(() => !panel.video.hidden);
+	check("It uses the video element for anything it can't read", panel.canvas.hidden && panel.source === files.get("c").blob);
+	element.style.display = "none";
+	await waitUntil(() => panel.cache === null);
+	check("Hiding it frees everything", panel.cache === null && panel.source === null);
+	element.remove();
+}
+
 async function createVideo() {
 	const canvas = Object.assign(document.createElement("canvas"), { width: 32, height: 32 });
 	const context = canvas.getContext("2d");
@@ -2139,6 +2306,14 @@ async function checkVideos() {
 	check("A video can be added to files which are already grouped", library.getGroupProblem([audio, video]) === null && library.getGroupProblem([audio, words]) !== null);
 	const group = library.group([video, audio]);
 	check("Adding a file keeps the others grouped", library.groups.length === 1 && Object.keys(group.files).join() === "audio,transcript,video" && group.name === "Voice");
+	const isIndexed = () => [...library.files.keys()].every((id) => library.getGroup(id) === (library.groups.find(({ files }) => Object.values(files).includes(id)) || null));
+	const wasIndexed = isIndexed();
+	const extra = [library.addTranscript("Other.json", tiers), library.addVideo("Other.mp4", null, 12)];
+	library.group(extra);
+	const wasExtraIndexed = isIndexed() && library.getGroup(extra[0].id) !== null;
+	library.remove(extra[1].id);
+	check("Files know which group they're in after it changes", wasIndexed && wasExtraIndexed && isIndexed() && library.getGroup(extra[0].id) === null && library.groups.length === 1);
+	library.remove(extra[0].id);
 	check("Only one video can be grouped", library.getGroupProblem([audio, library.addVideo("b.mp4", null, 1)]) !== null);
 	const [row] = getFileRows(library, new Map(), []).flatMap(({ rows }) => rows);
 	check("The Files panel says which recordings have a video", row.contents === "Transcript + audio + video" && row.format === "WAV/JSON/MP4", `${row.contents}, ${row.format}`);
@@ -2349,8 +2524,10 @@ function checkTimelineLinks() {
 checkEditing();
 checkFileGroups();
 await checkFileHistory();
+await checkDecodedAudio();
 await checkMoreHistory();
 await checkVideos();
+await checkDecodingAhead();
 checkColumns();
 checkTimelineLinks();
 

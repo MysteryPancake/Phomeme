@@ -1,0 +1,43 @@
+header label:not(.button) {
+	align-items: center;
+	display: inline-flex;
+	gap: 6px;
+	margin-right: 8px;
+}
+
+main {
+	flex: none;
+	flex-wrap: wrap;
+	gap: 14px;
+	padding: 14px;
+}
+
+.screen {
+	background-color: #000;
+	height: 240px;
+	margin-top: 8px;
+	width: 426px;
+}
+
+.screen video, .screen canvas {
+	display: block;
+	height: 100%;
+	object-fit: contain;
+	width: 100%;
+}
+
+#message {
+	color: var(--dim);
+	padding: 0 14px 14px;
+}
+
+table {
+	border-collapse: collapse;
+	font-variant-numeric: tabular-nums;
+	margin: 0 14px;
+}
+
+th, td {
+	padding: 6px 14px 6px 0;
+	text-align: left;
+}

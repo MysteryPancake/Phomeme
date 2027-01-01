@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<title>Video cuts test</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<link rel="stylesheet" href="../../styles/theme.css">
+		<link rel="stylesheet" href="style.css">
+		<script type="module" src="VideoPage.js"></script>
+	</head>
+	<body>
+		<header>
+			<h1>Video cuts test</h1>
+			<div class="group">
+				<label>Videos <select id="count"><option value="1">1 from Rosen</option><option value="8" selected>8 from Rosen</option><option value="49">All of Rosen</option></select></label>
+				<label class="button">Use your own videos<input type="file" id="files" accept="video/*,.mkv" multiple></label>
+				<label>Cuts <select id="tier"><option value="1">Phonemes</option><option value="0">Words</option></select></label>
+				<label>Read from <select id="from"><option value="links">Links</option><option value="memory">Memory</option></select></label>
+				<label><input type="checkbox" id="reversed"> Reversed</label>
+			</div>
+			<div class="group end">
+				<button id="run" class="primary">Run</button>
+			</div>
+		</header>
+		<main>
+			<section id="seeking">
+				<h2>Seeking</h2>
+				<div class="screen"><video playsinline crossorigin="anonymous"></video><canvas hidden></canvas><span></span><i class="loading" hidden></i></div>
+			</section>
+			<section id="decoding">
+				<h2>Decoding ahead</h2>
+				<div class="screen"><video playsinline crossorigin="anonymous" hidden></video><canvas></canvas><span></span><i class="loading" hidden></i></div>
+			</section>
+		</main>
+		<p id="message" role="status">Plays 200 random cuts with each. Keep this page visible while it runs.</p>
+		<table>
+			<thead><tr><th>Player</th><th>Videos</th><th>Right picture</th><th>Cuts never shown</th><th>First picture</th><th>Slow screen updates</th><th>Most memory</th></tr></thead>
+			<tbody id="results"></tbody>
+		</table>
+	</body>
+</html>

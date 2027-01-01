@@ -76,7 +76,6 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- See "Exporting to other software" in `design.md`, which also suggests REAPER and other formats
 - [ ] MIDI parsing **(author)**
 	- `scripts/index/Convert.js` has a converter, but no page passes it anything. See `old-experiments.md` for what it gets wrong, such as drums
-- [ ] Make fast video cuts exact. Browser seeking can be too slow for individual phonemes, particularly with online videos and reversed clips
 - [ ] Verify the full preset workflow with a real folder in Chrome or Edge
 	- Export, upload and add the hosted preset by URL. Verify playback in the studio, a full mix in `old-mixer.html` and loading in `old-editor.html`
 - [ ] Re-export and replace the hosted Rosen and Donkey Kong presets after verifying the workflow

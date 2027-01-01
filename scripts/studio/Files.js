@@ -305,7 +305,9 @@ export class Files {
 			return false;
 		}
 		if (file.kind === "video") return this.prepareVideo(file);
-		if (file.kind !== "audio" || file.buffer) return true;
+		if (file.kind !== "audio") return true;
+		this.studio.decoded.touch(file);
+		if (file.buffer) return true;
 		this.studio.setStatus(`Loading ${file.name}...`);
 		const { blob } = file;
 		// Several things can ask for it at once

@@ -75,6 +75,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Labels.js` | Changes and resets the timing and text of labels |
 | `Library.js` | Every audio file, transcript and video, and the recording groups they belong to |
 | `Peaks.js` | Summaries of audio which make waveforms fast to draw |
+| `DecodedAudio.js` | Decoding the audio a session needs, and forgetting it when there's too much |
 | `Engine.js` | Playback and clip scheduling for offline export |
 | `Metronome.js` | The metronome and its sounds |
 | `Recorder.js`, `RecorderWorklet.js` | Recording from a microphone. The second runs on the browser's audio thread |
@@ -105,7 +106,9 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `WavReader.js` | Reads the chunks in a WAV, and decodes Microsoft ADPCM |
 | `ExportWindow.js` | The window for exporting a preset |
 | `PresetExport.js` | Writes recordings and their index to a folder |
-| `VideoPanel.js` | Chooses the picture at the playhead and keeps the muted video in sync |
+| `VideoPanel.js` | Chooses the picture at the playhead, and asks for the ones coming up |
+| `FrameCache.js` | Decodes pictures before they're needed and keeps them in memory |
+| `VideoReader.js` | Finds the pictures in a video with Mediabunny, for `FrameCache.js` |
 | `Video.js` | Recognises videos, and reads how long they are |
 | `Folders.js` | The folders the user has picked, which the browser remembers |
 | `HandleHistory.js` | Keeps recent session and folder handles in separate IndexedDB databases |
@@ -180,7 +183,7 @@ This follows the old editor. The Files panel is one list of everything which is 
 
 ### Groups in the Files panel
 
-- Group (Ctrl+G) makes a recording from up to one file of each kind. Ungroup (Ctrl+Shift+G) separates the selected files from their group. The library stores these groups in `library.groups`. The Files panel uses `fileGroup` for the expandable row and `groupFile` for each member. Presets and sessions can supply groups. Imports group unique matching filenames automatically.
+- Group (Ctrl+G) makes a recording from up to one file of each kind. Ungroup (Ctrl+Shift+G) separates the selected files from their group. The library stores these groups in `library.groups`, and which one each file is in, so only change them with its methods. The Files panel uses `fileGroup` for the expandable row and `groupFile` for each member. Presets and sessions can supply groups. Imports group unique matching filenames automatically.
 - The leading file is audio, then video, then transcript. It determines the duration. Dropping a transcript onto audio or choosing "Import transcript..." associates it with the recording. `getGroupProblem` checks kinds and lengths.
 - `fileGroups.apply` updates the clipboard and every session history using `followGroups`, and closes tabs whose grouping changed. File grouping isn't part of any session's undo, see "Undo for files".
 
@@ -209,7 +212,13 @@ Importing a video lists two grouped files: the video, and its sound as ordinary 
 - Adding a preset skips downloading its videos. The browser can play them from their link, so their status goes straight to "ready". Their length isn't known until `files.prepare` needs it, which is only if they're used without audio
 - A video in the library only has a `blob`, or a link as its `path`. The Video panel opens it only while visible and releases it when hidden. A wheel turns over the picture while it's buffering, once that has taken 0.3 seconds. Playback doesn't wait for it, as the audio engine keeps the time
 - The Video panel previews sessions and recording tabs. It is under the Clip panel by default, and Window > Video opens it if closed. The highest track with video at the playhead wins, respecting mute and solo. On the same track the last clip drawn wins
-- The preview follows the playhead through trims, cuts, loops and trims. It seeks when paused or reversed. During forward playback it corrects drift over 80 ms and seeks at cuts. Short clips can pass before the browser has decoded a frame
+- The preview follows the playhead through trims, cuts and loops, forwards or reversed. `lookAhead` lists the pictures for the next 2 seconds, or 0.5 seconds before as well when paused, and `FrameCache.js` decodes them with WebCodecs. They're drawn on a canvas. If one isn't ready the last one stays
+- Pictures are shrunk to about the size of the panel, at most 1280x720, and the ones used longest ago are forgotten past 256 MB. Hiding the panel frees everything
+- Most pictures need others since the last whole one, so `VideoReader.js` finds them in groups, and only the groups which are needed. Each decoder carries on from where it stopped if it can, so long clips aren't decoded from the start of the group every time
+- `scripts/lib/mediabunny.js` is version 1.66.8 of [Mediabunny](https://mediabunny.dev/), and only loads once there's a video to show. It only reads files, as `FrameCache.js` does the decoding. It was as fast as a reader made just for H.264 in MP4s, and its own decoding was about 15% slower
+- Links go through `openLink` instead of the library's own source, which downloaded much more than it needed. That made opening 25 videos at once take about 4 times as long
+- MP4, MOV, WebM and MKV work with H.264, HEVC, VP8, VP9 and AV1, including rotated videos, if the browser can decode them. Anything else uses a video element, which seeks at every cut, so short clips can pass before it shows anything. That includes files with over 3000 pictures in a group. The console says why a video uses it
+- `tests/video/` compares the two. With 200 random phonemes in a row from all 49 Rosen videos by link, decoding ahead always showed the right picture, and the video element did 5% of the time. This was on one computer
 - A missing video only turns a clip red if the clip has no audio or transcript
 
 ### Undo for files
@@ -317,6 +326,7 @@ What was picked appears in the Files panel straight away, as a folder with only 
 Files from presets are the same as any others once they're listed. `addRecording` puts them in the library with a `folder`, and groups them. Users can ungroup them and group them with their own files.
 
 - Audio is downloaded straight away, but only decoded by `files.prepare` when it's first used. All 57 minutes of Rosen is 54 MB before that, but over 1 GB once decoded
+- `DecodedAudio.js` decodes whatever the session on screen uses, after each change. Once over 512 MB is decoded, it forgets what was used longest ago, which keeps its file and is decoded again if it's needed. Open tabs, unsaved recordings and anything used in the last 30 seconds are never forgotten. So a file's `buffer` can become null at any time: call `files.prepare` first, and don't keep it for later
 - A recording grouped with a file outside its folder is shown where its audio is. Ungrouping puts each file back where it was
 - Files which are downloading have a bar along the bottom of their row, as the author asked. A recording's combines the bars of its files, and a preset's folder combines its recordings. Audio fills 90% of a recording's, as it's nearly all of the download (`SHARES` in `FileRows.js`). Sites give the size of compressed files, such as most transcripts, before they're unpacked, so once more than that arrives the progress is null and the bar pulses instead
 - Failed downloads stay in the list so they can be retried, from the right click menu
@@ -397,6 +407,8 @@ The dictionary comes first, then how the recordings say the word, then a guess. 
 - `duration`: how far its length is from the usual one for that word or phoneme
 - `cuts`: whether it isn't from straight after the piece before it
 - Using a similar phoneme costs much more than those, and leaving one out costs the most
+
+After each piece, `addPiece` drops anything which costs more than the cheapest by over a whole cut, as cutting from the cheapest would always be better. Dropping them makes long searches about twice as fast and never changes the result, but it relies on `highestCut` being the most any cut can cost. How well each unit fits is also remembered for each corpus by `getMeasured`, before any weights, so dragging a weight doesn't work it out again.
 
 Settings are percentages, and 100 is normal. Pitch can be another cost once it can be detected. `usesWords` allows whole words, and `usesSimilar` allows similar phonemes even where the right one exists. Similar ones are always allowed where it doesn't. Both are on by default, and the author asked for the second. It rarely changes much, as similar phonemes cost more.
 

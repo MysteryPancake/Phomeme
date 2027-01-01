@@ -23,7 +23,7 @@ function createPeaks(buffer) {
 }
 
 function getOwnDetails(kind) {
-	if (kind === "audio") return { blob: null, buffer: null, peaks: new GrowingPeaks(), isUnsaved: false };
+	if (kind === "audio") return { blob: null, buffer: null, channels: null, peaks: new GrowingPeaks(), isUnsaved: false };
 	return kind === "video" ? { blob: null } : { tiers: [], importedTiers: [], savedTiers: null };
 }
 
@@ -64,8 +64,8 @@ export class Library {
 		// The folder is the ID of the preset it's from, or null. Files from presets can also have a title to show instead of the name,
 		// which is kept in originalTitle if the user renames it. Recordings and folders have an originalName once they're renamed
 		//
-		// Audio also has { blob, buffer, peaks, isUnsaved }. The blob is the original file. The buffer is null until it's first
-		// needed, as decoded audio takes far more memory. Recordings are unsaved, as they aren't in any file yet
+		// Audio also has { blob, buffer, channels, peaks, isUnsaved }. The blob is the original file. The buffer is null until it's first
+		// needed, as decoded audio takes far more memory, and can be dropped again. Then it still knows the number of channels. Recordings are unsaved, as they aren't in any file yet
 		//
 		// Videos also have { blob }, which is null if it's from a preset. Those are played from their link instead of being downloaded
 		//
@@ -73,6 +73,7 @@ export class Library {
 		// The imported ones are from before the user changed any timing or text, and the saved ones are from when a session was last saved
 		this.files = new Map();
 		this.groups = []; // { id, name, files, isOpen }, where the files are { kind: ID } and it's open if the Files panel shows them
+		this.groupsByFile = new Map(); // Which group each file ID is in, as there can be thousands. Only addGroup and removeGroups change these
 		this.folders = []; // { id, name, author, description, url, order, isOpen }, for presets
 		this.lastId = 0;
 	}
@@ -118,7 +119,7 @@ export class Library {
 	// Gives a file its audio, or its video if that's what it is. It might not be the same length, if the user chose a different
 	// file. The contents are decoded audio, or what readVideo returns
 	fill(file, path, blob, contents) {
-		const sound = file.kind === "audio" ? { buffer: contents, peaks: createPeaks(contents) } : {};
+		const sound = file.kind === "audio" ? { buffer: contents, channels: contents.numberOfChannels, peaks: createPeaks(contents) } : {};
 		return Object.assign(file, { path: path, duration: contents.duration, blob: blob, ...sound, status: "ready", problem: null });
 	}
 
@@ -134,14 +135,14 @@ export class Library {
 		}
 	}
 
-	// Decoded audio takes a lot of memory, so this drops it until it's used again. Files.js decodes it
+	// Decoded audio takes a lot of memory, so this drops it until it's used again. DecodedAudio.js decides when, and Files.js decodes it
 	unload(file) {
 		if (file.blob && file.buffer) Object.assign(file, { buffer: null, peaks: new GrowingPeaks() });
 	}
 
 	remove(id) {
 		this.files.delete(id);
-		this.groups = this.groups.filter((group) => !Object.values(group.files).includes(id));
+		if (this.getGroup(id)) this.removeGroups([this.getGroup(id)]);
 	}
 
 	// If a session can't play some audio or a video until it's found
@@ -158,7 +159,23 @@ export class Library {
 	/* Groups */
 
 	getGroup(id) {
-		return this.groups.find((group) => Object.values(group.files).includes(id)) || null;
+		return this.groupsByFile.get(id) || null;
+	}
+
+	// None of its files can be in another group
+	addGroup(group) {
+		this.groups.push(group);
+		for (const id of Object.values(group.files)) this.groupsByFile.set(id, group);
+	}
+
+	removeGroups(groups) {
+		if (groups.length === 0) return;
+		this.groups = this.groups.filter((group) => !groups.includes(group));
+		for (const group of groups) {
+			for (const id of Object.values(group.files)) {
+				if (this.getGroup(id) === group) this.groupsByFile.delete(id);
+			}
+		}
 	}
 
 	// Everything in the same recording as a file, including itself, as { kind: ID }
@@ -219,18 +236,19 @@ export class Library {
 	// Files which were already grouped bring everything they were grouped with
 	group(files, name = null) {
 		const all = this.sort(this.addGrouped(files));
-		const old = this.groups.filter((group) => all.some((file) => this.getGroup(file.id) === group));
+		const grouped = new Set(all.map((file) => this.getGroup(file.id)).filter(Boolean));
+		const old = grouped.size > 0 ? this.groups.filter((group) => grouped.has(group)) : [];
 		const group = {
 			id: this.createId("group"), name: name || (old.length > 0 ? old[0].name : removeExtension(all[0].name)),
 			files: Object.fromEntries(all.map((file) => [file.kind, file.id])), isOpen: old.some((group) => group.isOpen)
 		};
-		this.groups = this.groups.filter((other) => !old.includes(other));
-		this.groups.push(group);
+		this.removeGroups(old);
+		this.addGroup(group);
 		return group;
 	}
 
 	ungroup(group) {
-		this.groups = this.groups.filter((other) => other !== group);
+		this.removeGroups([group]);
 	}
 
 	// What placeSources needs for the recording a file is in. The kind is to only use that part of it

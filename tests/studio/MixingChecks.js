@@ -91,6 +91,26 @@ function checkSearch(check, symbols) {
 	check("Alternatives only sound similar if that's allowed", say({}).includes("P") && say({ usesSimilar: false }).every((key) => key === "B"), say({}).join());
 	check("Searching for alternatives stops early if it's late", say({}, () => true).length === 5 && say({}).length > 5);
 	check("The pronunciation which fits best is used", search(["thee:DH,IY"], "the") === "r0:dh@1.0 +r0:iy@1.1");
+	// A word which can't be said doesn't affect the others, but its expensive cuts mean nearly everything is kept while searching
+	let seed = 1;
+	const random = (limit) => (seed = seed * 16807 % 2147483647) % limit;
+	const known = ["my:M,AY", "dog:D,AO,G", "is:IH,Z", "named:N,EY,M,D", "jeff:JH,EH,F", "bob:B,AA,B", "pop:P,AA,P", "|"];
+	const differences = Array.from({ length: 40 }, (_, i) => {
+		const recordings = Array.from({ length: 3 }, () => Array.from({ length: 12 }, () => known[random(known.length)]).map((word) => word === "|" ? word : `${word}*${1 + random(4) / 2}`).join(" "));
+		const corpus = new Corpus(recordings.map((recording, j) => ({ id: `r${j}`, tiers: createTiers(recording) })), symbols);
+		const settings = { ...DEFAULTS, after: 0, cuts: [100, 30, 250][i % 3], usesWords: i % 2 === 0 };
+		const words = Array.from({ length: 6 }, () => ["my", "dog", "is", "named", "jeff", "bob"][random(6)]).map((key) => ({ key: key, pronunciations: DICTIONARY.get(key), settings: settings, pause: false, held: null }));
+		const last = { key: "xyz", pronunciations: [["XYZ"]], settings: { ...settings, cuts: 1e6 }, pause: false, held: null };
+		const describe = (chosen) => chosen.slice(0, words.length).flat().map(({ unit }) => unit && `${unit.recording.id} ${unit.type} ${unit.start}`).join();
+		return describe(findBest(corpus, words)) !== describe(findBest(corpus, [...words, last]));
+	}).filter(Boolean).length;
+	check("Leaving out what can't be cheapest doesn't change what's chosen", differences === 0, differences);
+	// Each search of the same corpus remembers what the ones before worked out, which a new one can't
+	const createSlow = () => new Corpus(slow.map((recording, i) => ({ id: `r${i}`, tiers: createTiers(recording) })), symbols);
+	const reused = createSlow();
+	const weights = [{}, { before: 0, after: 0, cuts: 10 }, { duration: 0 }, { duration: 500, cuts: 0 }, { usesWords: false }, { usesWords: false, usesSimilar: false }, {}];
+	const describeAll = (corpus, settings) => finish(findAlternatives(corpus, ["my", "dog", "is"].map((key) => ({ key: key, pronunciations: DICTIONARY.get(key), settings: { ...DEFAULTS, ...settings }, pause: false, held: null })), 10)).map(({ cost, runs }) => `${cost} ${runs.map((run) => `${run[0].recording.id}@${run[0].start}`).join()}`).join("|");
+	check("Changing weights gives the same results as starting again", weights.every((settings) => describeAll(reused, settings) === describeAll(createSlow(), settings)));
 	check("Nothing is used for what can't be said", search(["my:M,AY"], "my xyz dog").startsWith("r0:my@1.0 |  | "));
 }
 

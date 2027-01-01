@@ -128,7 +128,6 @@ export class SentencePanel {
 					if (!drag) return;
 					this.project.commit();
 					this.mixing.release();
-					this.mixing.loadUsed();
 				},
 				cancel: () => {
 					if (!drag) return;

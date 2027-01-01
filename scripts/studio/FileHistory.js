@@ -255,7 +255,9 @@ export class FileHistory {
 			const rest = Object.values(group.files).filter((id) => !ids.has(id)).map((id) => library.get(id));
 			if (rest.length > 1) library.group(rest, group.name);
 		}
-		library.groups.push(...to.filter((group) => Object.values(group.files).every((id) => library.get(id))).map((group) => ({ ...group })));
+		for (const group of to) {
+			if (Object.values(group.files).every((id) => library.get(id))) library.addGroup({ ...group });
+		}
 	}
 
 	// How a session can go to the other side of its change, or null if it was edited since or never changed

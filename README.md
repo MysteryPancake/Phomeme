@@ -27,6 +27,8 @@ These were all made using the old version of Phomeme from around 2017.
 Used by Phomeme:
 - [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) for pronunciations
 - [Gentle](https://github.com/lowerquality/gentle) for aligning transcripts in the old mixer, and its JSON format
+- [Mediabunny](https://mediabunny.dev) by Vanilagy for reading videos
+- [lamejs](https://www.npmjs.com/package/@breezystack/lamejs), a version of [LAME](https://lame.sourceforge.io), for exporting MP3s
 - [Praat](https://www.praat.org) for the TextGrid format, which [WebMAUS](https://clarin.phonetik.uni-muenchen.de/BASWebServices/interface/WebMAUSBasic) can export
 
 Only used for inspiration:
