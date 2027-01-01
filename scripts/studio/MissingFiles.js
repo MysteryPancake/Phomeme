@@ -1,5 +1,7 @@
 // The window which lists missing files, so they can be located
 
+import { addCloseButton } from "./Page.js";
+
 export class MissingFiles {
 	// "getFiles" returns { id, name, clips } for each missing file. The actions are
 	// { locate(id), search(), searchRemembered() }
@@ -14,7 +16,7 @@ export class MissingFiles {
 		this.searchButton.addEventListener("click", () => actions.search());
 		this.rememberedButton = dialog.querySelector(".remembered");
 		this.rememberedButton.addEventListener("click", () => actions.searchRemembered());
-		dialog.querySelector(".close").addEventListener("click", () => dialog.close());
+		addCloseButton(dialog);
 	}
 
 	// Shows what's missing now, or closes if nothing is. "isNearby" is whether it knows which folder to suggest

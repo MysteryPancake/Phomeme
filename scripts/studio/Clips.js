@@ -1,7 +1,9 @@
 // Edits to the project's state. These don't know about the screen, so they can be tested alone
 
 export const MIN_DURATION = 0.001;
-export const SILENT = -40; // The bottom of the volume sliders, in decibels, means off
+export const SILENT = -40; // The lowest volume, in decibels, means off
+// There's meant to be no limit, but the browser's audio can't hold numbers much bigger than a clip and its track both at this
+export const LOUDEST = 300;
 
 export function clipEnd(clip) {
 	return clip.start + clip.duration;
@@ -25,11 +27,6 @@ function getPart(clip, start, end) {
 // Where the last clip ends
 export function getEnd(state) {
 	return state.clips.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
-}
-
-// The volume and panning of something inside a clip, along with the clip's own. If either is off, so is the result
-export function combineMix(clip, { volume, pan }) {
-	return { volume: Math.min(clip.volume, volume) <= SILENT ? SILENT : clip.volume + volume, pan: clamp(clip.pan + pan, -100, 100) };
 }
 
 export function findById(list, id) {
@@ -56,29 +53,10 @@ export function useGroup(state, { name, files, duration }) {
 	return group;
 }
 
-// Which recordings a clip uses. Clips with their own layers can use several, see Layers.js
-export function getClipGroups({ group, layers }) {
-	return new Set(layers ? layers.flatMap((layer) => layer.pieces.map((piece) => piece.group)) : [group]);
-}
-
-// Clips linked to other recordings keep those
 export function removeGroup(state, id) {
 	state.groups = state.groups.filter((group) => group.id !== id);
-	state.clips = state.clips.filter(function(clip) {
-		if (!getClipGroups(clip).has(id)) return true;
-		const layers = (clip.layers || []).map((layer) => ({ ...layer, pieces: layer.pieces.filter((piece) => piece.group !== id) })).filter((layer) => layer.pieces.length > 0);
-		if (layers.length === 0) return false;
-		Object.assign(clip, { layers: layers, group: layers[0].pieces[0].group });
-		if (layers.length < 2) delete clip.isOpen;
-		// It might have been longer than what's left
-		const pieces = layers.flatMap((layer) => layer.pieces);
-		const first = Math.max(clip.offset, Math.min(...pieces.map((piece) => piece.start)));
-		const last = Math.min(clip.offset + clip.duration, getContentLength(state, clip));
-		if (last - first < MIN_DURATION) return false;
-		const [start, end] = [first, last].map((time) => fromRecordingTime(clip, time)).sort((a, b) => a - b);
-		Object.assign(clip, getPart(clip, start, end));
-		return true;
-	});
+	state.clips = state.clips.filter((clip) => clip.group !== id);
+	dropSingleLinks(state.clips);
 }
 
 export function addTrack(state) {
@@ -99,34 +77,14 @@ export const TRACK_HEIGHT = 116; // The style sheet uses the same number for the
 export const SMALLEST_TRACK = 34; // Enough for its name
 export const TALLEST_TRACK = 800;
 
-export const LAYER_HEIGHT = 56; // Each layer of an open clip gets a row below it
-
-// Without any open layers, which is how tall its clips are
-export function getClipHeight(track) {
+export function getHeight(track) {
 	return track && track.height || TRACK_HEIGHT;
 }
 
-export function getHeight(track) {
-	return getClipHeight(track) + (track && track.openLayers || 0) * LAYER_HEIGHT;
-}
-
 export function setHeight(track, height) {
-	track.height = clamp(Math.round(height - (track.openLayers || 0) * LAYER_HEIGHT), SMALLEST_TRACK, TALLEST_TRACK);
+	track.height = clamp(Math.round(height), SMALLEST_TRACK, TALLEST_TRACK);
 }
 
-// Makes each track tall enough for its open clips. The project does this after every edit
-export function fitOpenLayers(state) {
-	for (const track of state.tracks) {
-		const open = state.clips.filter((clip) => clip.isOpen && clip.track === track.id).map((clip) => (clip.layers || Object.keys(findById(state.groups, clip.group).files)).length);
-		if (open.length > 0) {
-			track.openLayers = Math.max(...open);
-		} else {
-			delete track.openLayers;
-		}
-	}
-}
-
-// How far down a row begins. Rows after the last track are the usual height
 export function rowToY(tracks, row) {
 	let y = Math.max(0, row - tracks.length) * TRACK_HEIGHT;
 	for (const track of tracks.slice(0, row)) {
@@ -147,6 +105,7 @@ export function yToRow(tracks, y) {
 export function removeTrack(state, id) {
 	state.tracks = state.tracks.filter((track) => track.id !== id);
 	state.clips = state.clips.filter((clip) => clip.track !== id);
+	dropSingleLinks(state.clips);
 }
 
 // For showing on clips, where there's less room
@@ -187,24 +146,65 @@ export function addClip(state, group, trackId, start) {
 	return clip;
 }
 
-// One layer with a whole recording, see Layers.js
-export function createLayer(kind, { id, duration }) {
-	return { kind: kind, pieces: [{ group: id, start: 0, offset: 0, duration: duration }] };
-}
-
 // Puts each source on its own track, adding tracks if there aren't enough. Returns the new clips.
-// Sources can also have a "kind" to only use one of their files, see KINDS in Layers.js
+// Sources can also have a "kind" to only use one of their files, see KINDS in Recordings.js
 export function placeSources(state, sources, row, time) {
 	return sources.map(function(source, i) {
 		while (state.tracks.length <= row + i) addTrack(state);
-		const group = useGroup(state, source);
+		const files = source.kind ? { [source.kind]: source.files[source.kind] } : source.files;
+		const group = useGroup(state, { ...source, files });
 		const clip = addClip(state, group, state.tracks[row + i].id, time);
-		if (source.kind && Object.keys(group.files).length > 1) clip.layers = [createLayer(source.kind, group)];
+		if (source.kind) clip.kind = source.kind;
 		return clip;
 	});
 }
 
+// A timeline link only coordinates edits. Each clip keeps its own track and mix.
+export function linkedIds(state, ids) {
+	const links = new Set(state.clips.filter((clip) => clip.link && ids.has(clip.id)).map((clip) => clip.link));
+	if (!links.size) return ids;
+	return new Set([...ids, ...state.clips.filter((clip) => links.has(clip.link)).map((clip) => clip.id)]);
+}
+
+export function linkClips(state, ids) {
+	const selected = linkedIds(state, ids);
+	const clips = state.clips.filter((clip) => selected.has(clip.id));
+	if (clips.length < 2) return;
+	const link = state.nextId++;
+	for (const clip of clips) clip.link = link;
+}
+
+export function unlinkClips(state, ids) {
+	const selected = linkedIds(state, ids);
+	for (const clip of state.clips) if (selected.has(clip.id)) delete clip.link;
+}
+
+// Removing a track or splitting unequal lengths can leave a member on its own.
+function dropSingleLinks(clips) {
+	const counts = new Map();
+	for (const clip of clips) if (clip.link) counts.set(clip.link, (counts.get(clip.link) || 0) + 1);
+	for (const clip of clips) if (counts.get(clip.link) === 1) delete clip.link;
+}
+
+// Copies and the right side of a split form new links independent of the originals.
+function renewLinks(state, clips) {
+	const links = new Map();
+	for (const clip of clips) {
+		if (!clip.link) continue;
+		if (!links.has(clip.link)) links.set(clip.link, []);
+		links.get(clip.link).push(clip);
+	}
+	for (const members of links.values()) {
+		if (members.length === 1) delete members[0].link;
+		else {
+			const link = state.nextId++;
+			for (const clip of members) clip.link = link;
+		}
+	}
+}
+
 export function removeClips(state, ids) {
+	ids = linkedIds(state, ids);
 	state.clips = state.clips.filter((clip) => !ids.has(clip.id));
 }
 
@@ -212,6 +212,7 @@ export function removeClips(state, ids) {
 // Moving past the last track adds as many as it takes. Clips can begin before 0, which hides that part of them,
 // but some seconds have to stay visible or they couldn't be moved back
 export function moveClips(state, ids, seconds, rows, visible = 0.1) {
+	ids = linkedIds(state, ids);
 	const moving = state.clips.filter((clip) => ids.has(clip.id));
 	if (moving.length === 0) return;
 	const rowOf = new Map(state.tracks.map((track, i) => [track.id, i]));
@@ -228,9 +229,21 @@ export function moveClips(state, ids, seconds, rows, visible = 0.1) {
 	state.clips = state.clips.filter((clip) => !ids.has(clip.id)).concat(moving);
 }
 
+// Clips stay on the same bar and beat, so their times change. Their lengths don't, as they can't be stretched yet.
+// Once they can, this should stretch them by the same ratio
+export function setTempo(state, bpm, visible = 0.1) {
+	const ratio = state.bpm / bpm;
+	state.bpm = bpm;
+	for (const clip of state.clips) {
+		const start = clip.start * ratio;
+		// Like when moving them, clips which begin before 0 can't end up completely hidden
+		clip.start = clip.start < 0 ? Math.max(start, Math.min(clip.start, Math.min(visible, clip.duration) - clip.duration)) : start;
+	}
+}
+
 // How long a clip's contents are, including what it hides. Normally that's its recording
-export function getContentLength(state, { group, layers }) {
-	return layers ? Math.max(...layers.flatMap((layer) => layer.pieces.map((piece) => piece.start + piece.duration))) : findById(state.groups, group).duration;
+export function getContentLength(state, { group }) {
+	return findById(state.groups, group).duration;
 }
 
 // How much of that comes after the part a clip uses
@@ -249,6 +262,41 @@ export function trimEnd(state, clip, time) {
 	const longest = clip.duration + (clip.reversed ? clip.offset : getHiddenEnd(state, clip));
 	const duration = clamp(Math.max(0, time) - clip.start, MIN_DURATION, longest);
 	Object.assign(clip, getPart(clip, clip.start, clip.start + duration));
+}
+
+// Trim linked edges by the same distance, limited by the shortest available handle.
+export function trimLinked(state, held, time, isStart, ripple = false, allTracks = false) {
+	const members = held.link ? state.clips.filter((clip) => clip.link === held.link) : [held];
+	const edge = (clip) => isStart ? clip.start : clipEnd(clip);
+	const trim = isStart ? trimStart : trimEnd;
+	if (members.length === 1) {
+		if (ripple) rippleEdit(state, held, time, isStart, allTracks);
+		else trim(state, held, time);
+		return;
+	}
+	let delta = time - edge(held);
+	for (const clip of members) {
+		const copy = { ...clip };
+		trim(state, copy, edge(clip) + delta);
+		delta = edge(copy) - edge(clip);
+	}
+	if (ripple && allTracks) {
+		// Apply the ripple once to the other tracks. Linked clips get the same trim at their own edges.
+		state.clips = state.clips.filter((clip) => clip === held || !members.includes(clip));
+		rippleEdit(state, held, edge(held) + delta, isStart, true);
+		for (const clip of members) {
+			if (clip === held) continue;
+			const start = clip.start;
+			trim(state, clip, edge(clip) + delta);
+			clip.start = start;
+			state.clips.push(clip);
+		}
+		return;
+	}
+	for (const clip of members) {
+		if (ripple) rippleEdit(state, clip, edge(clip) + delta, isStart);
+		else trim(state, clip, edge(clip) + delta);
+	}
 }
 
 // Whether trimming to a time would do anything. It can also reveal more, but not from past the other end
@@ -286,20 +334,25 @@ export function canSplit(clip, time) {
 
 // Returns the new right halves
 export function splitClips(state, ids, time) {
+	ids = linkedIds(state, ids);
 	const halves = [];
 	for (const clip of state.clips) {
 		if (!ids.has(clip.id) || !canSplit(clip, time)) continue;
 		halves.push(Object.assign({}, clip, { id: state.nextId++ }, getPart(clip, time, clipEnd(clip))));
 		Object.assign(clip, getPart(clip, clip.start, time));
 	}
+	const splitLinks = new Set(halves.map((clip) => clip.link).filter(Boolean));
+	const right = state.clips.filter((clip) => splitLinks.has(clip.link) && clip.start >= time);
+	renewLinks(state, [...halves, ...right]);
 	state.clips.push(...halves);
+	if (splitLinks.size) dropSingleLinks(state.clips);
 	return halves;
 }
 
 // Splits clips at both ends of a range, so the parts inside can be moved by themselves. Returns those parts
 export function detachRange(state, ids, range) {
 	const tracks = getRangeTracks(state, range);
-	const inside = new Set(state.clips.filter((clip) => ids.has(clip.id) && tracks.includes(clip.track)).map((clip) => clip.id));
+	const inside = linkedIds(state, new Set(state.clips.filter((clip) => ids.has(clip.id) && tracks.includes(clip.track)).map((clip) => clip.id)));
 	for (const time of [range.start, range.end]) {
 		for (const half of splitClips(state, inside, time)) inside.add(half.id);
 	}
@@ -309,7 +362,7 @@ export function detachRange(state, ids, range) {
 
 // Puts copies in at a time, on the tracks they came from if those still exist. Returns the new clips
 export function pasteClips(state, copies, time) {
-	const usable = copies.filter((copy) => [...getClipGroups(copy)].every((id) => findById(state.groups, id)));
+	const usable = copies.filter((copy) => findById(state.groups, copy.group));
 	if (usable.length === 0) return [];
 	const first = Math.min(...usable.map((copy) => copy.start));
 	if (state.tracks.length === 0) addTrack(state);
@@ -317,6 +370,7 @@ export function pasteClips(state, copies, time) {
 		const track = findById(state.tracks, copy.track) || state.tracks[0];
 		return Object.assign({}, copy, { id: state.nextId++, track: track.id, start: copy.start - first + time });
 	});
+	renewLinks(state, pasted);
 	state.clips.push(...pasted);
 	return pasted;
 }
@@ -324,12 +378,12 @@ export function pasteClips(state, copies, time) {
 // Remembers clips along with what they need to be pasted into any project, where the same IDs can mean other things.
 // The top is the row which lands on the track they're pasted onto, normally the highest clip's
 export function copyClips(state, clips, top = null) {
-	const used = new Set(clips.flatMap((clip) => [...getClipGroups(clip)]));
+	const used = new Set(clips.map((clip) => clip.group));
 	const rows = clips.map((clip) => state.tracks.findIndex((track) => track.id === clip.track));
 	return structuredClone({
 		nextId: state.nextId,
 		clips: clips,
-		rows: rows.map((row) => row - (top === null ? Math.min(...rows) : top)),
+		rows: rows.map((row) => row - Math.min(top ?? Infinity, ...rows)),
 		groups: state.groups.filter((group) => used.has(group.id))
 	});
 }
@@ -338,10 +392,9 @@ export function copyClips(state, clips, top = null) {
 // there aren't enough. Returns the new clips
 export function pasteOnRow(state, { clips, rows, groups }, time, row) {
 	const copies = clips.map(function(clip, i) {
-		const ids = new Map([...getClipGroups(clip)].map((id) => [id, useGroup(state, findById(groups, id)).id]));
-		const layers = clip.layers && clip.layers.map((layer) => ({ ...layer, pieces: layer.pieces.map((piece) => ({ ...piece, group: ids.get(piece.group) })) }));
+		const group = useGroup(state, findById(groups, clip.group));
 		while (state.tracks.length <= row + rows[i]) addTrack(state);
-		return Object.assign({}, clip, layers ? { layers: layers } : {}, { group: ids.get(clip.group), track: state.tracks[row + rows[i]].id });
+		return Object.assign({}, clip, { group: group.id, track: state.tracks[row + rows[i]].id });
 	});
 	return pasteClips(state, copies, time);
 }
@@ -379,11 +432,18 @@ function getRangeTracks(state, { top, bottom }) {
 	return state.tracks.slice(top, bottom + 1).map((track) => track.id);
 }
 
+// A range reaches linked clips on other tracks without affecting their neighbours.
+function rangeIds(state, range) {
+	const tracks = getRangeTracks(state, range);
+	return linkedIds(state, new Set(state.clips.filter((clip) => tracks.includes(clip.track) &&
+		clip.start < range.end && clipEnd(clip) > range.start).map((clip) => clip.id)));
+}
+
 // Copies of the clips in a range, trimmed to fit inside it
 export function getRangeClips(state, range) {
 	const { start, end } = range;
-	const tracks = getRangeTracks(state, range);
-	return state.clips.filter((clip) => tracks.includes(clip.track)).map(function(clip) {
+	const ids = rangeIds(state, range);
+	return state.clips.filter((clip) => ids.has(clip.id)).map(function(clip) {
 		return Object.assign({}, clip, getPart(clip, Math.max(start, clip.start), Math.min(end, clipEnd(clip))));
 	}).filter((clip) => clip.duration >= MIN_DURATION);
 }
@@ -392,10 +452,11 @@ export function getRangeClips(state, range) {
 // Clips only hide what was cut, so trimming can bring it back. One clip can be kept as it is
 export function cutRange(state, range, kept = null) {
 	const { start, end } = range;
-	const tracks = getRangeTracks(state, range);
+	const ids = rangeIds(state, range);
 	const clips = [];
+	const right = [];
 	for (const clip of state.clips) {
-		if (clip === kept || !tracks.includes(clip.track) || clipEnd(clip) <= start || clip.start >= end) {
+		if (clip === kept || !ids.has(clip.id) || clipEnd(clip) <= start || clip.start >= end) {
 			clips.push(clip);
 			continue;
 		}
@@ -404,12 +465,17 @@ export function cutRange(state, range, kept = null) {
 		// Anything left entirely before 0 couldn't be reached again
 		const keepsLeft = before >= MIN_DURATION && start > 0;
 		if (after >= MIN_DURATION) {
-			clips.push(Object.assign({}, clip, { id: keepsLeft ? state.nextId++ : clip.id }, getPart(clip, end, clipEnd(clip))));
+			const tail = Object.assign({}, clip, { id: keepsLeft ? state.nextId++ : clip.id }, getPart(clip, end, clipEnd(clip)));
+			clips.push(tail);
+			if (tail.link) right.push(tail);
 		}
 		if (keepsLeft) {
 			clips.push(Object.assign(clip, getPart(clip, clip.start, start)));
 		}
 	}
+	const leftLinks = new Set(clips.filter((clip) => clip.link && clipEnd(clip) <= start + 1e-6).map((clip) => clip.link));
+	renewLinks(state, right.filter((clip) => leftLinks.has(clip.link)));
+	dropSingleLinks(clips);
 	state.clips = clips;
 }
 
@@ -469,6 +535,7 @@ function closeRemoved(state, removed, allTracks) {
 }
 
 export function rippleRemoveClips(state, ids, allTracks = false) {
+	ids = linkedIds(state, ids);
 	const removed = state.clips.filter((clip) => ids.has(clip.id)).map((clip) => ({ clip: clip, start: clip.start, end: clipEnd(clip) }));
 	removeClips(state, ids);
 	closeRemoved(state, removed, allTracks);
@@ -486,8 +553,10 @@ export function rippleCutRange(state, range, allTracks = false) {
 		cutTime(state, [range]);
 		return;
 	}
+	const tracks = new Set(getRangeTracks(state, range));
+	for (const clip of getRangeClips(state, range)) tracks.add(clip.track);
 	cutRange(state, range);
-	for (const track of getRangeTracks(state, range)) {
+	for (const track of tracks) {
 		closeSpans(state, track, [range]);
 	}
 }
@@ -538,10 +607,10 @@ export function rippleEdit(state, clip, time, isStart, allTracks = false) {
 // Makes room at a time by moving everything after it later, splitting any clips which are in the way.
 // One clip can be kept as it is
 function insertTime(state, tracks, time, duration, kept = null) {
-	const ids = new Set(state.clips.filter((clip) => clip !== kept && tracks.has(clip.track)).map((clip) => clip.id));
-	splitClips(state, ids, time);
+	const ids = linkedIds(state, new Set(state.clips.filter((clip) => clip !== kept && tracks.has(clip.track) && clipEnd(clip) > time).map((clip) => clip.id)));
+	for (const half of splitClips(state, ids, time)) ids.add(half.id);
 	for (const clip of state.clips) {
-		if (clip !== kept && tracks.has(clip.track) && clip.start > time - MIN_DURATION) clip.start += duration;
+		if (clip !== kept && ids.has(clip.id) && clip.start > time - MIN_DURATION) clip.start += duration;
 	}
 }
 

@@ -6,23 +6,35 @@ function writeText(view, position, text) {
 	}
 }
 
-function toInteger(sample) {
+export function toInteger(sample) {
 	return Math.max(-32768, Math.min(32767, Math.round(sample * 32768)));
 }
 
 export function createWav(channels, sampleRate, isFloat = true) {
 	const count = channels.length;
 	const length = channels[0].length;
-	const size = isFloat ? 4 : 2; // Bytes
+	return new Blob([wavHeader(count, length, sampleRate, isFloat), encodeSamples(channels, isFloat)], { type: "audio/wav" });
+}
+
+export function encodeSamples(channels, isFloat) {
+	const count = channels.length;
+	const length = channels[0].length;
 	const samples = new (isFloat ? Float32Array : Int16Array)(length * count);
 	for (let i = 0; i < length; i++) {
 		for (let j = 0; j < count; j++) {
 			samples[i * count + j] = isFloat ? channels[j][i] : toInteger(channels[j][i]);
 		}
 	}
+	return samples;
+}
+
+export function wavHeader(count, length, sampleRate, isFloat) {
+	const size = isFloat ? 4 : 2;
+	const bytes = length * count * size;
+	if (bytes + 50 > 0xffffffff) throw new Error("WAV files must be smaller than 4 GB. Export a shorter range or reduce the sample rate or bit depth.");
 	const header = new DataView(new ArrayBuffer(58));
 	writeText(header, 0, "RIFF");
-	header.setUint32(4, 50 + samples.byteLength, true); // Everything after this number
+	header.setUint32(4, 50 + bytes, true); // Everything after this number
 	writeText(header, 8, "WAVEfmt ");
 	header.setUint32(16, 18, true);
 	header.setUint16(20, isFloat ? 3 : 1, true);
@@ -36,6 +48,6 @@ export function createWav(channels, sampleRate, isFloat = true) {
 	header.setUint32(42, 4, true);
 	header.setUint32(46, length, true);
 	writeText(header, 50, "data");
-	header.setUint32(54, samples.byteLength, true);
-	return new Blob([header, samples], { type: "audio/wav" });
+	header.setUint32(54, bytes, true);
+	return header;
 }

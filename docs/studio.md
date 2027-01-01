@@ -3,36 +3,37 @@
 Notes on `index.html` and `scripts/studio/`. It was written from scratch to replace `old-editor.html`, see `design.md` for the plan.
 
 ## What works
-- Importing audio and videos, from the File menu, by right clicking or by dropping files. Anything the browser can decode works. Videos can't be watched yet, but they can be linked, edited and saved like anything else
+- Importing audio and videos, from the File menu, by right clicking or by dropping files. Anything the browser can decode works. Watch videos with Window > Video
 - Moving, trimming, splitting, copying and deleting clips, on any number of tracks
+- Exporting the session or a time selection as stereo or mono WAV or MP3
 - Recording from a chosen microphone, while hearing the other tracks
 - Sliding the recording inside a clip, with the slip tool
 - Trimming a clip and moving the ones after it, with the ripple edit tool
-- Reversing clips, from the Clip panel, the menus or a shortcut. It has no keys by default
+- Reversing clips, from the Clip panel, the menus or with Shift+R
 - Selecting a range of time on one or more tracks, to cut, copy, delete or loop it. The whole project can loop too
 - Selecting the gap between two clips, and closing it
 - Ripple versions of delete, cut, paste, duplicate and trim, which move later clips to fill the space or make room
 - A level meter on each track, and one for everything together. The main one shows everything being played, including the metronome. While recording, the track being recorded on shows the microphone
-- Holding Ctrl for fine changes to any slider, dial or time
+- Holding Ctrl for fine changes to any knob or number
+- Renaming words and phonemes in single view, and files, recordings, folders, sessions and tracks
 - Reordering, renaming and resizing tracks. Dragging one below the last adds more tracks above it. Volume, panning, mute and solo
 - Selecting, dragging, reordering and deleting several files at once
 - Choosing the columns of the Files panel by right clicking them, and sorting by clicking one
 - Right click menus for clips, tracks, files, the ruler, the overview and panel tabs
-- A tempo and time signature for each session, beside the time. The grid and ruler can show time, or bars and beats
+- A tempo and time signature for each session, beside the time. The grid and ruler can show time, or bars and beats. Right clicking the tempo has presets, a reset and a tempo tapper. Right clicking the time signature has presets and a reset
 - A metronome, beside the time signature. Right clicking it chooses the sound. The browser remembers both
 - Snapping to visible grid lines, bars, beats, seconds or frames, chosen beside the magnet in the top bar. The magnet turns it on and off. The browser remembers it
-- Continuous scrolling, which keeps the playhead centred while playing or recording. It has a button above the track names, and is under View. The browser remembers it
+- Continuous scrolling, which keeps the playhead centred while playing or recording. It's under View. The browser remembers it
 - Keyboard shortcuts which can be changed, under Edit > Preferences
 - The track list can be resized by dragging its right edge, or hidden with Window > Track list or by right clicking it. The browser remembers both, and Window > Reset layout restores them
 - Panels which can be moved, stacked as tabs, resized and closed. The browser remembers the layout
 - Undo for everything which changes the project
 - Saving and opening sessions as `.phomeme` files, and locating audio which is missing
 - Importing Gentle and TextGrid transcripts, and showing their labels on clips
-- Double clicking a word or phoneme to select its time, and dragging words, phonemes or any selected time out of their clip with Ctrl
+- Double clicking a word or phoneme to select its time, and dragging words, phonemes or any selected time out of their clip with Shift
+- Sliding words and phonemes, or several at once, and dragging timing boundaries in single view
 - Opening a recording by itself in a tab, to fix when its words and phonemes start and end, and resetting them
-- Opening a clip to see its audio and transcript as separate layers, which can be moved, trimmed, split, deleted or taken out
-- Linking any audio, transcript and video in the Files panel, and unlinking them, including those from presets
-- Linking clips into one, unlinking them, and resetting a clip to how its recording is
+- Grouping files into recordings and linking timeline clips across tracks
 - Downloading preset voices, including ones people host themselves
 - Several sessions open at once, in tabs inside the timeline. They share one list of files, and clips can be copied between them
 
@@ -45,37 +46,42 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Tabs.js`, `Tab.js` | Which sessions and recordings are open, and switching between them. The second is what a tab is |
 | `Playback.js` | Playing, the playhead, and how the view follows it |
 | `Recording.js` | Recording onto the timeline |
-| `ClipEditing.js` | Decides what each editing command is done to. The edits are in `Clips.js` and `Layers.js` |
+| `ClipEditing.js` | Decides what each editing command is done to. Timeline edits are in `Clips.js` |
 | `ClipPanel.js` | The Clip panel |
-| `GridOptions.js` | The tempo, time signature and snapping options |
+| `GridOptions.js` | The tempo, the time signature, their menus and the snapping options |
+| `TempoTapper.js` | The panel for tapping a tempo |
 | `TrackList.js` | How wide the track list is, and hiding it |
 | `Files.js` | Everything which can be done to the files in the Files panel |
-| `Links.js` | Linking and unlinking files, and choosing transcripts for audio |
+| `FileGroups.js` | Grouping and ungrouping files, and choosing transcripts for audio |
 | `Timing.js` | Sharing changes to a transcript's timing between tabs |
 | `PresetFiles.js` | Adding files from presets, and downloading them again |
 | `MissingSearch.js` | Finding missing files |
 | `Saving.js` | Opening and saving sessions, and saving recordings |
 | `Dropping.js` | Dragging files onto the page |
 | `Menus.js` | What's in every menu |
+| `MouseBindings.js` | Mouse gestures, their default keys and which keys are held |
 | `Project.js` | Holds the session being edited, undo and redo |
 | `ProjectTabs.js` | Draws the row of open sessions and recordings |
 | `Clips.js` | Every edit, as plain functions which change the project's state |
-| `Layers.js` | What's linked inside a clip, and every edit to it |
+| `Recordings.js` | Resolving a recording's files for playback and drawing |
 | `Boundaries.js` | Finds where words and phonemes start and end, for snapping |
-| `Labels.js` | Changes and resets the timing of labels |
-| `Library.js` | Every audio file, transcript and video, and the links between them |
+| `Labels.js` | Changes and resets the timing and text of labels |
+| `Library.js` | Every audio file, transcript and video, and the recording groups they belong to |
 | `Peaks.js` | Summaries of audio which make waveforms fast to draw |
-| `Engine.js` | Playback. `scheduleClips` works on an `OfflineAudioContext` too, so exporting can use it |
+| `Engine.js` | Playback and clip scheduling for offline export |
 | `Metronome.js` | The metronome and its sounds |
 | `Recorder.js`, `RecorderWorklet.js` | Recording from a microphone. The second runs on the browser's audio thread |
 | `RecordingSettings.js` | The chosen microphone, which the browser remembers |
-| `Wav.js` | Makes WAV files. Exporting can use it too |
+| `Wav.js` | Encodes WAV headers and samples |
+| `AudioExport.js` | Plans and renders the stereo mix in five-second blocks using `scheduleClips` |
+| `AudioExportWindow.js` | WAV and MP3 options, progress, cancellation and saving |
+| `Mp3Worker.js` | Encodes the mix with LAME in a worker, keeping one encoder across blocks |
 | `Grid.js` | Works out the lines on the timeline, and the snap sizes |
 | `TimelineView.js` | Draws the timeline, and converts between pixels, times and tracks |
 | `TimelineInput.js` | Mouse editing |
 | `TrackHeaders.js` | Track names and buttons, and reordering tracks |
 | `Meter.js`, `MeterWorklet.js` | The level meters. The second measures on the browser's audio thread |
-| `MixControls.js` | The pan dial and volume slider, shared by tracks and the Clip panel |
+| `MixControls.js` | The volume and pan knobs, shared by tracks and the Clip panel |
 | `FileList.js`, `FileRows.js` | Draws the Files panel. The second describes what's in the library as rows for it |
 | `FileColumns.js` | The columns of the Files panel, which are shown, and sorting by them |
 | `Menu.js` | Draws right click menus, and the menus along the top |
@@ -91,16 +97,18 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Transcripts.js` | Reads transcripts, and matches them to recordings |
 | `ExportWindow.js` | The window for exporting a preset |
 | `PresetExport.js` | Writes recordings and their index to a folder |
+| `VideoPanel.js` | Chooses the picture at the playhead and keeps the muted video in sync |
 | `Video.js` | Recognises videos, and reads how long they are |
 | `Folders.js` | The folders the user has picked, which the browser remembers |
+| `HandleHistory.js` | Keeps recent session and folder handles in separate IndexedDB databases |
 | `FileFinder.js`, `MissingFiles.js` | Working out which files are the missing ones, and the window which lists them |
 | `NumberEditing.js` | Text boxes for numbers, which can be dragged and scrolled |
 | `Controls.js`, `Page.js`, `Time.js` | Small shared helpers. The first decides how much Ctrl slows dragging |
 
-`Clips.js`, `Layers.js`, `Boundaries.js`, `Labels.js`, `Project.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js`, `Transcripts.js`, `FileRows.js`, `FileColumns.js` and `Time.js` never touch the page, so they can be tested alone.
+`Clips.js`, `Recordings.js`, `Boundaries.js`, `Labels.js`, `Project.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js`, `Transcripts.js`, `FileRows.js`, `FileColumns.js` and `Time.js` never touch the page, so they can be tested alone.
 
 ### How they fit together
-`Studio.js` makes one of each part, such as `studio.files` and `studio.links`. Each part gets the `Studio`, keeps its own state, and reaches the others through it, for example `this.studio.links.apply()`. `project`, `library`, `view`, `engine` and `input` are used everywhere, so parts keep their own reference to those.
+`Studio.js` makes one of each part, such as `studio.files` and `studio.fileGroups`. Each part gets the `Studio`, keeps its own state, and reaches the others through it, for example `this.studio.fileGroups.apply()`. `project`, `library`, `view`, `engine` and `input` are used everywhere, so parts keep their own reference to those.
 
 The parts are made in order, so a constructor can only use the ones before it. Nothing else depends on the order. The classes which draw things or hold data, such as `TimelineView`, `FileList` and `Library`, don't know about the `Studio`, and are given functions to call instead.
 
@@ -113,15 +121,17 @@ When adding something, put it in the part which owns the state it changes. `Stud
         nextId, bpm, beats, beatUnit,
         groups: [{ id, name, files: { audio, transcript, video }, duration }],
         tracks: [{ id, name, color, volume, pan, muted, solo, height }],
-        clips: [{ id, group, track, start, offset, duration, volume, pan, reversed }]
+        clips: [{ id, group, track, start, offset, duration, volume, pan, reversed, kind, link }]
     }
 
-- Times are in seconds, volumes in decibels, and `pan` is from -100 (left) to 100 (right). `offset` is where the clip begins in its recording. A clip's `start` can be negative
-- `bpm` is in quarter notes per minute, and `beats` and `beatUnit` are the time signature. They only affect the grid, so changing them never moves clips
+- Times are in seconds, volumes in decibels (`SILENT` or lower is off, and `LOUDEST` is the highest), and `pan` is from -100 (left) to 100 (right). `offset` is where the clip begins in its recording. A clip's `start` can be negative
+- `bpm` is in quarter notes per minute, and `beats` and `beatUnit` are the time signature. The time signature only affects the grid. Clips stay on their bar and beat when the tempo changes, so change it with `setTempo` in `Clips.js`, which updates their `start`. Their lengths stay the same until there's stretching
+	- `view.followTempo` does the same to the zoom, scrolling, playhead, range and the timeline's length, so nothing moves on screen or in the overview. The length only changes if speeding up leaves a clip which wouldn't fit. It compares the state's tempo with `view.bpm`, so it also works for undo
+	- `engine.position` is converted to the current tempo, as playback only restarts once the tempo has been let go of. The tempo can't be changed while recording
 - `reversed` is left out unless it's true. A reversed clip plays the same part of its recording backwards, so `offset` is still the earliest time it uses, which is heard at the clip's end. Use `toRecordingTime` and `fromRecordingTime` in `Clips.js` to convert times instead of adding `offset`
 - `height` is in pixels, and is left out until a track is resized by dragging its bottom edge. Rows can all be different, so use `getHeight`, `rowToY` and `yToRow` in `Clips.js` instead of multiplying. Short tracks hide their meter, then their volume and panning, and clips on them hide their labels
 - `color` is an index into `TRACK_COLORS`. The order of `tracks` is the order on screen
-- A group is a recording the session uses. Its `files` are IDs in the library, and it has whichever kinds are linked. Audio and transcripts aren't part of the state, so undo doesn't copy them
+- A group is a recording the session uses. Its `files` are IDs in the library, and it has whichever kinds are grouped. Audio and transcripts aren't part of the state, so undo doesn't copy them
 
 ### Changing it
 Never change `project.state` directly, or undo and redrawing will miss it.
@@ -130,24 +140,14 @@ Never change `project.state` directly, or undo and redrawing will miss it.
 
 Everything on screen updates through `project.onChange`. The selection, range, gap, view and playhead aren't part of the project, so they aren't saved or undone.
 
-### Links and layers
-`design.md` explains what these are for. In short, a clip is a window over its contents, which are normally one recording.
+### Timeline links
 
-- Clips with no `layers` have every file of their group. That's the hard link, and most clips never need more. `getLayerParts` gives every clip's layers in the same form, so nothing else has to check
-- The library decides the hard links, see "Links between files". Groups only follow them
-- Linking, unlinking or editing a layer gives a clip its own `layers`, which is the soft link. The comment at the top of `Layers.js` describes them. The clip's `offset` and `duration` then say which part of those shows, so moving, trimming, splitting, slipping and reversing work the same as for any clip
-- `getLayerParts` returns parts, which have the same times as a simple clip. So `toRecordingTime`, drawing and playback use parts instead of clips
-- Never change layers in place, as split and copied clips share them
-- `clip.group` is only the first recording. Use `getClipGroups` for all of them
-- Editing one layer keeps only what the clip shows, then `fit` makes the clip fit around it. Anything touching an end of the clip gets the rest of its recording back, so trimming can still reveal it
-- `pairLayers` decides what the combined view draws together: each transcript goes over the audio of the same recording, or otherwise any audio without one. Videos have nothing to draw, so it leaves them out, and a clip with only a video is blank. Their layers show the file's name
-- `isOpen` is whether a clip shows its layers. `track.openLayers` is how many rows that takes, which `fitOpenLayers` works out after every edit
-- `view.findClip` never finds layers, and `view.findLayer` finds nothing else. Only one part of a layer can be selected, in `view.layer`, and never along with clips
-- Layers have no title bars, as the author found them unnecessary. Any part of a layer drags it, and the recording's name is only shown if the clip has several. They have no mute or solo either, as the track's are enough
-- A range covers whole clips, even when it's drawn across their layers
+- A clip uses one recording via `clip.group`. A file placed by itself can specify `clip.kind`. The waveform, transcript and video use the same clip window, including trims and reversal.
+- Link (Ctrl+L) assigns a shared `clip.link` ID to separate timeline clips. Unlink (Ctrl+Shift+L) removes it. Links are part of session history. Position and track differences are preserved during moves. Splitting gives the right side a new link and pasting makes independent links.
+- Volume and pan belong to individual clips. Selecting one linked member targets its mix controls while movement affects all members.
 
 ## Sessions and files
-This follows the old editor. The Files panel is one list of everything which is loaded: sessions, and the audio and transcripts they can all use. New things go at the end, and dragging reorders them. The tabs have their own order, which is also changed by dragging. A session isn't a container for files, it only uses them. The code calls a session's state a project, and its place in the list a tab, even when it isn't open.
+This follows the old editor. The Files panel is one list of everything which is loaded: sessions, and the audio and transcripts they can all use. New things go at the end, and dragging reorders them. The tabs have their own order, which is also changed by dragging. When the open tabs no longer fit, use the wheel over the tabs, scroll horizontally on a trackpad or click the arrows at either end. Scrolling leaves the current tab and playback alone. A session isn't a container for files, it only uses them. The code calls a session's state a project, and its place in the list a tab, even when it isn't open.
 
 - `tabs.sessions` is every session in the list, and `tabs.open` is the ones which are open, along with recordings. `library.listed` is the files
 - Names and formats are shown by default, as the author asked. Names never have an extension, in the panel or the tabs, as the format says it. A row's tooltip has the whole file name. Right clicking the header shows other columns, and clicking one sorts by it: up, down, then back to the user's own order. The browser remembers both. To add a column, add it to `COLUMNS` in `FileColumns.js`, and give the rows its value in `FileRows.js`, and in `getEntries` for sessions
@@ -155,43 +155,51 @@ This follows the old editor. The Files panel is one list of everything which is 
 - There's no column for sample rate, as the browser converts audio to its own rate and doesn't say what it was
 - `FileList` doesn't update while rows are being dragged, as sorting could rebuild the list, and the browser then never says the drag ended
 - Importing only adds to the list, so it isn't an edit and can't be undone. Dragging a file, or "Add at playhead" in its menu, puts it in the current session
-- Double clicking a session opens it in a tab. So does double clicking a file or a linked recording. A recording's arrow shows its files as rows inside it, and double clicking one of those opens only that. Double clicking used to show the rows, but the author didn't like it
-- Those rows can be dragged separately, which gives a clip with only that layer. `findChosen` turns selected rows into a file with a `kind`, and `library.getSource` makes what `placeSources` needs from it. Choosing every file is the same as choosing the recording
+- Double clicking a session opens it in a tab. So does double clicking a file or a grouped recording. A recording's arrow shows its files as rows inside it, and double clicking one of those opens only that. Double clicking used to show the rows, but the author didn't like it
+- Those rows can be dragged separately, which gives a clip with only that file. `findChosen` turns selected rows into a file with a `kind`, and `library.getSource` makes what `placeSources` needs from it. Choosing every file is the same as choosing the recording
 - Every row has `files`, the IDs of everything which belongs to it, so commands don't need to know what kind of row it is. `getRowFiles` collects them
-- Deleting one file of a recording unlinks it first, so the others stay
+- Deleting one file of a recording ungroups it first, so the others stay
 - `state.groups` is only the recordings a session has used. `placeSources` adds a group the first time one is placed. Groups stay if their clips are deleted, but aren't saved
 - Loading exactly the same file twice gives the one which is already listed
 - Closing a tab only hides the session. It stays in the list with its undo, view and unsaved changes, so closing doesn't ask anything. That's why its close button is safe, when the author otherwise finds those too easy to click by accident
 - Deleting a session from the list is what removes it, and asks about unsaved changes. Its files stay in the list
-- Deleting a file deletes it from the clips of every session, as an edit each of them can undo. It asks first if any session uses it, open or not. Files are only marked as not listed, and recordings deleted whole stay linked, so `files.addUsed` can bring them back if undo or pasting needs them. Unlinking can't be undone, so deleting only a transcript can't be either
+- Deleting a file deletes it from the clips of every session, as an edit each of them can undo. It asks first if any session uses it, open or not. Files are only marked as not listed, and recordings deleted whole stay grouped, so `files.addUsed` can bring them back if undo or pasting needs them. Ungrouping can't be undone, so deleting only a transcript can't be either
 - Only deleting takes something off the list, even a session which was never used
 - There can be no sessions open. Then `tabs.current` is `tabs.nothing`, an empty stand-in so other code doesn't need to check, and the timeline is hidden. It must never be edited: commands which work without a session have `where: "anywhere"` in `Commands.js`. Menu items which aren't commands have to check `hasSession`
 
-### Links between files
-Audio, transcripts and videos are separate files, which know nothing about each other. A link in `library.links` is the only relation between them, and is what `design.md` calls a hard link. It has at most one file of each kind in `KINDS`. The Files panel shows it as one row with its files inside.
+### Groups in the Files panel
 
-- Selecting files and choosing "Link" or "Unlink" makes and removes them, whatever the files are called and wherever they came from. Ctrl+L and Ctrl+Shift+L do this if the Files panel was used last, and otherwise link clips
-- Presets, opening a session and importing make them too. New files are linked to the only other one with the same name, in either order, preferring files imported along with them. If several of a kind match, none of that kind are linked
-- Linking a file to one which is already linked adds it to that link, if there's none of its kind. Unlinking only some of a recording's files takes those out, and the rest stay linked
-- Dropping one transcript onto a clip or a file, or "Import transcript..." in their menus, links it to that one. If the audio already had one, that becomes a separate file
-- `getLinkProblem` says why files can't be linked. A transcript which lasts over a second longer than the audio is probably for something else. That isn't known for presets until the audio is decoded, so `links.checkLength` unlinks them then
-- After changing any links, call `links.apply`. It closes tabs which showed all of a recording, if it isn't the same any more. It runs `followLinks` on every version of every session, so undo never goes back to an old link. Links can't be undone, but unlinking and linking again gets everything back
-- One file leads each recording: the audio, or otherwise the video, or otherwise the transcript. `getLeadKind` decides this, and `KINDS` is only the order of the layers. The recording is as long as its lead. Clips of the whole recording belong to the audio, so they gain and lose its transcript and video. A transcript placed by itself stays by itself, even if it's linked later. Clips with their own `layers` keep them, and `separateFile` gives those a group with only that file
+- Group (Ctrl+G) makes a recording from up to one file of each kind. Ungroup (Ctrl+Shift+G) separates the selected files from their group. The library stores these groups in `library.groups`. The Files panel uses `fileGroup` for the expandable row and `groupFile` for each member. Presets and sessions can supply groups. Imports group unique matching filenames automatically.
+- The leading file is audio, then video, then transcript. It determines the duration. Dropping a transcript onto audio or choosing "Import transcript..." associates it with the recording. `getGroupProblem` checks kinds and lengths.
+- `fileGroups.apply` updates the clipboard and every session history using `followGroups`, and closes tabs whose grouping changed. File grouping is independent of timeline undo.
+
+### Exporting audio
+Choose File > Export audio... in a session. An active time selection is the default. The selection sets the start and end across all tracks. The whole session runs from zero to the last clip's end. Both follow playback volume, pan, mute and solo, without looping or the metronome.
+
+- Stereo keeps both sides of the mix. Mono (merged) averages the left and right channels after panning. Mono (left only) and Mono (right only) keep just the chosen side
+- The playback sample rate skips conversion. Choosing a different rate enables the same resampling methods as PSOLA, with 64-point sinc selected by default
+- WAV offers the playback rate plus 44100, 48000 and 96000 Hz. 16-bit PCM clips peaks above full scale. 32-bit float preserves them
+- MP3 offers 44100 and 48000 Hz and constant bitrates from 128 to 320 kbps. The default is 192 kbps. The size is an estimate. MP3 adds encoder delay and padding, so use WAV for sample-exact cuts
+- Browsers with a save picker write blocks directly to the chosen file. Others collect the blocks for one download. Closing the window stops the export. Standard WAV files must fit the 32-bit RIFF size limit (about 4 GB)
+
+MP3 encoding runs locally using [LAME](https://lame.sourceforge.io/) via [@breezystack/lamejs 1.2.7](https://www.npmjs.com/package/@breezystack/lamejs/v/1.2.7). The studio loads the unmodified ES module in `scripts/lib/lamejs.js` only for MP3 exports. See the [source](https://github.com/shijinyu/lamejs), [package notice](../scripts/lib/lamejs-license.txt), [LGPL v3](../scripts/lib/lgpl-3.0.txt) and [GPL v3](../scripts/lib/gpl-3.0.txt).
 
 ### Exporting presets
 "Export preset..." is in the File menu, and when right clicking anything in the Files panel, which only exports what's selected. It writes `index.json` and a `recordings` folder, which can be uploaded anywhere. It needs `showDirectoryPicker`, so it only works in Chrome and Edge.
 
 - Links in the index are relative. Videos from presets stay as links to where they were, unless the user chooses to copy them
-- Transcripts include any edited timing. `createTranscript` writes Gentle JSON so `old-mixer.html` can read it, plus `tiers` with the exact timing, which `readTranscript` prefers
+- Preset transcripts include timing corrections from both views. `createTranscript` writes Gentle JSON so `old-mixer.html` can read it, plus `tiers` with the exact timing, which `readTranscript` prefers
 - Sound taken from a video becomes a 16 bit WAV. Any other audio is copied as it is
 - The index is written last, and files which are already the same are left alone. Files from an earlier export which aren't used any more aren't deleted
 
 ### Videos
-Importing a video lists two linked files: the video, and its sound as ordinary audio. The video itself is always silent, so nothing about playback has to change. If there's already audio with the same name and about the same length, such as a WAV beside it, the video is linked to that instead. `addVideo` in `Files.js` does this.
+Importing a video lists two grouped files: the video, and its sound as ordinary audio. The video itself is always silent, so nothing about playback has to change. If there's already audio with the same name and about the same length, such as a WAV beside it, the video is grouped with that instead. `addVideo` in `Files.js` does this.
 
-- Videos from presets are never downloaded, as they're huge. The browser can play them from their link, so their status goes straight to "ready". Their length isn't known until `files.prepare` needs it, which is only if they're used without audio
-- A video in the library only has a `blob`, or a link as its `path`. The player will need one or the other
-- A missing video only turns a clip red if the clip has no audio or transcript. Otherwise only its layer is red
+- Adding a preset skips downloading its videos. The browser can play them from their link, so their status goes straight to "ready". Their length isn't known until `files.prepare` needs it, which is only if they're used without audio
+- A video in the library only has a `blob`, or a link as its `path`. The Video panel opens it only while visible and releases it when hidden. A wheel turns over the picture while it's buffering, once that has taken 0.3 seconds. Playback doesn't wait for it, as the audio engine keeps the time
+- The Video panel previews sessions and recording tabs. It is under the Clip panel by default, and Window > Video opens it if closed. The highest track with video at the playhead wins, respecting mute and solo. On the same track the last clip drawn wins
+- The preview follows the playhead through trims, cuts, loops and trims. It seeks when paused or reversed. During forward playback it corrects drift over 80 ms and seeks at cuts. Short clips can pass before the browser has decoded a frame
+- A missing video only turns a clip red if the clip has no audio or transcript
 
 ### Switching
 There is one `Project`, one `TimelineView` and one of everything else on the page. Switching tabs changes what they hold, instead of building the page again. `tabs.show` puts the current one away and brings out another.
@@ -212,35 +220,50 @@ The Files panel, copied clips, snapping, the kind of grid, following the playhea
 - Opening a file which is already loaded shows its session, if the browser can tell. Files which were dropped in can't be recognised
 
 ### Recordings in tabs
-A recording can be open in a tab beside the sessions. `design.md` calls this the single view. It opens by double clicking a recording in the Files panel, or "Open" in its menu. Double clicking a clip's name on the timeline shows its layers, like the arrow, and double clicking one of those opens the recording zoomed to the part the clip uses. Clips with no layers to show open straight away.
+A recording can be open in a tab beside the sessions. `design.md` calls this the single view. It opens by double clicking a recording in the Files panel, or "Open" in its menu. Double clicking the title bar opens the recording zoomed to the part the clip uses.
 
 - It's a session with one track and one clip, made by `createFileTab`, so playing, zooming, ranges, looping and undo all work without their own code. These tabs are in `tabs.open` and `tabs.fileTabs`, but never in `tabs.sessions`. `studio.isFile` is whether one is on screen, and `view.isSingle` is the same for the timeline
 - The clip can't be selected or changed. Only commands with a `where` of `"open"` or `"anywhere"` in `Commands.js` work. A range can be copied, and pasted into a session
-- The audio, the transcript and both together are three different tabs, as the author sees them as separate things. `tab.files` is which files it shows, like a group's. Opening a layer, from a clip or the Files panel, opens only that one
-- A transcript's tab knows nothing about any audio, whether or not it's linked. It makes no sound, the overview draws its words instead of a waveform, and it's as long as its labels, with a second spare so the last one can be made longer. Words fill the top half and phonemes the bottom half
-- Timing can be changed in two of the tabs, so `timing.set` gives each change to the other one, where it's another step in its undo
+- The audio, the transcript and both together are three different tabs, as the author sees them as separate things. `tab.files` is which files it shows, like a group's. Opening a file inside a Files panel group opens only that file
+- A transcript's tab knows nothing about any audio, whether or not it's grouped. It makes no sound, the overview draws its words instead of a waveform, and it's as long as its labels, with a second spare so the last one can be made longer. Words fill the top half and phonemes the bottom half
+- In single view, `timing.set` shares corrections with the recording tabs showing that transcript.
 - There's no tempo, metronome or recording, and the ruler always shows time
 - Dragging the line where a label starts or ends changes its timing, at any height. `moveBoundary` moves everything at that time in every tier, so words stay lined up with their phonemes. Nothing can overlap
-	- Holding Ctrl uses `stretchWords`, which treats words like clips being stretched, so their phonemes are spread out evenly. If two words touch there, both are stretched and stay joined. Lines inside a word move as usual
-	- Holding Shift only moves the start or the end, which separates labels that touch. With Ctrl as well, only one word is stretched
+- Phonemes can't leave their word, and those which touch inside a word can't be separated. The author asked for both. `findWord` in `Labels.js` decides which word one belongs to. Labels which aren't in a word are left alone
+- Dragging a word's label slides it with its phonemes, and stops at the words beside it. Dragging a phoneme's slides it between its neighbours, which change length to stay joined. The first and last in a word can't slide, so dragging those selects a range as usual. If a word only has one phoneme, dragging that slides the word
+- Labels completely inside the range are selected, and drawn brighter. With two or more, dragging any of them by its label slides them all, and the range and playhead follow. Dragging through the waveform still selects a new range, and clicking clears it. `findBlock` finds what's selected and `moveBlock` slides it
+	- Selected words keep the gaps between them, and stop at the words beside them. Where the selection begins or ends partway through a word, the phonemes beside it change length to stay joined, and the edge of the word inside the selection moves
+	- The range isn't part of undo, so undoing a slide leaves it where it was dragged to
+	- Holding Shift uses `stretchWords`, which treats words like clips being stretched, so their phonemes are spread out evenly. If two words touch there, both are stretched and stay joined. Lines inside a word move as usual
+	- Holding Ctrl only moves the start or the end, which separates words that touch. Inside a word it does the same as without Ctrl. With Shift as well, only one word is stretched
 	- If an end of the range is on the same line, dragging it through the waveform moves the range. Dragging it on a row of labels, or with Ctrl or Shift, changes the timing
-- Tabs have the name of their file, or of the link if there are several. `tabs.describe` chooses this
-- Unlinking closes the tab with everything in it, and leaves those of its files
-- The state also has the transcript's `tiers` and `importedTiers`, and `timing.share` copies them to the library after every edit or undo, so every clip shows them. Nothing inside this state is changed in place, so its copies are shallow, which keeps dragging fast with long transcripts
+- Double clicking the text of a word or phoneme changes it, as well as selecting its time. Right clicking one works too, including through the waveform. `timing.startRenaming` puts a text box over it. It changes the transcript everywhere, and is part of this tab's undo. The author only wanted this in single view for now
+- Tabs have the name of their file, or the group's name when several files are open together. `tabs.describe` chooses this
+- Ungrouping closes the tab with everything in it, and leaves those of its files
+- The state also has the transcript's `tiers` and `importedTiers`, and `timing.share` copies them to the library after every edit or undo, so all clips show them. Nothing inside this state is changed in place, so its copies are shallow, which keeps dragging fast with long transcripts
 - Closed tabs keep their undo until the file is deleted
 - They can't be saved by themselves, see "Transcripts"
 
 ### Names
-Double click a tab to rename it, or right click it. The name is always the file's name, and the editor can't rename files. So renaming a session which has a file counts as an unsaved change, and saving it asks where to put a new file. The old one is left alone.
+Double click a tab or track to rename it, or right click anything in the Files panel. Double clicking there already opens things. `createNameBox` in `Page.js` is the text box, apart from tracks, whose names are always text boxes.
 
-Browsers keep Ctrl+W and Ctrl+Tab for themselves, so closing and switching have no shortcuts until the user chooses some.
+Renaming a file or recording only changes what Phomeme calls it. Its `path` stays the same, as that's how sessions find it again, and they save its `name` if it's different. Files keep their extension, which isn't shown. Renaming a recording also renames the files inside it which had the same name as its lead. Every session follows, but it isn't part of their undo. `files.renameFiles` does this, and "Reset name" (`files.resetNames`) puts back the names from before, including of everything inside a recording. Preset folders aren't saved, so neither are their names.
+
+A session's name is always its file's name, and the editor can't rename files. So renaming one which has a file counts as an unsaved change, and saving it asks where to put a new file. The old one is left alone.
+
+Alt+W closes a tab, and Alt+Left and Alt+Right switch between them, as browsers keep Ctrl+W and Ctrl+Tab for themselves.
 
 ## Session files
-A `.phomeme` file is JSON: `{ format, files, state }`. It doesn't contain any audio. `files` describes every file by its ID, and transcripts are included whole. Which are linked comes from the groups in the state:
+A `.phomeme` file is JSON: `{ format, files, state }`. It doesn't contain any audio. `files` describes every file by its ID, and transcripts are included whole. The session stores source file groups in `state.groups` and timeline links on each linked clip as `clip.link`.
 
     "files": { "file1": { "kind": "audio", "path": "voices/a.wav", "duration": 6 }, "file2": { "kind": "transcript", "path": "a.json", "duration": 5, "tiers": [] } }
 
 An earlier version was a ZIP with the audio inside. The author chose JSON, as sessions only use files and shouldn't copy them. Opening checks everything first, and refuses damaged files instead of half loading them. The format has no version number, and nothing converts old files. Phomeme hasn't been released, so change the structure freely and don't add code for older ones.
+
+### Open recent
+File > Open recent lists the last ten sessions opened or saved with file handles, newest first. Dropped sessions count when the browser supplies a handle. Files with the same name in different folders are separate entries. Choosing an open session switches to its tab.
+
+IndexedDB stores the handles for this site in `phomeme-recent`. The browser may ask for permission when a session is chosen. Refusing access keeps the entry. If the file is missing, the editor removes the entry. Clear list forgets the handles and leaves the files and open tabs alone. Without persistent storage the list lasts until the page closes. Uploads and downloads without handles don't appear.
 
 ### Missing files
 Browsers can't open a file from its path, so audio is missing whenever a session is opened, unless it can be found without asking. A missing file is in the library and the Files panel as usual, with "missing" as its `status`. Its clips can be edited but are silent and drawn in red. `files.fillAudio` gives it the audio, which fixes every session and their undo at once.
@@ -266,10 +289,11 @@ File > Add preset lists the voices in `presets.json`, then those the user added 
 
 What was picked appears in the Files panel straight away, as a folder with only those recordings in it. Adding more from the same preset puts them in the same folder. The author asked for this instead of a separate panel, and for each row to show what it really contains, such as "Transcript + audio".
 
-Files from presets are the same as any others once they're listed. `addRecording` puts them in the library with a `folder`, and links them. So they can be unlinked, and linked to the user's own files.
+Files from presets are the same as any others once they're listed. `addRecording` puts them in the library with a `folder`, and groups them. Users can ungroup them and group them with their own files.
 
 - Audio is downloaded straight away, but only decoded by `files.prepare` when it's first used. All 57 minutes of Rosen is 54 MB before that, but over 1 GB once decoded
-- A recording linked to a file outside its folder is shown where its audio is. Unlinking puts each file back where it was
+- A recording grouped with a file outside its folder is shown where its audio is. Ungrouping puts each file back where it was
+- Files which are downloading have a bar along the bottom of their row, as the author asked. A recording's combines the bars of its files, and a preset's folder combines its recordings. Audio fills 90% of a recording's, as it's nearly all of the download (`SHARES` in `FileRows.js`). Sites give the size of compressed files, such as most transcripts, before they're unpacked, so once more than that arrives the progress is null and the bar pulses instead
 - Failed downloads stay in the list so they can be retried, from the right click menu
 - Folders aren't saved. A session's own recordings are listed by themselves when it's opened, unless their folder is there
 
@@ -294,12 +318,12 @@ Anyone can host a preset or share a session, so neither is trusted.
 - Opening a session asks before downloading from anywhere which isn't in the folder of a listed preset, or a session could reveal who opened it
 
 ## Transcripts
-A transcript is a list of tiers, like in Praat: `{ name, labels }`, where the labels are `{ start, end, label }` in order. Nothing links tiers except their times, and nothing assumes they're words and phonemes. Gentle gives `words` and `phones`, WebMAUS gives `ORT`, `KAN` and `MAU`.
+A transcript is a list of tiers, like in Praat: `{ name, labels }`, where the labels are `{ start, end, label }` in order. Only timing connects the tiers, and nothing assumes they're words and phonemes. Gentle gives `words` and `phones`, WebMAUS gives `ORT`, `KAN` and `MAU`.
 
-- They're files in the library like audio is, not in `project.state`. So every session shares them, and copying the state for undo stays fast. Changing the timing can only be undone in a tab which shows it. It does make the sessions which use it unsaved
-- Sessions save them, unlike audio. A transcript in the library is the same one if it has the same name and was imported with the same timing. If only one of the two has changed timing since, the changes are used. If both have, the one already loaded is kept, and the status bar says so
-- `importedTiers` is the timing from before the user changed any, and always has the same labels. Sessions only save it if it's different. "Reset all timing" and "Reset timing of" in the right click menu of its tab use it. `resetLabel` also resets the phonemes inside a word, and anything which would overlap
-- Changed timing is only saved in sessions which use the transcript. Its tab has a dot until one is saved, and leaving the page gives a warning
+- Every session shares the recording's transcript in the library. Single view edits update all uses of the transcript.
+- Sessions save transcripts, unlike audio. A transcript in the library is the same one if it has the same name and was imported with the same timing. If only one of the two has changed timing since, the changes are used. If both have, the one already loaded is kept, and the status bar says so
+- `importedTiers` is the timing and text from before the user changed any, and always has the same number of labels. Sessions only save it if it's different. Right click a word or phoneme in single view and choose Reset to undo every change to its timing and text, everywhere. "Reset transcript" does this for all of them. `resetLabel` also resets the phonemes inside a word, and anything which would overlap
+- Single-view corrections are saved in sessions which use the transcript. Its tab has a dot until one is saved, and leaving the page gives a warning
 - Clips don't stretch to fit corrected timing yet, as there's no stretching. Only their labels move
 - Labels keep the symbols of the aligner which made them, except that Gentle's position endings are removed (`k_B` becomes `k`). Mixing will need `tools/lookup/lookup.json` to compare aligners
 - Silence is a gap, but WebMAUS also has its own label for it, `<p:>`, which is kept
@@ -315,13 +339,14 @@ Dragging along the ruler only moves the playhead. Ranges are selected on the tra
 
 If there's a range, only the range plays: it starts at the beginning of it, or at the playhead if that's inside, and stops at the end. With looping on the range repeats, or everything up to the last clip if there's no range.
 
-View > Follow playhead turns off everything here, so the view only moves when the user moves it, and dragging the playhead stops at the edges instead of scrolling. Typing a time and going to the end still scroll there, as those are asking to see it. It's `view.followsPlayhead`. Continuous scrolling needs it, so turning that on turns this on, and turning this off turns that off. While playing, the view turns a page at a time. With View > Continuous scrolling on, it scrolls to keep the playhead in the middle instead, except near the ends of the timeline, where the view stops and the playhead moves. `view.scrollsContinuously` is the option, and `view.isCentring` is whether it's happening now. Scrolling sideways pauses it, so the user can look elsewhere, until the playhead reaches the middle or leaves the view. Scrolling over the overview zooms to the mouse's place in the bar, which also pauses it. `glideTo` moves there smoothly, and any other call to `setView` stops it. Anything new which scrolls sideways for the user should set `isCentring` to false.
+View > Follow playhead turns off everything here, so the view only moves when the user moves it, and dragging the playhead stops at the edges instead of scrolling. Typing a time and going to the end still scroll there, as those are asking to see it. It's `view.followsPlayhead`. Continuous scrolling needs it, so turning that on turns this on, and turning this off turns that off. While playing, the view turns a page at a time. With View > Continuous scrolling on, it scrolls to keep the playhead in the middle instead, except near the ends of the timeline, where the view stops and the playhead moves. `view.scrollsContinuously` is the option, and `view.isCentring` is whether it's happening now. Scrolling sideways pauses it, so the user can look elsewhere, until the playhead reaches the middle or leaves the view. Scrolling over the overview zooms to the mouse's place in the bar, which also pauses it. The overview, ruler, tracks and zoom commands share the same easing. `startGlide` accumulates wheel steps and `stepGlide` moves towards the target on each draw. The ruler and tracks keep the time under the pointer steady. Buttons and shortcuts zoom around the visible playhead or the middle of the view. During continuous scrolling they follow the moving playhead, as does wheel zoom over the ruler and tracks. Shift + wheel glides sideways at the current zoom. Repeated steps accumulate, and reversing direction immediately drops any remaining movement. Horizontal trackpad scrolling stays direct. Fitting the timeline cancels either glide. Anything new which scrolls sideways for the user should set `isCentring` to false.
 
 The stop button pauses, or goes to 0:00 if nothing is playing. The author asked for this. Space is different: it returns the playhead to where playing started, so the same part can be replayed.
 
 ### Metronome
 `Metronome.js` ticks on every beat while playing or recording, with a higher sound on the first beat of each bar. The engine starts and stops it, and gives it the same passes it uses for clips, so it stays in time while looping. Changing the tempo, time signature or sound while it's running only replaces ticks which haven't played yet.
 
+- The tempo tapper plays the chosen sound on every tap, even while the metronome is running. The first tap and the start of each bar after it are higher, following the time signature. It finds the best fit through up to 32 taps, rounded to a whole number, which replaces "Tap" on the button. It starts again after 3 seconds without one. The tempo only changes with "Apply", which also closes the panel, so it's a single undo. Its panel is a `dialog` which isn't modal, so look for `dialog:modal` to tell if the page is blocked. Any key taps while it has the focus, and clicking elsewhere gives the keys back to the page
 - To add a sound, add it to `SOUNDS`. They're made from numbers, so there are no files to load
 - It plays through `engine.output`, so it's on the level meter in the top bar. That meter shows everything being played, and nothing else. While recording, the microphone is only on its track's meter
 - If recording without the other tracks, it plays by itself, and the recording is lined up with it. The microphone can hear it if it's played through speakers
@@ -344,7 +369,7 @@ Nothing has a delete button beside it, because those are too easy to click by ac
 
 Double clicking the space before a clip selects the gap, and Delete closes it. That cuts the time out of every track, unless Ripple all tracks is off, where only that track moves. There's no gap after the last clip. `view.gap` and selected clips are never set together.
 
-`findClip` says which part of a clip the mouse is over. Dragging the bar with its name (`"bar"`) moves it, dragging its edges trims it, and dragging anywhere else (`"body"`, or empty space) selects a range. It covers every row between where the drag began and the mouse, including empty ones below the tracks. Its ends can be dragged afterwards, which keeps the same rows. A range can be any length, but one with no length is cleared when the mouse is released. Loops last at least 0.01 seconds, however short the range is. There's no separate box selection. Word and phoneme labels act like the bar: dragging or clicking them moves or selects the whole clip. `findHandle` in `TimelineInput.js` decides that. The waveform between the two rows is still for ranges, even within a word. Double clicking on a phoneme's label selects its time as a range, and anywhere else within a word's time selects the word. Between words, or without a transcript, it selects all of the clip. On the clip's name, it opens the recording. Holding Shift or Ctrl extends the range to reach it. `findLabel` in `TimelineView.js` finds labels, and ignores ones which are too small to have lines around them. Holding Ctrl and dragging a word or phoneme splits it out of its clip, using the same places as double clicking. If the mouse is inside the range, it takes the range instead: it cuts that part out and moves it, leaving a gap, as one undo. Everything in the range moves, on every track it covers, whether or not it lines up with words. `findPiece` in `TimelineInput.js` decides which, and `pickUpPiece` turns it into the same kind of drag as moving a clip by its bar. Clicking only selects a clip on its bar or labels. Clicking the rest of it is the same as clicking empty space: it moves the playhead, and clears the range and selection. Escape clears the range too.
+`findClip` says which part of a clip the mouse is over. Dragging the bar with its name (`"bar"`) moves it, dragging its edges trims it, and dragging anywhere else (`"body"`, or empty space) selects a range. It covers every row between where the drag began and the mouse, including empty ones below the tracks. Its ends can be dragged afterwards, which keeps the same rows. A range can be any length, but one with no length is cleared when the mouse is released. Loops last at least 0.01 seconds, however short the range is. There's no separate box selection. Double clicking on a phoneme's label selects its time as a range, and anywhere else within a word's time selects the word. Between words, or without a transcript, it selects all of the clip. On the clip's name, it opens the recording. Holding Shift or Ctrl extends the range to reach it. `findLabel` in `TimelineView.js` finds labels, and ignores ones which are too small to have lines around them. Holding Shift and dragging a word or phoneme splits it out of its clip (`splitWord`), using the same places as double clicking. Without a key, dragging a label moves the whole clip. Users can right click it in Preferences and choose "Use no keys" to split by dragging labels with no key. Holding Shift and dragging inside the range (`splitPiece`) cuts that part out instead and moves it, leaving a gap, as one undo. Everything in the range moves, on every track it covers, whether or not it lines up with words. `findPiece` in `TimelineInput.js` decides which, and `pickUpPiece` turns it into the same kind of drag as moving a clip by its bar. Clicking the bar or a label on the timeline selects the clip. Clicking the rest of it is the same as clicking empty space: it moves the playhead, and clears the range and selection. Escape clears the range too.
 
 `view.range` is `{ top, bottom, start, end }`, where the top and bottom are rows. Those can be below the last track, and the range stays where it is if tracks are added, deleted or reordered. `cutRange` removes that part of the clips on those tracks and leaves a gap, so nothing else moves. Selecting a range with `selectRange` also selects the clips it covers, so they can be moved or changed together, but Delete, Cut and Copy only affect the range. Selecting or moving clips afterwards, or selecting a gap, keeps the range so it can still loop, but those commands affect the clips or gap instead and the range is drawn dimmer. `view.isRangeActive` is whether they would use the range. `getRangeClips` gives the parts of clips inside a range, which is what Cut and Copy take.
 
@@ -368,11 +393,19 @@ Pasting begins on the selected track, or on a blank row below the tracks if one 
 - `addNumberEditing` in `NumberEditing.js` makes a text box work by typing, dragging and scrolling. A scroll is one undo, ending after half a second or when anything is pressed. Tempo changes by whole numbers unless Ctrl is held
 - Tempo counts quarter notes, whatever the time signature. In 6/8 at 120 BPM, each beat is a quarter of a second
 
+### Closing windows
+Windows close with an X in the top right corner, never a "Close" or "Cancel" button. The author asked for this everywhere. File > Close is the only exception, along with the items in right click menus.
+
+- `addCloseButton(dialog, onClose)` in `Page.js` adds the X. Call it for every new `dialog`. Without `onClose` it only closes the window
+- Escape has to do the same as the X. If closing does something else, such as stopping an export, listen for the dialog's `cancel` event too
+- Buttons along the bottom are only for doing something, such as "Export..." or "Apply"
+- Questions from `studio.ask` have the X already, which answers "cancel". Only list the answers which do something, such as "Save" and "Don't save"
+
 ### Greying things out
 Anything which would do nothing should be greyed out. `canSplit`, `canTrim` and `canRippleCutRange` in `Clips.js` decide for edits which depend on the playhead or range. Main buttons lose their orange when disabled
 
 ### Tools
-The toolbar is beside the continuous scrolling button, above the track names. When the track list is too narrow for it or hidden, `trackList.show` moves it to the right of the session tabs. Below 150 pixels, tracks hide their volume and panning. When hidden, the list only has no width, as its height is what makes the tracks scroll. The tools have shortcuts like any other command: V, B and Y, the same as Premiere Pro. So is S, which turns the grid's snapping on or off.
+The tools are in the top bar, so nothing moves when the track list is resized or hidden. They're disabled for recordings. The button to add a track fills the empty row below the last track, in the track list. It's hidden with the list, but adding tracks is still in the Edit menu, in the right click menu and on a shortcut. Below 150 pixels, tracks hide their volume and panning. When hidden, the list only has no width, as its height is what makes the tracks scroll. The tools have shortcuts like any other command: Q, W and E, in the same order as the buttons. S turns the grid's snapping on or off, the same as Premiere Pro.
 - **Select** does everything described above
 - **Ripple edit** trims or extends a clip and moves everything after it. Only dragging the edges of clips is different from the select tool, and it only changes the clip being held. Dragging the start leaves the clip where it is, so later clips move instead. That snaps to the clip's own words and phonemes, or trims in whole steps of the grid
 - **Slip** changes which part of the recording a clip plays, without moving its ends, the same as in FL Studio. Dragging anywhere on a clip slides every selected clip, each as far as its own recording goes. A clip which uses its whole recording can't slide. Clicking, and dragging over empty space, are the same as with the select tool
@@ -391,13 +424,23 @@ Normal edits never move other clips. The ripple versions have their own commands
 - Ripple delete does nothing if files or tracks were clicked last
 
 ## Commands and shortcuts
+Preferences opens on Audio and keeps the last selected tab while the page is open. Keyboard shortcuts and Mouse shortcuts each have their own scroll position and reset button. Use the left and right arrows on the tabs to switch. The Mouse controls reference expands below the mouse bindings.
+
 To add a command, add it to `COMMANDS` in `Commands.js`. The comment there describes what each one can have. It then appears in Preferences and its shortcut works. For a button, add one to `index.html` with the same ID and set `hasButton`, which also gives it a tooltip. For a menu, use `getItem(id)` in `Studio.js`, which fills in the name, shortcut, tick and whether it's disabled. Its second argument replaces any of those, such as "Delete gap" instead of "Delete". Don't write commands out as menu items by hand.
 
-Menus disable commands which have nothing to do, but shortcuts still run them, so each one has to cope with that. Some say what's wrong, such as linking files which can't be.
+Menus disable commands which have nothing to do, but shortcuts still run them, so each one has to cope with that. Some say what's wrong, such as grouping files which can't be.
 
 Most commands work while something is being dragged, see `runWhileDragging`. A command which edits the project needs `dragging: "edit"`, or the drag would undo it. `interrupt` in `TimelineInput.js` finishes the drag so far, runs the command, then carries on from the result, so each part is its own undo. Undo itself waits until clips are released, and commands which open windows, switch sessions or record don't work during any drag. Splitting while dragging keeps every piece selected, so it can be repeated.
 
-The browser remembers only the shortcuts which were changed. Keys never belong to two commands: choosing keys which are in use takes them from the other command. Escape, Tab and the keys inside the file list can't be changed. The browser keeps a few for itself, such as Ctrl+W.
+The browser remembers only the shortcuts which were changed. Keys never belong to two commands: choosing keys which are in use takes them from the other command. Escape, Tab and the keys inside the file list can't be changed.
+
+Browsers keep Ctrl+N, Ctrl+W and Ctrl+T for themselves, and a page in a normal tab never hears about them, so `preventDefault` can't help. Chrome and Edge do pass them on when the editor is installed as an app ("Install page as app" in the browser's menu) or is full screen. So New and Close have those keys as well as Alt+N and Alt+W, which work everywhere. A command's first key is the one menus show, so put one which always works first. In text boxes, only the commands in `WORKS_WHILE_TYPING` in `Studio.js` work, and only with Ctrl.
+
+Preferences shows held modifiers while waiting for a shortcut. Release Shift, Ctrl, Alt or a combination of them to assign it. Command counts as Ctrl. Modifier-only shortcuts run on release, so using Shift with another key or scrolling with Shift held won't also run the Shift shortcut. Lock keys can be assigned too.
+
+Under Mouse shortcuts, click the keys beside a gesture and press the replacement keys. The gesture stays fixed. For example, assign Ctrl+K to splitting out a word and hold both keys as you start dragging it. Right click to remove or reset bindings, or to choose which timeline action uses the wheel alone. The mouse instructions in this document describe the defaults.
+
+Mouse shortcuts share the keyboard shortcut storage and reset controls. Actions compete for keys within the same context, such as scrolling the timeline. The same keys can be used for other gestures and for keyboard commands. When a command shares its keys with a mouse action, tapping the keys runs the command on release. Using the mouse while holding them cancels the pending command.
 
 Clicking a button, slider or tick box never leaves it focused, or it would take keys such as Space from the shortcuts. `releaseFocusAfterMouse` in `Controls.js` does this for the whole page, so new controls don't need anything. Those reached with Tab keep the focus until the mouse is used, or Escape or Space is pressed. Enter presses them. Space never does unless the user removes its shortcut, so it always plays or stops. Text boxes, the file list, menus and windows keep it as usual.
 
@@ -423,6 +466,8 @@ A clip with no volume changes plays the original samples exactly, and splitting 
 The browser converts recordings to the sample rate of the user's audio device when importing, so "exactly" means after that conversion.
 
 Browsers can't play backwards, so `Engine.js` makes a reversed copy of the whole recording the first time a reversed clip uses it. This doubles the memory for that recording, but every clip shares the copy, and trimming or splitting doesn't need another.
+
+The author asked for volume to have no upper limit. `LOUDEST` is 300 dB, only because a clip and its track multiply together, and the browser's audio can't hold more than about 770 dB. Going past it would play nothing.
 
 Panning turns down the opposite side, which keeps the centre exact. `StereoPannerNode` isn't used because it makes mono recordings 3 dB quieter in the centre. Clips and tracks use the same method, but a clip only gets the extra nodes once it's panned.
 

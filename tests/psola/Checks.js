@@ -2,7 +2,7 @@
 
 import { Psola, windowNames } from "../../scripts/psola/Psola.js";
 import { detectionDefaults, methods } from "../../scripts/psola/Detection.js";
-import { createInterpolator, interpolations } from "../../scripts/psola/Resample.js";
+import { createInterpolator, interpolations } from "../../scripts/audio/Resample.js";
 import { Kind } from "../../scripts/psola/PitchMarks.js";
 
 const sampleRate = 44100;

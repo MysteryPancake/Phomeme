@@ -37,7 +37,7 @@ export function createTab(state, name, handle = null) {
 }
 
 // A recording or one of its files, open by itself. The files are the { kind: ID } it shows, and it knows nothing about any
-// others they're linked to. It's edited as a session with a single clip which can't be changed, so playing, selecting and
+// others they're grouped with. It's edited as a session with a single clip which can't be changed, so playing, selecting and
 // undo all work the same. The state also has the transcript's tiers from the library, and changing them there changes them
 // everywhere. They're never changed in place and nor is anything else, so copying the state doesn't have to copy what's inside it
 export function createFileTab({ name, files, duration }, transcript) {
@@ -53,6 +53,6 @@ export function getHistory({ state, undoStack, redoStack }) {
 	return [state, ...undoStack, ...redoStack];
 }
 
-export function getGroupFiles({ groups }) {
+export function getSessionFileIds({ groups }) {
 	return groups.flatMap((group) => Object.values(group.files));
 }

@@ -1,6 +1,6 @@
 // The window for exporting a preset. PresetExport.js does the writing
 
-import { count } from "./Page.js";
+import { addCloseButton, count } from "./Page.js";
 import { countExisting, describeRecording, isOnline, planFiles, writePreset } from "./PresetExport.js";
 
 export class ExportWindow {
@@ -12,7 +12,6 @@ export class ExportWindow {
 		this.fields = dialog.querySelector("fieldset");
 		[this.name, this.author, this.description] = ["name", "author", "description"].map((name) => dialog.querySelector(`[name=${name}]`));
 		this.list = dialog.querySelector(".presets");
-		this.all = dialog.querySelector(".all");
 		this.copies = dialog.querySelector(".copies");
 		this.message = dialog.querySelector(".message");
 		this.button = dialog.querySelector("[type=submit]");
@@ -20,19 +19,15 @@ export class ExportWindow {
 			e.preventDefault();
 			this.export();
 		});
-		dialog.addEventListener("input", (e) => e.target !== this.all && this.update());
-		this.all.addEventListener("change", () => {
-			for (const { box } of this.rows) box.checked = this.all.checked && !box.disabled;
-			this.update();
-		});
-		dialog.querySelector(".cancel").addEventListener("click", () => this.cancel());
+		dialog.addEventListener("input", () => this.update());
+		addCloseButton(dialog, () => this.cancel());
 		dialog.addEventListener("cancel", (e) => {
 			e.preventDefault();
 			this.cancel();
 		});
 	}
 
-	// Recordings are from the library, as { link, files }. The details are { name, author, description }
+	// Recordings are from the library, as { group, files }. The details are { name, author, description }
 	show(recordings, details) {
 		for (const key of ["name", "author", "description"]) this[key].value = details[key] || "";
 		this.rows = recordings.map((recording) => this.createRow(describeRecording(recording)));
@@ -73,10 +68,6 @@ export class ExportWindow {
 
 	update() {
 		const chosen = this.getChosen();
-		const usable = this.rows.filter(({ box }) => !box.disabled).length;
-		this.all.checked = usable > 0 && chosen.length === usable;
-		this.all.indeterminate = chosen.length > 0 && !this.all.checked;
-		this.all.disabled = usable === 0;
 		const online = chosen.flatMap(({ files }) => files).filter(isOnline).length;
 		this.copies.parentElement.hidden = online === 0;
 		this.copies.nextElementSibling.textContent = `Copy ${count(online, "online video")} too, instead of linking to ${online === 1 ? "it" : "them"}`;
@@ -95,18 +86,19 @@ export class ExportWindow {
 		const plan = planFiles(recordings, this.copies.checked);
 		const [name, author, description] = [this.name, this.author, this.description].map((input) => input.value.trim());
 		this.exporting = new AbortController();
+		const { signal } = this.exporting;
 		this.message.textContent = "";
 		this.update();
 		try {
 			const folder = await window.showDirectoryPicker({ id: "preset", mode: "readwrite" });
 			const existing = await countExisting(folder, plan);
 			if (existing > 0) {
-				const answer = await this.ask(`${folder.name} already has ${count(existing, "file")} with the same ${existing === 1 ? "name" : "names"}. Replace ${existing === 1 ? "it" : "them"}?`, [["Replace", "replace"], ["Cancel", "cancel"]]);
+				const answer = await this.ask(`${folder.name} already has ${count(existing, "file")} with the same ${existing === 1 ? "name" : "names"}. Replace ${existing === 1 ? "it" : "them"}?`, [["Replace", "replace"]]);
 				if (answer !== "replace") return;
 			}
 			const problems = await writePreset(folder, { name, author, description }, recordings, plan, {
 				prepare: this.prepare,
-				signal: this.exporting.signal,
+				signal: signal,
 				onProgress: (done) => {
 					this.message.textContent = `Exporting ${done + 1} of ${count(plan.length, "file")}...`;
 				}
@@ -116,6 +108,7 @@ export class ExportWindow {
 			if (problems.length === 0) this.dialog.close();
 			else this.message.textContent = `${[result, ...problems].join(". ")}.`;
 		} catch (error) {
+			if (signal.aborted) this.dialog.close();
 			// Closing the folder picker gives the same error as cancelling
 			this.message.textContent = error.name === "AbortError" ? "" : `Couldn't export: ${error.message}.`;
 		} finally {

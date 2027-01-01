@@ -1,11 +1,11 @@
 // Text boxes for times and other numbers, which can also be dragged and scrolled
 
-import { getDragSpeed, isCtrl } from "./Controls.js";
+import { getDragSpeed, isFine } from "./Controls.js";
 
 export const TIME_STEP = 0.1; // Seconds for each notch of the mouse wheel
 const WHEEL_PAUSE = 500; // Milliseconds before scrolling again is another undo
 
-// Lets a text box edit a time or another number, by typing, dragging it sideways or scrolling. Enter or clicking away applies what was typed, Escape cancels.
+// Lets a text box edit a time or another number, by typing, dragging it up or down, or scrolling. Enter or clicking away applies what was typed, Escape cancels.
 // The drag actions are { getScale(), step, isWhole, start(), move(amount, isFine), end(), cancel() }. The scale is seconds
 // per pixel, the step is how much each notch of the mouse wheel changes it, and move gets the total distance from the start.
 // Whole numbers can't change by less than a step, so Ctrl doesn't slow scrolling them
@@ -25,20 +25,20 @@ export function addNumberEditing(input, onChange, actions) {
 		if (e.button !== 0 || document.activeElement === input) return;
 		document.activeElement.blur();
 		input.setPointerCapture(e.pointerId);
-		drag = { x: e.clientX, distance: 0, seconds: 0, moved: false };
+		drag = { y: e.clientY, distance: 0, seconds: 0, moved: false };
 	});
 	input.addEventListener("pointermove", function(e) {
 		if (!drag) return;
-		const right = e.clientX - drag.x;
-		drag.x = e.clientX;
-		drag.distance += Math.abs(right);
+		const up = drag.y - e.clientY;
+		drag.y = e.clientY;
+		drag.distance += Math.abs(up);
 		if (!drag.moved) {
 			if (drag.distance < 3) return;
 			drag.moved = true;
 			actions.start();
 		}
-		drag.seconds += right * actions.getScale() * getDragSpeed(e);
-		actions.move(drag.seconds, isCtrl(e));
+		drag.seconds += up * actions.getScale() * getDragSpeed(e);
+		actions.move(drag.seconds, isFine(e));
 	});
 	input.addEventListener("pointerup", function() {
 		if (!drag) return;
@@ -63,7 +63,11 @@ export function addNumberEditing(input, onChange, actions) {
 		wheel = null;
 		actions.end();
 	};
-	window.addEventListener("pointerdown", finishWheel, true);
+	window.addEventListener("pointerdown", function(e) {
+		finishWheel();
+		// Applies what was typed before the press can select something else, which would get it instead
+		if (document.activeElement === input && e.target !== input) input.blur();
+	}, true);
 	window.addEventListener("keydown", function(e) {
 		if (e.key !== "Control" && e.key !== "Meta") finishWheel();
 	}, true);
@@ -83,7 +87,7 @@ export function addNumberEditing(input, onChange, actions) {
 		wheel.amount += notches * actions.step * (actions.isWhole ? 1 : getDragSpeed(e));
 		clearTimeout(wheel.timer);
 		wheel.timer = setTimeout(finishWheel, WHEEL_PAUSE);
-		actions.move(wheel.amount, isCtrl(e));
+		actions.move(wheel.amount, isFine(e));
 	}, { passive: false });
 	input.addEventListener("focus", function() {
 		before = input.value;

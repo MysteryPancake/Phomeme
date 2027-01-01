@@ -1,9 +1,9 @@
-// When words and phonemes start and end. Every session shares a transcript, so changing the timing of one can only be undone in
-// the tabs which show it
+// Edits to the timing and text of labels change the shared transcript.
 
 import { getEnd } from "./Clips.js";
-import { areSameTiers } from "./Labels.js";
-import { getLeadKind } from "./Layers.js";
+import { areSameTiers, renameLabel, resetLabel } from "./Labels.js";
+import { createNameBox, getElement } from "./Page.js";
+import { getLeadKind } from "./Recordings.js";
 import { getTiersEnd, getTranscriptLength } from "./Transcripts.js";
 
 export class Timing {
@@ -13,7 +13,7 @@ export class Timing {
 		Object.assign(this, { project, library, view });
 	}
 
-	// Changes the timing of a transcript everywhere. The tab is where it was changed, if it was in one
+	// Changes the labels of a transcript everywhere. The tab is where it was changed, if it was in one
 	set(file, tiers, from = null) {
 		file.tiers = tiers;
 		if (getTiersEnd(tiers) > file.duration) file.duration = getTranscriptLength(tiers);
@@ -39,25 +39,54 @@ export class Timing {
 		this.set(file, tiers, tab);
 	}
 
-	reset() {
-		this.project.change((state) => {
-			state.tiers = state.importedTiers;
-		});
-	}
-
+	// Resetting undoes every change to the timing and text
 	getResetItem() {
-		const { tiers, importedTiers } = this.project.state;
-		return { label: "Reset all timing", disabled: areSameTiers(tiers, importedTiers), action: () => this.reset() };
+		const source = this.project.state;
+		return this.makeResetItem("Reset transcript", source, source.importedTiers);
 	}
 
-	// Which label is at a point in a recording, as { tier, index }, or null. It's the same one that double clicking selects
-	findLabel(x, y) {
+	// Single view also targets words through the waveform.
+	getLabelResetItem(x, y) {
 		const found = this.view.findLabel(x, y);
 		if (!found) return null;
-		const { tiers } = this.project.state;
-		const isExact = this.view.findLabel(x, y, true) !== null;
-		const time = this.view.toTime(x);
-		const row = isExact ? this.view.findTranscript(x, y).tier.labels : tiers[0].labels;
-		return { tier: tiers.findIndex((tier) => tier.labels === row), index: row.findIndex((label) => time >= label.start && time <= label.end) };
+		const { tier, index } = found;
+		const source = this.project.state;
+		const { tiers, importedTiers } = source;
+		const reset = resetLabel(tiers, importedTiers, tier, index);
+		return this.makeResetItem(`Reset "${tiers[tier].labels[index].label}"`, source, reset);
+	}
+
+	/* Changing what labels say, which only single view can do */
+
+	getRenameItem(x, y) {
+		const found = this.view.findLabel(x, y);
+		return found && { label: `Rename "${this.project.state.tiers[found.tier].labels[found.index].label}"`, action: () => this.startRenaming(found) };
+	}
+
+	// Puts a text box over a label, from findLabel
+	startRenaming({ clip, tier, index }) {
+		const input = createNameBox(this.project.state.tiers[tier].labels[index].label, "Label", (text) => {
+			input.remove();
+			if (text) this.project.change((state) => { state.tiers = renameLabel(state.tiers, tier, index, text); });
+		});
+		// The view can scroll and zoom while it's open
+		const follow = () => {
+			if (!input.isConnected) return;
+			const { x, y, width, height } = this.view.getLabelBox(clip, tier, index);
+			Object.assign(input.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
+			requestAnimationFrame(follow);
+		};
+		getElement("lanesWindow").append(input);
+		follow();
+		input.focus({ preventScroll: true });
+		input.select();
+	}
+
+	makeResetItem(label, source, reset) {
+		return {
+			label: label,
+			disabled: areSameTiers(source.tiers, reset),
+			action: () => this.project.change((state) => { state.tiers = reset; })
+		};
 	}
 }

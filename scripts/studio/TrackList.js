@@ -4,7 +4,6 @@ import { getElement } from "./Page.js";
 
 const TRACK_LIST_KEY = "phomeme-track-list"; // Where the browser remembers it
 const USUAL_WIDTH = 236; // Pixels, unless it has been resized
-const TOOLBAR_WIDTH = 164; // The buttons above it, with the space around them
 const [NARROWEST, WIDEST] = [80, 480];
 
 export class TrackList {
@@ -73,9 +72,6 @@ export class TrackList {
 		const timeline = getElement("timeline");
 		timeline.classList.toggle("noHeaders", isHidden);
 		timeline.style.setProperty("--header-width", `${isHidden ? 0 : this.width}px`);
-		const place = getElement(isHidden || this.width < TOOLBAR_WIDTH ? "projects" : "corner");
-		const toolbar = getElement("toolbar");
-		if (toolbar.parentElement !== place) place.append(toolbar);
 		this.studio.view.queueDraw();
 	}
 

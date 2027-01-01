@@ -1,8 +1,7 @@
-// Editing what's on the timeline: clips, their layers, ranges, gaps and tracks. The edits themselves are in Clips.js and
-// Layers.js, and this decides what they're done to
+// Editing what's on the timeline: clips, ranges, gaps and tracks. The edits themselves are in Clips.js and
+// this module decides what they're done to
 
-import { addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, closeGap, copyClips, createLayer, cutRange, findById, moveClips, pasteClips, pasteOnRow, placeSources, removeClips, removeTrack, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart } from "./Clips.js";
-import { canSplitLayer, canUnlink, followLinks, linkClips, removeLayerPart, resetLinks, splitLayerPart, unlinkClips } from "./Layers.js";
+import { addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, closeGap, copyClips, linkClips, unlinkClips, cutRange, findById, moveClips, pasteClips, pasteOnRow, placeSources, removeClips, removeTrack, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart } from "./Clips.js";
 import { count, getElement } from "./Page.js";
 
 const RIPPLE_KEY = "phomeme-ripple-all-tracks"; // Where the browser remembers it
@@ -39,13 +38,11 @@ export class ClipEditing {
 	}
 
 	undo() {
-		this.view.layer = null; // It could be a different one now
 		this.project.undo();
 		this.studio.setStatus("Ready"); // The last message might not be true any more
 	}
 
 	redo() {
-		this.view.layer = null;
 		this.project.redo();
 		this.studio.setStatus("Ready");
 	}
@@ -63,15 +60,10 @@ export class ClipEditing {
 	}
 
 	get canSplit() {
-		const chosen = this.studio.selectedLayer;
-		return chosen ? canSplitLayer(this.project.state, chosen.clip, chosen.layer, chosen.index, this.view.playhead) : this.splittable.length > 0;
+		return this.splittable.length > 0;
 	}
 
 	split() {
-		if (this.studio.selectedLayer) {
-			this.changeChosenLayer((state, clip, layer, index) => splitLayerPart(state, clip, layer, index, this.view.playhead));
-			return;
-		}
 		const { selection, range, isRangeActive } = this.view;
 		this.changeAndSelect((state) => splitClips(state, new Set(this.splittable.map((clip) => clip.id)), this.view.playhead));
 		if (!this.input.isDragging) return;
@@ -84,7 +76,17 @@ export class ClipEditing {
 	}
 
 	moveToPlayhead(isStart) {
-		this.changeSelected((state, clip) => moveClips(state, new Set([clip.id]), this.view.playhead - (isStart ? clip.start : clipEnd(clip)), 0));
+		this.project.change((state) => {
+			const selected = state.clips.filter((clip) => this.view.selection.has(clip.id));
+			const moved = new Set();
+			for (const clip of selected) {
+				if (clip.link && moved.has(clip.link)) continue;
+				const members = clip.link ? selected.filter((item) => item.link === clip.link) : [clip];
+				const edge = isStart ? Math.min(...members.map((item) => item.start)) : Math.max(...members.map(clipEnd));
+				moveClips(state, new Set([clip.id]), this.view.playhead - edge, 0);
+				moved.add(clip.link);
+			}
+		});
 	}
 
 	canTrimToPlayhead(isStart) {
@@ -134,11 +136,8 @@ export class ClipEditing {
 		if (clips.length === 0) return;
 		this.copied = copyClips(this.project.state, clips, this.view.isRangeActive ? this.view.range.top : null);
 		if (!this.studio.tabs.isFile) return;
-		// Tabs with one file of a recording don't know about the others, but sessions do. This keeps only the one which was open.
-		// Files which aren't linked are copied whole, the same as dragging them in
 		const [kind, ...others] = Object.keys(this.studio.tabs.current.files);
-		if (others.length === 0 && this.library.getLink(this.studio.tabs.current.files[kind])) this.copied.clips.forEach((clip) => Object.assign(clip, { layers: [createLayer(kind, findById(this.copied.groups, clip.group))] }));
-		followLinks(this.copied, (id) => this.library.getLinked(id));
+		if (!others.length) for (const clip of this.copied.clips) clip.kind = kind;
 	}
 
 	cut() {
@@ -177,7 +176,7 @@ export class ClipEditing {
 	get canDelete() {
 		if (this.studio.area === "files") return this.studio.files.list.selection.size > 0;
 		if (this.studio.area === "tracks") return this.view.activeTrack !== null;
-		return this.studio.copyable.length > 0 || this.view.gap !== null || this.view.layer !== null;
+		return this.studio.copyable.length > 0 || this.view.gap !== null;
 	}
 
 	delete() {
@@ -187,9 +186,6 @@ export class ClipEditing {
 			return;
 		} else if (this.studio.area === "tracks") {
 			this.deleteTrack(this.view.activeTrack);
-		} else if (this.studio.selectedLayer) {
-			this.changeChosenLayer(removeLayerPart);
-			this.view.layer = null; // Otherwise pressing Delete again would delete another
 		} else if (this.view.gap) {
 			this.deleteGap();
 		} else if (this.view.isRangeActive) {
@@ -244,68 +240,21 @@ export class ClipEditing {
 		this.project.change((state) => removeClips(state, this.view.selection));
 	}
 
-	/* Layers and linking, see Layers.js */
-
-	changeChosenLayer(edit) {
-		const { clip, layer, index } = this.studio.selectedLayer;
-		this.project.change((state) => edit(state, findById(state.clips, clip.id), layer, index));
-	}
-
-	// Which clips could show or hide their layers
-	get openable() {
-		return this.studio.selected.filter((clip) => clip.isOpen || canUnlink(this.project.state, clip));
-	}
-
-	toggleLayers(ids, isOpen) {
-		this.project.change((state) => {
-			for (const clip of state.clips) {
-				if (!ids.has(clip.id)) continue;
-				if (!isOpen) {
-					delete clip.isOpen;
-				} else if (canUnlink(state, clip)) {
-					clip.isOpen = true;
-				}
-			}
-		});
-	}
-
-	get isShowingLayers() {
-		return this.openable.length > 0 && this.openable.every((clip) => clip.isOpen);
-	}
-
-	get unlinkable() {
-		return this.studio.selected.filter((clip) => canUnlink(this.project.state, clip));
-	}
-
 	get canLink() {
-		if (this.studio.area !== "files") return this.studio.selected.length > 1;
-		const files = this.studio.files.getSelected();
-		return files.length > 1 && files.some((file) => !this.library.getLink(file.id));
+		const clips = this.studio.selected;
+		return clips.length > 1 && clips.some((clip) => !clip.link || clip.link !== clips[0].link);
 	}
 
-	// These mean the files instead, if the Files panel was used last
 	link() {
-		if (this.studio.area === "files") {
-			this.studio.links.link(this.studio.files.getSelected());
-			return;
-		}
-		if (this.studio.selected.length > 1) this.changeAndSelect((state) => linkClips(state, this.view.selection));
+		this.project.change((state) => linkClips(state, this.view.selection));
 	}
 
 	get canUnlink() {
-		return this.studio.area === "files" ? this.studio.files.getSelected().some((file) => this.library.getLink(file.id)) : this.unlinkable.length > 0;
+		return this.studio.selected.some((clip) => clip.link);
 	}
 
 	unlink() {
-		if (this.studio.area === "files") {
-			this.studio.links.unlink(this.studio.files.getSelected());
-			return;
-		}
-		if (this.unlinkable.length > 0) this.changeAndSelect((state) => unlinkClips(state, this.view.selection));
-	}
-
-	resetLink() {
-		this.project.change((state) => resetLinks(state, this.view.selection));
+		this.project.change((state) => unlinkClips(state, this.view.selection));
 	}
 
 	/* Tracks */

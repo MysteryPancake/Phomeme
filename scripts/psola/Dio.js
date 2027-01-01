@@ -5,7 +5,7 @@
 // peaks and dips, so the filter where all four agree is the right one
 
 import { findPath } from "./LagMethods.js";
-import { lowPass } from "./Resample.js";
+import { lowPass } from "../audio/Resample.js";
 import { findCrossings } from "./ZeroCrossings.js";
 
 const HOP = 0.005; // Seconds between measurements

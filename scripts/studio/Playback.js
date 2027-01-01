@@ -19,6 +19,10 @@ export class Playback {
 		this.wasPlaying = false; // Before the playhead was dragged
 		this.isFollowing = false;
 		this.engine.getPart = () => this.getPart();
+		this.view.onRetime = (ratio) => {
+			this.cursor *= ratio;
+			this.showPlayhead(this.view.playhead);
+		};
 		getElement("metronome").setAttribute("aria-pressed", this.studio.metronome.isOn);
 		try {
 			this.view.followsPlayhead = window.localStorage.getItem(FOLLOW_KEY) !== "false";
@@ -26,7 +30,6 @@ export class Playback {
 		} catch (error) {
 			// The browser doesn't allow storage, so these keep their defaults
 		}
-		getElement("continuousScrolling").setAttribute("aria-pressed", this.view.scrollsContinuously);
 		this.addTimeBox();
 	}
 
@@ -112,11 +115,15 @@ export class Playback {
 		return SOUNDS.map(({ id, label }) => ({ label: label, checked: this.studio.metronome.sound === id, action: () => {
 			this.studio.metronome.set("sound", id);
 			this.studio.metronome.preview();
-			if (this.studio.metronome.isPreviewing) {
-				this.studio.meters.reset();
-				this.studio.meters.start();
-			}
+			this.measurePreview();
 		} }));
+	}
+
+	// Shows a sound from the metronome on the level meter. If something's playing, the meter is already running
+	measurePreview() {
+		if (!this.studio.metronome.isPreviewing || this.engine.playing || this.studio.recording.isOn) return;
+		this.studio.meters.reset();
+		this.studio.meters.start();
 	}
 
 	/* The playhead */
@@ -159,6 +166,7 @@ export class Playback {
 		if (this.studio.recording.isOn) return;
 		this.engine.stop();
 		this.view.isCentring = false;
+		this.studio.videoPanel.update();
 	}
 
 	endSeek() {
@@ -184,6 +192,7 @@ export class Playback {
 
 	showPlayhead(time) {
 		this.view.playhead = time;
+		this.studio.videoPanel.update();
 		this.view.drawPlayhead();
 		if (document.activeElement !== getElement("time")) getElement("time").value = formatTime(time);
 		const isPlaying = Boolean(this.engine.playing);
@@ -244,7 +253,6 @@ export class Playback {
 	setScrolling(followsPlayhead, scrollsContinuously) {
 		const view = this.view;
 		Object.assign(view, { followsPlayhead, scrollsContinuously });
-		getElement("continuousScrolling").setAttribute("aria-pressed", view.scrollsContinuously);
 		view.isCentring = view.scrollsContinuously && (Boolean(this.engine.playing) || this.studio.recording.isOn);
 		try {
 			window.localStorage.setItem(FOLLOW_KEY, view.followsPlayhead);

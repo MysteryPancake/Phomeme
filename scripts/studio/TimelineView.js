@@ -1,11 +1,11 @@
 // Draws the ruler, tracks and clips, and converts between the screen and the project.
 // There's one canvas the size of what's visible, and only the clips in view are drawn, so long projects stay fast
 
-import { clipEnd, combineMix, findById, fromRecordingTime, getClipGroups, getClipHeight, getEnd, getHeight, LAYER_HEIGHT, removeExtension, rowToY, toRecordingTime, TRACK_COLORS, yToRow } from "./Clips.js";
+import { clipEnd, findById, fromRecordingTime, getEnd, getHeight, removeExtension, rowToY, toRecordingTime, TRACK_COLORS, yToRow } from "./Clips.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { findSnapSize, formatBeats, getBand, getBar, getTicks } from "./Grid.js";
-import { findEdge } from "./Labels.js";
-import { canUnlink, getLayerParts, getSound, KINDS, pairLayers } from "./Layers.js";
+import { findEdge, isLabelInside } from "./Labels.js";
+import { getClipFiles, KINDS } from "./Recordings.js";
 import { Overview } from "./Overview.js";
 import { findFirstLabel } from "./Transcripts.js";
 
@@ -13,11 +13,10 @@ const LANE_GAP = 1; // Between tracks
 const NAME_HEIGHT = 17;
 const TIER_HEIGHT = 16;
 export const SMALLEST_LABEL = 9; // Pixels before a label gets lines and text
-const ARROW_SPACE = 20; // At the start of a clip's name, if it has layers to show
-const ARROW_START = 5; // Leaves the edge free for trimming
+const SMALLEST_BOX = 70; // Pixels, for typing in a label
 const BOUNDARY_REACH = 5;
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
-const GLIDE_TIME = 60; // Milliseconds to cover most of the distance
+const GLIDE_TIME = 40; // Milliseconds to cover most of the distance
 const EMPTY_LENGTH = 30; // Seconds shown before there are any clips
 const SMALLEST_ZOOM = 0.1 / 44100; // Seconds per pixel
 const FONT = "11px \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif";
@@ -47,10 +46,13 @@ export function createViewState() {
 	return {
 		scroll: 0, // Seconds
 		zoom: 0.05, // Seconds per pixel
+		bpm: null, // The tempo these times are for, see followTempo
 		showsAll: true,
 		lastWidth: null,
 		lastLength: 0,
+		tempoLength: null, // What the last tempo change did to the length, see followTempo
 		top: 0, // Pixels scrolled down
+		mixClip: null,
 		selection: new Set(), // Clip IDs
 		activeTrack: null, // Where new clips go
 		blankRow: null, // Or the row below the last track, if one was clicked since. Pasting and recording add tracks to reach it
@@ -58,7 +60,6 @@ export function createViewState() {
 		range: null, // The selected time on some rows: { top, bottom, start, end }. Rows can be below the last track
 		isRangeSelected: false, // If the range was selected more recently than any clips
 		isLooping: false,
-		layer: null, // The selected layer of an open clip: { clip, layer, index }, which are a clip's ID, which layer, and which part of it
 		gap: null // The selected space between clips: { track, start, end }
 	};
 }
@@ -77,7 +78,9 @@ export class TimelineView {
 		this.snapId = "lines"; // What was chosen from SNAPS in Grid.js
 		this.isSingle = false; // If it's showing one whole recording, which fills the height, instead of a session
 		this.isCentring = false; // If it's happening now. Scrolling away pauses it
-		this.glide = null; // Where the view is moving to: { fraction, zoom, time }, see glideTo
+		this.glide = null; // Target zoom and the point to keep in view, see startGlide
+		this.onGlide = () => {};
+		this.onRetime = () => {}; // Gets how much longer each beat became
 		this.preview = []; // Where dragged files would land: { row, start, duration }
 		this.snapLine = null;
 		this.textWidths = new Map(); // Measuring text is slow, and labels repeat
@@ -90,6 +93,7 @@ export class TimelineView {
 		new ResizeObserver(() => this.queueDraw()).observe(this.scroller);
 		this.scroller.addEventListener("scroll", () => this.queueDraw());
 		project.onChange(() => {
+			this.followTempo();
 			this.overviewChanged = true;
 			this.queueDraw();
 		});
@@ -108,6 +112,28 @@ export class TimelineView {
 		this.glide = null;
 		this.preview = [];
 		this.snapLine = null;
+	}
+
+	// Clips stay on their beats when the tempo changes, so everything here does too. Then the grid and clips stay still on
+	// screen. This notices the change by itself, so undo and cancelling a drag work too
+	followTempo() {
+		const { bpm } = this.project.state;
+		const ratio = this.bpm === null ? 1 : this.bpm / bpm;
+		this.bpm = bpm;
+		if (ratio === 1) return;
+		this.glide = null;
+		// Clips don't stretch, so speeding up can make the timeline longer to fit them. Unless something else has changed the
+		// length since, that's left out of the next change, or going back and forth would keep making it longer
+		const last = this.tempoLength;
+		const wanted = (last && last.grown === this.lastLength ? last.wanted : this.lastLength) * ratio;
+		this.lastLength = wanted;
+		this.scroll *= ratio;
+		this.zoom *= ratio;
+		this.playhead *= ratio;
+		if (this.range) this.range = { ...this.range, start: this.range.start * ratio, end: this.range.end * ratio };
+		this.tempoLength = { wanted: wanted, used: this.usedLength };
+		this.tempoLength.grown = this.length;
+		this.onRetime(ratio);
 	}
 
 	// Call this once the project and track headers have changed too, as there has to be something to scroll
@@ -132,7 +158,10 @@ export class TimelineView {
 	// The timeline grows to fit the clips, but never gets shorter by itself, or moving clips earlier would zoom in.
 	// Only showAll does that
 	get length() {
-		this.lastLength = Math.max(this.lastLength, this.usedLength, this.range ? this.range.end : 0);
+		// Changing the tempo only makes it longer if a clip wouldn't fit, not to add space after them
+		const used = this.usedLength;
+		const isRetimed = this.lastLength > 0 && this.tempoLength && this.tempoLength.used === used;
+		this.lastLength = Math.max(this.lastLength, isRetimed ? getEnd(this.project.state) : used, this.range ? this.range.end : 0);
 		// A recording adds a whole page at a time, so there's room to scroll along with it
 		// Centring needs half a page after the playhead, so it adds one sooner
 		const page = this.width * this.zoom;
@@ -189,9 +218,16 @@ export class TimelineView {
 		return this.isBesideRange(x, y) && x >= this.toX(this.range.start) && x <= this.toX(this.range.end);
 	}
 
+	// The range in the time of a recording, or null. Labels completely inside it are selected, which only single view does
+	getLabelRange(clip) {
+		if (!this.isSingle || !this.range) return null;
+		const [start, end] = [this.range.start, this.range.end].map((time) => toRecordingTime(clip, time)).sort((a, b) => a - b);
+		return { start: start, end: end };
+	}
+
 	// If Delete would cut the range, instead of something selected since
 	get isRangeActive() {
-		return this.range !== null && this.isRangeSelected && this.gap === null && this.layer === null;
+		return this.range !== null && this.isRangeSelected && this.gap === null;
 	}
 
 	// How far a height is below the top of a row's clips
@@ -199,11 +235,10 @@ export class TimelineView {
 		return y + this.scroller.scrollTop - rowToY(this.project.state.tracks, this.toRow(y));
 	}
 
-	// Which clip is at a point, and which part of it: "start", "end", "bar", "body", or "arrow" which shows its layers.
-	// The layers themselves don't count
+	// Which clip is at a point, and which part was hit ("start", "end", "bar" or "body").
 	findClip(x, y) {
 		const track = this.project.state.tracks[this.toRow(y)];
-		if (!track || this.getDepth(y) >= getClipHeight(track)) return null;
+		if (!track || this.getDepth(y) >= getHeight(track)) return null;
 		const clips = this.project.state.clips;
 		for (let i = clips.length - 1; i >= 0; i--) {
 			const clip = clips[i];
@@ -212,131 +247,93 @@ export class TimelineView {
 			const end = this.toX(clipEnd(clip));
 			if (x < start - 2 || x > end + 2) continue;
 			if (this.isSingle) return { clip: clip, part: "body" }; // It can't be moved or trimmed
-			const arrow = x - Math.max(0, start);
-			if (this.isInBar(y) && arrow >= ARROW_START && arrow < ARROW_SPACE && this.hasArrow(clip)) return { clip: clip, part: "arrow" };
 			const reach = Math.min(EDGE_REACH, (end - start) / 4); // Leaves the middle of small clips free
 			return { clip: clip, part: x < start + reach ? "start" : x > end - reach ? "end" : this.isInBar(y) ? "bar" : "body" };
 		}
 		return null;
 	}
 
-	// The part of an open layer at a point, as { clip, layer, kind, index, bounds, part }. The index is which part of the layer it is,
-	// the bounds are that part, and the part is "start", "end" or "body"
-	findLayer(x, y) {
-		const track = this.project.state.tracks[this.toRow(y)];
-		const depth = track ? this.getDepth(y) - getClipHeight(track) : -1;
-		if (depth < 0 || this.isSingle) return null;
-		const layer = Math.floor(depth / LAYER_HEIGHT);
-		for (const clip of [...this.project.state.clips].reverse()) {
-			if (clip.track !== track.id || !clip.isOpen) continue;
-			const { kind, parts } = getLayerParts(this.project.state, clip)[layer] || { parts: [] };
-			for (let index = parts.length - 1; index >= 0; index--) {
-				const bounds = parts[index];
-				const [start, end] = [this.toX(bounds.start), this.toX(clipEnd(bounds))];
-				if (x < start - 2 || x > end + 2) continue;
-				const reach = Math.min(EDGE_REACH, (end - start) / 4);
-				const part = x < start + reach ? "start" : x > end - reach ? "end" : "body";
-				return { clip: clip, layer: layer, kind: kind, index: index, bounds: bounds, part: part };
-			}
-		}
-		return null;
+	getFiles(clip) {
+		if (this.recording && clip === this.recording.clip) return { audio: true };
+		return getClipFiles(this.project.state, clip);
 	}
 
-	// Only clips with something to take apart can show their layers
-	canOpen(clip) {
-		if (this.isSingle || (this.recording && clip === this.recording.clip)) return false;
-		return Boolean(clip.isOpen) || canUnlink(this.project.state, clip);
-	}
-
-	// If there's room for it
-	hasArrow(clip) {
-		const width = Math.min(this.width, this.toX(clipEnd(clip))) - Math.max(0, this.toX(clip.start));
-		return width > ARROW_SPACE + EDGE_REACH && this.canOpen(clip);
-	}
-
-	getLayers(clip) {
-		if (this.recording && clip === this.recording.clip) return [{ kind: "audio", parts: [{ ...clip, volume: 0 }] }];
-		return getLayerParts(this.project.state, clip);
-	}
-
-	// The rows a clip shows when its layers are combined, sharing the height below its name: { audio, transcript, top, height }
-	getRows(clip, laneTop, laneHeight) {
-		const paired = pairLayers(this.getLayers(clip));
-		const rows = paired.length > 0 ? paired : [{ audio: null, transcript: null }]; // Only a video
-		const height = (laneHeight - this.nameHeight) / rows.length;
-		return rows.map((row, i) => ({ ...row, top: laneTop + this.nameHeight + i * height, height: height }));
-	}
-
-	// Every part of every transcript in a clip, as { part, tiers }. Parts can be used like clips
-	getTranscripts(clip) {
-		return this.getLayers(clip).filter((layer) => layer.kind === "transcript").flatMap((layer) => layer.parts).map((part) => ({ part: part, tiers: this.getTiers(part) }));
-	}
-
-	// The recording heard at a time in a clip, or otherwise its transcript or video, as a part
-	findPart(clip, time) {
-		const parts = [...this.getLayers(clip)].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind)).flatMap((layer) => layer.parts);
-		return parts.find((part) => time >= part.start && time <= clipEnd(part)) || parts[0];
-	}
-
-	// Clips can be linked to several recordings
 	getName(clip) {
 		if (this.recording && clip === this.recording.clip) return this.recording.name;
-		const names = [...getClipGroups(clip)].map((id) => removeExtension(findById(this.project.state.groups, id).name)).join(" + ");
-		const [kind, ...others] = new Set(this.getLayers(clip).map((layer) => layer.kind));
-		return kind !== "audio" && others.length === 0 ? `${names} (${kind})` : names;
+		const name = removeExtension(findById(this.project.state.groups, clip.group).name);
+		const [kind, ...others] = Object.keys(this.getFiles(clip));
+		return kind !== "audio" && !others.length ? `${name} (${kind})` : name;
 	}
 
-	// The transcript at a point on a clip, as { clip, part, tiers, shown, tier }. The shown tiers are those with a row, and the
+	// The transcript at a point on a clip, as { clip, tiers, shown, tier }. The shown tiers are those with a row, and the
 	// tier is which row it's on, if any
 	findTranscript(x, y) {
 		const hit = this.findClip(x, y);
 		if (!hit || this.isInBar(y)) return null;
-		const { tracks } = this.project.state;
-		const row = this.toRow(y);
-		const rows = this.getRows(hit.clip, rowToY(tracks, row) - this.scroller.scrollTop, getClipHeight(tracks[row]) - LANE_GAP);
-		const { audio, transcript, top, height } = rows.find((row) => y < row.top + row.height) || rows[rows.length - 1];
+		const clip = hit.clip;
 		const time = this.toTime(x);
-		const part = transcript && transcript.parts.find((part) => time >= part.start && time <= clipEnd(part));
-		if (!part) return null;
-		const tiers = this.getTiers(part);
-		const shown = this.getTierRows(tiers, top, height, !audio);
+		if (!this.getFiles(clip).transcript || time < clip.start || time > clipEnd(clip)) return null;
+		const tiers = this.getTiers(clip);
+		const shown = this.getShownTiers(clip, this.toRow(y));
 		const tier = shown.find((tier) => y >= tier.y && y < tier.y + tier.height);
-		return { clip: hit.clip, part: part, tiers: tiers, shown: shown, tier: tier };
+		return { clip, tiers: tiers, shown: shown, tier: tier };
 	}
 
-	// The label at a point, as { clip, row, start, end } in the project's time, or null. Between the rows of labels, or if
-	// there's none in that row, it's the word at that time. Only the part inside its clip counts.
+	// The tiers of a clip which have a row to themselves, from getTierRows
+	getShownTiers(clip, row) {
+		const { tracks } = this.project.state;
+		const top = rowToY(tracks, row) - this.scroller.scrollTop + this.nameHeight;
+		return this.getTierRows(this.getTiers(clip), top, getHeight(tracks[row]) - LANE_GAP - this.nameHeight, !this.getFiles(clip).audio);
+	}
+
+	// Where to put a text box over a label, in pixels. Short labels get enough room to type in, and it never leaves the window.
+	// Words can be renamed through the waveform even if there's no room for their row
+	getLabelBox(clip, tier, index) {
+		const { labels } = this.getTiers(clip)[tier];
+		const shown = this.getShownTiers(clip, this.project.state.tracks.findIndex((track) => track.id === clip.track));
+		const row = shown.find((row) => row.labels === labels) || { y: 0, height: TIER_HEIGHT };
+		const [start, end] = [labels[index].start, labels[index].end].map((time) => this.toX(fromRecordingTime(clip, time))).sort((a, b) => a - b);
+		const width = Math.min(this.width, Math.max(SMALLEST_BOX, end - start));
+		const height = Math.min(row.height, TIER_HEIGHT);
+		return { x: Math.max(0, Math.min(this.width - width, (start + end - width) / 2)), y: row.y + (row.height - height) / 2, width: width, height: height };
+	}
+
+	// The label at a point, as { clip, row, tier, index, start, end } in the project's time, or null. Between the rows of labels, or if
+	// there's none in that row, it's the word at that time. Only the visible portion counts.
 	// Labels too small to have lines around them are left out, as the user couldn't tell them apart
 	findLabel(x, y, isExact = false) {
 		const found = this.findTranscript(x, y);
 		if (!found) return null;
-		const { clip, part, tiers, tier } = found;
+		const { clip, tiers, tier } = found;
 		const row = this.toRow(y);
-		const time = toRecordingTime(part, this.toTime(x));
-		const label = tier ? this.getLabel(clip, part, row, tier, time) : null;
-		return label || isExact ? label : (tiers.length > 0 ? this.getLabel(clip, part, row, tiers[0], time) : null);
+		const time = toRecordingTime(clip, this.toTime(x));
+		const label = tier ? this.getLabel(clip, row, tier, time) : null;
+		if (label) return { ...label, tier: tiers.findIndex((item) => item.labels === tier.labels) };
+		if (isExact || !tiers.length) return null;
+		const word = this.getLabel(clip, row, tiers[0], time);
+		return word && { ...word, tier: 0 };
 	}
 
-	// Where a label starts or ends at a point, as { time, side, isOnRow }, or null. Only for editing a recording.
-	// The lines go all the way through the waveform, so they count at any height. "isOnRow" is if the point is on a row of labels.
-	// Without a waveform, the lines of phonemes stop below the words
-	findBoundary(x, y) {
-		const found = this.isSingle ? this.findTranscript(x, y) : null;
-		if (!found) return null;
-		const time = toRecordingTime(found.part, this.toTime(x));
-		const edges = found.shown.filter(({ lineTop }) => y >= lineTop).map(({ labels }) => findEdge(labels, time, BOUNDARY_REACH * this.zoom, SMALLEST_LABEL * this.zoom)).filter((edge) => edge !== null);
+	// Where a label starts or ends at a point, in recording time.
+	// A phone line through the middle of a word shouldn't prevent dragging the word by its label.
+	findBoundary(x, y, found) {
+		const time = toRecordingTime(found.clip, this.toTime(x));
+		const rows = found.tier ? [found.tier] : found.shown;
+		const edges = rows.filter(({ lineTop }) => y >= lineTop).map(({ labels }) => findEdge(labels, time, BOUNDARY_REACH * this.zoom, SMALLEST_LABEL * this.zoom))
+			.filter((edge) => edge && edge.time >= found.clip.offset && edge.time <= found.clip.offset + found.clip.duration);
 		if (edges.length === 0) return null;
 		const closest = edges.reduce((best, edge) => edge.distance < best.distance ? edge : best);
-		return { time: closest.time, side: closest.side, isOnRow: Boolean(found.tier) };
+		return closest;
 	}
 
-	getLabel(clip, part, row, { labels }, time) {
-		const label = labels[findFirstLabel(labels, time)];
+	getLabel(clip, row, { labels }, time) {
+		const index = findFirstLabel(labels, time);
+		const label = labels[index];
 		if (!label || time < label.start || time > label.end) return null;
-		const [first, last] = [label.start, label.end].map((time) => fromRecordingTime(part, time)).sort((a, b) => a - b);
-		const start = Math.max(0, part.start, first);
-		const end = Math.min(clipEnd(part), last);
-		return (end - start) / this.zoom >= SMALLEST_LABEL ? { clip: clip, row: row, start: start, end: end } : null;
+		const [first, last] = [label.start, label.end].map((time) => fromRecordingTime(clip, time)).sort((a, b) => a - b);
+		const start = Math.max(0, clip.start, first);
+		const end = Math.min(clipEnd(clip), last);
+		return (end - start) / this.zoom >= SMALLEST_LABEL ? { clip: clip, row: row, index: index, start: start, end: end } : null;
 	}
 
 	limitZoom(zoom) {
@@ -344,62 +341,89 @@ export class TimelineView {
 	}
 
 	// The view can't go outside the timeline, so zooming out stops once everything is visible
-	setView(scroll, zoom) {
-		this.glide = null;
+	setView(scroll, zoom, glide = null) {
+		this.glide = glide;
 		this.zoom = this.limitZoom(zoom);
 		this.scroll = Math.max(0, Math.min(this.length - this.width * this.zoom, scroll));
 		this.queueDraw();
 	}
 
-	// Keeps whatever is at x in the same place
+	// Successive wheel events build on the target, even when several arrive between frames.
+	startGlide(amount, anchor) {
+		const zoom = this.limitZoom((this.glide ? this.glide.zoom : this.zoom) * amount);
+		const time = this.glide ? this.glide.time : performance.now();
+		this.glide = { ...anchor, zoom: zoom, time: time };
+		this.queueDraw();
+	}
+
+	// Accumulate wheel steps, but stop coasting immediately when the user reverses direction.
+	scrollByPixels(pixels) {
+		this.isCentring = false;
+		const pending = this.glide?.scroll ?? this.scroll;
+		const from = (pending - this.scroll) * pixels > 0 ? pending : this.scroll;
+		const end = this.length - this.width * this.zoom;
+		const scroll = Math.max(0, Math.min(end, from + pixels * this.zoom));
+		this.glide = { scroll: scroll, zoom: this.zoom, time: this.glide ? this.glide.time : performance.now() };
+		this.queueDraw();
+	}
+
+	// Keep the time under the mouse at the same pixel throughout the zoom.
 	zoomAt(x, amount) {
-		const time = this.toTime(x);
-		const zoom = this.limitZoom(this.zoom * amount);
-		this.setView(time - x * zoom, zoom);
+		this.startGlide(amount, { x: x, position: this.toTime(x) });
 	}
 
 	// For zooming on the overview. The mouse ends up as far along the visible part as it is along the whole bar, so the
 	// box is always under it and follows it evenly. It moves there smoothly, as the mouse can start far from the box
 	glideTo(fraction, amount) {
 		this.isCentring = false;
-		const isGliding = this.glide !== null;
-		const zoom = this.limitZoom((isGliding ? this.glide.zoom : this.zoom) * amount);
-		this.glide = { fraction: fraction, zoom: zoom, time: isGliding ? this.glide.time : performance.now() };
-		if (!isGliding) requestAnimationFrame((now) => this.stepGlide(now));
+		this.startGlide(amount, { fraction: fraction });
 	}
 
 	stepGlide(now) {
 		const glide = this.glide;
-		if (!glide) return; // Something else moved the view
 		const progress = 1 - Math.exp(-Math.max(0, now - glide.time) / GLIDE_TIME);
 		glide.time = now;
-		const hidden = this.length - this.width * this.zoom;
-		// When nearly everything is visible, where it is makes no difference
-		const from = hidden > this.length * 1e-3 ? this.scroll / hidden : glide.fraction;
-		let fraction = from + (glide.fraction - from) * progress;
-		let zoom = this.zoom * Math.pow(glide.zoom / this.zoom, progress);
-		const isFinished = Math.abs(Math.log(glide.zoom / zoom)) < 1e-3 && Math.abs(glide.fraction - fraction) * hidden < zoom / 2;
-		if (isFinished) {
-			fraction = glide.fraction;
-			zoom = glide.zoom;
+		const target = this.limitZoom(glide.zoom);
+		let zoom = this.zoom * Math.pow(target / this.zoom, progress);
+		if (Math.abs(Math.log(target / zoom)) < 1e-3) zoom = target;
+		let scroll;
+		let finished = zoom === target;
+		if (glide.scroll !== undefined) {
+			const end = Math.max(0, this.length - this.width * zoom);
+			const destination = Math.min(end, glide.scroll);
+			scroll = this.scroll + (destination - this.scroll) * progress;
+			finished = Math.abs(destination - scroll) < zoom / 2;
+			if (finished) scroll = destination;
+		} else if (glide.fraction !== undefined) {
+			const hidden = this.length - this.width * this.zoom;
+			const from = hidden > this.length * 1e-3 ? this.scroll / hidden : glide.fraction;
+			const fraction = from + (glide.fraction - from) * progress;
+			finished = finished && Math.abs(glide.fraction - fraction) * hidden < zoom / 2;
+			scroll = (finished ? glide.fraction : fraction) * (this.length - this.width * zoom);
+		} else if (glide.centred) {
+			scroll = this.centredScroll(this.playhead, zoom);
+		} else {
+			scroll = glide.position - glide.x * zoom;
 		}
-		this.setView(fraction * (this.length - this.width * zoom), zoom);
-		if (isFinished) return;
-		this.glide = glide; // Setting the view stops it
-		requestAnimationFrame((now) => this.stepGlide(now));
+		this.setView(scroll, zoom, finished ? null : glide);
+		this.onGlide();
 	}
 
-	// Near the ends of the timeline the view stops, and the playhead moves instead
-	centre(time, zoom = this.zoom) {
-		const limited = this.limitZoom(zoom);
-		// Scrolling by whole pixels stops the waveforms shimmering
-		this.setView(Math.round(time / limited - Math.floor(this.width / 2)) * limited, limited);
+	// Scrolling by whole pixels stops the waveforms shimmering
+	centredScroll(time, zoom) {
+		return Math.round(time / zoom - Math.floor(this.width / 2)) * zoom;
+	}
+
+	// Playback recentres every frame, even while zooming around the playhead.
+	centre(time) {
+		const glide = this.glide && this.glide.centred ? this.glide : null;
+		this.setView(this.centredScroll(time, this.zoom), this.zoom, glide);
 	}
 
 	// For the buttons and keys, which have no mouse position. Zooms around the playhead if it's visible
 	zoomBy(amount) {
 		if (this.isCentring) {
-			this.centre(this.playhead, this.zoom * amount);
+			this.startGlide(amount, { centred: true });
 			return;
 		}
 		const x = this.toX(this.playhead);
@@ -414,9 +438,11 @@ export class TimelineView {
 	queueDraw() {
 		if (this.drawQueued) return;
 		this.drawQueued = true;
-		requestAnimationFrame(() => {
+		requestAnimationFrame((now) => {
+			if (this.glide) this.stepGlide(now);
 			this.drawQueued = false;
 			this.draw();
+			if (this.glide) this.queueDraw();
 		});
 	}
 
@@ -432,7 +458,7 @@ export class TimelineView {
 		const ticks = this.getTicks();
 		this.drawRuler(ticks);
 		const { context, width, height } = setSize(this.lanes);
-		context.fillStyle = "#2b3135"; // The lines between tracks
+		context.fillStyle = "#30363e"; // The lines between tracks
 		context.fillRect(0, 0, width, height);
 		const top = this.scroller.scrollTop;
 		// Empty rows carry on below the tracks, so there's always a grid to place things on
@@ -440,13 +466,13 @@ export class TimelineView {
 		for (let row = this.toRow(0); y < height; row++) {
 			const track = state.tracks[row];
 			const isActive = this.blankRow === null ? track && track.id === this.activeTrack : row === this.blankRow;
-			context.fillStyle = isActive && !this.isSingle ? "#21262a" : track ? "#1d2124" : "#191d20";
+			context.fillStyle = isActive && !this.isSingle ? "#151b21" : track ? "#0c0f13" : "#07090c";
 			context.fillRect(0, y, width, getHeight(track) - LANE_GAP);
 			y += getHeight(track);
 		}
 		if (this.countsBeats) this.drawBands(context, width, height);
 		this.drawGrid(context, ticks, width, height);
-		const lanes = new Map(state.tracks.map((track, i) => [track.id, { track: track, y: rowToY(state.tracks, i) - top, height: getHeight(track) - LANE_GAP, clipHeight: getClipHeight(track) - LANE_GAP }]));
+		const lanes = new Map(state.tracks.map((track, i) => [track.id, { track: track, y: rowToY(state.tracks, i) - top, height: getHeight(track) - LANE_GAP }]));
 		for (const clip of this.getClips()) {
 			const lane = lanes.get(clip.track);
 			if (lane.y > height || lane.y + lane.height < 0) continue;
@@ -463,7 +489,7 @@ export class TimelineView {
 			for (let row = this.range.top; row <= this.range.bottom; row++) {
 				const y = rowToY(state.tracks, row) - top;
 				const laneHeight = getHeight(state.tracks[row]) - LANE_GAP;
-				context.fillStyle = `rgba(255, 255, 255, ${this.isRangeActive ? 0.25 : 0.08})`;
+				context.fillStyle = `rgba(255, 255, 255, ${this.isRangeActive ? 0.19 : 0.07})`;
 				context.fillRect(left, y, right - left, laneHeight);
 				context.fillStyle = `rgba(255, 255, 255, ${this.isRangeActive ? 0.8 : 0.35})`;
 				context.fillRect(left, y, 1, laneHeight);
@@ -475,7 +501,7 @@ export class TimelineView {
 			context.fillRect(this.toX(start), rowToY(state.tracks, row) - top, duration / this.zoom, getHeight(state.tracks[row]) - LANE_GAP);
 		}
 		if (this.snapLine !== null) {
-			context.fillStyle = "#dde2e5";
+			context.fillStyle = "#f4f6f8";
 			context.fillRect(Math.round(this.toX(this.snapLine)), 0, 1, height);
 		}
 		this.drawPlayhead();
@@ -487,7 +513,7 @@ export class TimelineView {
 		return this.recording && findById(tracks, this.recording.clip.track) ? [...clips, this.recording.clip] : clips;
 	}
 
-	// Works for parts of layers too. There's no buffer while it's being recorded, or if the file is missing
+	// There's no buffer while it's being recorded, or if the file is missing
 	getAudio(clip) {
 		if (this.recording && clip.id === null) return this.recording;
 		const { name, files } = findById(this.project.state.groups, clip.group);
@@ -495,20 +521,20 @@ export class TimelineView {
 		return { name: name, buffer: buffer, sampleRate: buffer ? buffer.sampleRate : 1, peaks: peaks, isMissing: this.library.isMissing(files.audio) };
 	}
 
-	isPartMissing(kind, part) {
-		if (this.recording && part.id === null) return false;
-		return this.library.isMissing(findById(this.project.state.groups, part.group).files[kind]);
+	isClipMissing(kind, clip) {
+		if (this.recording && clip.id === null) return false;
+		return this.library.isMissing(findById(this.project.state.groups, clip.group).files[kind]);
 	}
 
-	getTiers(part) {
-		return this.library.get(findById(this.project.state.groups, part.group).files.transcript).tiers;
+	getTiers(clip) {
+		return this.library.get(this.getFiles(clip).transcript).tiers;
 	}
 
 	// Every other group of bars is lighter, like FL Studio
 	drawBands(context, width, height) {
 		const band = getBand(this.project.state);
 		if (band / this.zoom < 3) return; // Too thin to see, and there could be thousands
-		context.fillStyle = "rgba(255, 255, 255, 0.045)";
+		context.fillStyle = "rgba(255, 255, 255, 0.035)";
 		for (let i = Math.floor(this.scroll / band / 2) * 2; i * band <= this.toTime(width); i += 2) {
 			const left = Math.round(this.toX(i * band));
 			context.fillRect(left, 0, Math.round(this.toX((i + 1) * band)) - left, height);
@@ -523,7 +549,7 @@ export class TimelineView {
 		for (let i = Math.floor(this.scroll / small); i * small <= this.toTime(width); i++) {
 			const isLabelled = i % ticks.parts === 0;
 			// Once beats have labels too, bars need to stand out from them
-			const strength = ticks.step < bar - 1e-9 && bar !== Infinity && isBar(i * small) ? 0.24 : isLabelled ? 0.11 : 0.04;
+			const strength = ticks.step < bar - 1e-9 && bar !== Infinity && isBar(i * small) ? 0.25 : isLabelled ? 0.12 : 0.045;
 			context.fillStyle = `rgba(255, 255, 255, ${strength})`;
 			context.fillRect(Math.round(this.toX(i * small)), 0, 1, height);
 		}
@@ -561,18 +587,18 @@ export class TimelineView {
 	drawRuler(ticks) {
 		this.ruler.style.width = `${this.lanes.clientWidth}px`;
 		const { context, width, height } = setSize(this.ruler);
-		context.fillStyle = "#24292d";
+		context.fillStyle = "#14181d";
 		context.fillRect(0, 0, width, height);
 		if (this.range) {
-			context.fillStyle = this.isLooping ? "#8a5a2c" : "#4d5860";
+			context.fillStyle = this.isLooping ? "#8a5a2c" : "#4a5660";
 			context.fillRect(this.toX(this.range.start), 0, Math.max(1, (this.range.end - this.range.start) / this.zoom), height);
 		}
 		for (const time of ticks.times) {
 			const x = Math.round(this.toX(time));
 			const isInRange = this.range && time >= this.range.start && time < this.range.end;
-			context.fillStyle = isInRange ? "#aab4ba" : "#5b666e";
+			context.fillStyle = isInRange ? "#bac4cc" : "#6d7984";
 			context.fillRect(x, height - 7, 1, 7);
-			context.fillStyle = isInRange ? "#ffffff" : "#98a3aa";
+			context.fillStyle = isInRange ? "#ffffff" : "#b1bcc5";
 			context.fillText(this.countsBeats ? formatBeats(this.project.state, time, ticks.step) : formatTick(time, ticks.digits), x + 5, height / 2);
 		}
 	}
@@ -592,15 +618,14 @@ export class TimelineView {
 	}
 
 	drawClip(context, clip, lane) {
-		const { track, y, clipHeight } = lane;
+		const { track, y, height: clipHeight } = lane;
 		const start = this.toX(clip.start);
 		const end = this.toX(clipEnd(clip));
 		if (end < 0 || start > this.width) return;
 		const colors = TRACK_COLORS[track.color];
-		const layers = this.getLayers(clip);
-		// A missing video only matters if there's nothing else to use, but its layer still shows it
-		const main = KINDS.find((kind) => layers.some((layer) => layer.kind === kind));
-		const isMissing = layers.some((layer) => layer.kind === main && layer.parts.some((part) => this.isPartMissing(main, part)));
+		const files = this.getFiles(clip);
+		const main = KINDS.find((kind) => files[kind]);
+		const isMissing = this.isClipMissing(main, clip);
 		const isSelected = this.selection.has(clip.id);
 		const left = Math.max(0, start);
 		const right = Math.min(this.width, end);
@@ -611,90 +636,39 @@ export class TimelineView {
 		context.fillRect(left, y, width, clipHeight);
 		context.fillStyle = isSelected ? "#ffffff" : colors.color;
 		context.fillRect(left, y, width, this.nameHeight);
-		for (const row of this.getRows(clip, y, clipHeight)) {
-			this.drawRow(context, clip, row, colors.color);
-		}
+		this.drawRow(context, clip, files, left, right, y + this.nameHeight, clipHeight - this.nameHeight, colors.color);
 		if (width > 14 && !this.isSingle) {
-			const hasArrow = this.hasArrow(clip);
 			context.save();
 			context.beginPath();
 			context.rect(left, y, width - 4, NAME_HEIGHT);
 			context.clip();
-			context.fillStyle = "#101214";
-			if (hasArrow) this.drawArrow(context, left + ARROW_SPACE / 2 + 2, y + NAME_HEIGHT / 2, clip.isOpen);
-			// Keep the name visible while any of the clip is
-			context.fillText(isMissing ? `Missing: ${this.getName(clip)}` : this.getName(clip), left + (hasArrow ? ARROW_SPACE : 5), y + NAME_HEIGHT / 2);
+			context.fillStyle = "#07090c";
+			context.fillText(isMissing ? `Missing: ${this.getName(clip)}` : this.getName(clip), left + 5, y + NAME_HEIGHT / 2);
 			context.restore();
 		}
 		// A dark line at the start separates clips which touch
-		context.fillStyle = "#15181b";
+		context.fillStyle = "#07090c";
 		if (width > 3) context.fillRect(start, y, 1, clipHeight);
-		if (clip.isOpen) this.drawLayers(context, clip, layers, colors, y + clipHeight + LANE_GAP, alpha);
 		context.globalAlpha = 1;
 	}
 
-	drawArrow(context, x, y, isOpen) {
-		context.beginPath();
-		for (const [along, across] of [[-2.5, -4], [2.5, 0], [-2.5, 4]]) {
-			context.lineTo(x + (isOpen ? across : along), y + (isOpen ? along : across));
-		}
-		context.fill();
-	}
-
 	// A waveform, a transcript, or both together
-	drawRow(context, clip, { audio, transcript, top, height }, color) {
-		const toEnds = (part) => ({ part: part, left: Math.max(0, this.toX(part.start)), right: Math.min(this.width, this.toX(clipEnd(part))) });
-		const getVisible = (layer) => layer ? layer.parts.map(toEnds).filter(({ left, right }) => right > left) : [];
-		const rows = getVisible(transcript).flatMap(({ part, left, right }) => this.getTierRows(this.getTiers(part), top, height, !audio)
-			.map((row) => ({ ...row, labels: this.getLabels(part, row.labels, left, right) })));
+	drawRow(context, clip, { audio, transcript }, left, right, top, height, color) {
+		const rows = transcript ? this.getTierRows(this.getTiers(clip), top, height, !audio)
+			.map((row) => ({ ...row, labels: this.getLabels(clip, row.labels, left, right) })) : [];
 		this.drawLabelBoxes(context, rows, top, height);
 		const margin = rows.length > 0 ? TIER_HEIGHT : 0; // On both sides, to keep it in the middle
-		for (const { part, left, right } of getVisible(audio)) {
-			if (!this.getAudio(part).isMissing) this.drawWave(context, part, combineMix(clip, part).volume, color, left, right, top + margin, height - margin * 2);
-		}
+		if (audio && !this.getAudio(clip).isMissing) this.drawWave(context, clip, clip.volume, color, left, right, top + margin, height - margin * 2);
 		this.drawLabels(context, rows, top, height);
 	}
 
-	// Each layer of an open clip has its own row underneath, where its parts look like smaller clips with no name
-	drawLayers(context, clip, layers, colors, top, alpha) {
-		const hasSeveral = getClipGroups(clip).size > 1;
-		layers.forEach((layer, i) => {
-			const y = top + i * LAYER_HEIGHT;
-			const height = LAYER_HEIGHT - LANE_GAP;
-			layer.parts.forEach((part, index) => {
-				const left = Math.max(0, this.toX(part.start));
-				const right = Math.min(this.width, this.toX(clipEnd(part)));
-				if (right <= left) return;
-				const isSelected = this.layer !== null && this.layer.clip === clip.id && this.layer.layer === i && this.layer.index === index;
-				const isMissing = this.isPartMissing(layer.kind, part);
-				context.globalAlpha = alpha;
-				context.fillStyle = isMissing ? "#4a2226" : isSelected ? colors.selected : colors.background;
-				context.fillRect(left, y, right - left, height);
-				const row = { audio: null, transcript: null, [layer.kind]: { ...layer, parts: [part] }, top: y, height: height };
-				this.drawRow(context, clip, row, colors.color);
-				// Videos have nothing else to show
-				if ((layer.kind === "video" || (hasSeveral && layer.kind === "audio")) && right - left > 14) {
-					context.save();
-					context.beginPath();
-					context.rect(left, y, right - left - 4, NAME_HEIGHT);
-					context.clip();
-					context.fillStyle = "rgba(255, 255, 255, 0.7)";
-					const { files } = findById(this.project.state.groups, part.group);
-					context.fillText(`${isMissing ? "Missing: " : ""}${removeExtension(this.library.get(files[layer.kind]).name)}`, left + 5, y + NAME_HEIGHT / 2);
-					context.restore();
-				}
-				context.fillStyle = "#15181b";
-				if (right - left > 3) context.fillRect(this.toX(part.start), y, 1, height);
-			});
-		});
-	}
-
 	// The labels in view, as { from, to, label } in pixels. When zoomed out, those which would share a pixel are skipped.
-	// "startsHere" and "endsHere" are false where the clip or the window cuts one off
+	// "startsHere" and "endsHere" are false where the clip or the window cuts one off. "isSelected" is for those which slide together
 	getLabels(clip, labels, left, right) {
 		const toX = (time) => this.toX(fromRecordingTime(clip, time));
 		// Reversed clips go through their labels from right to left
 		const [first, last] = (clip.reversed ? [right, left] : [left, right]).map((x) => toRecordingTime(clip, this.toTime(x)));
+		const range = this.getLabelRange(clip);
 		const visible = [];
 		let drawnTo = null;
 		for (let i = findFirstLabel(labels, first); i < labels.length && labels[i].start < last; i++) {
@@ -704,7 +678,7 @@ export class TimelineView {
 			const edge = clip.reversed ? from : to;
 			if (to <= from || (drawnTo !== null && Math.abs(edge - drawnTo) < 1)) continue;
 			drawnTo = edge;
-			visible.push({ from: from, to: to, label: labels[i].label, startsHere: start >= left, endsHere: end <= right });
+			visible.push({ from: from, to: to, label: labels[i].label, startsHere: start >= left, endsHere: end <= right, isSelected: range !== null && isLabelInside(labels[i], range) });
 		}
 		return visible;
 	}
@@ -713,13 +687,13 @@ export class TimelineView {
 	// phonemes along the bottom, and lines through the waveform joining them. This part goes behind the waveform
 	drawLabelBoxes(context, rows, top, height) {
 		for (const { labels, y, height: rowHeight } of rows) {
-			for (const { from, to } of labels) {
+			for (const { from, to, isSelected } of labels) {
 				const width = Math.max(1, to - from);
 				if (y === top) {
 					context.fillStyle = "rgba(255, 255, 255, 0.07)";
 					context.fillRect(from, top, width, height);
 				}
-				context.fillStyle = "rgba(255, 255, 255, 0.1)";
+				context.fillStyle = `rgba(255, 255, 255, ${isSelected ? 0.3 : 0.1})`;
 				context.fillRect(from, y, width, rowHeight);
 			}
 		}
@@ -732,7 +706,7 @@ export class TimelineView {
 			for (const { from, to, label, startsHere, endsHere } of labels) {
 				const size = to - from;
 				if (size < SMALLEST_LABEL) continue;
-				const strength = y === top ? 0.4 : 0.2;
+				const strength = y === top ? 0.46 : 0.24;
 				for (const x of [startsHere && Math.round(from), endsHere && Math.round(to)]) {
 					if (x !== false && !(lines.has(x) && lines.get(x).strength >= strength)) lines.set(x, { strength: strength, lineTop: lineTop });
 				}
@@ -781,11 +755,13 @@ export class TimelineView {
 
 	// Where the words are in a clip which has no sound, for the overview. It's null if there is some
 	getWordBoxes(clip) {
-		if (this.getLayers(clip).some((layer) => layer.kind === "audio")) return null;
-		return this.getTranscripts(clip).filter(({ tiers }) => tiers.length > 0).flatMap(({ part, tiers }) => tiers[0].labels
-			.filter((label) => label.end > part.offset && label.start < part.offset + part.duration)
-			.map((label) => [label.start, label.end].map((time) => Math.max(part.start, Math.min(clipEnd(part), fromRecordingTime(part, time)))).sort((a, b) => a - b))
-			.map(([start, end]) => ({ start: start, end: end })));
+		const { audio, transcript } = this.getFiles(clip);
+		if (audio) return null;
+		const words = transcript && this.getTiers(clip)[0];
+		if (!words) return [];
+		return words.labels.filter((label) => label.end > clip.offset && label.start < clip.offset + clip.duration)
+			.map((label) => [label.start, label.end].map((time) => Math.max(clip.start, Math.min(clipEnd(clip), fromRecordingTime(clip, time)))).sort((a, b) => a - b))
+			.map(([start, end]) => ({ start, end }));
 	}
 
 	updateOverview() {
@@ -793,19 +769,13 @@ export class TimelineView {
 		const rows = new Map(state.tracks.map((track, i) => [track.id, i]));
 		this.overview.setClips(this.getClips().map((clip) => {
 			const track = state.tracks[rows.get(clip.track)];
-			const isRecording = this.recording && clip === this.recording.clip;
-			const sounds = (isRecording ? [{ ...clip, volume: 0 }] : getSound(state, clip)).map((part) => ({ part: part, audio: this.getAudio(part), volume: gainFromDecibels(combineMix(clip, part).volume) }));
+			const audio = this.getFiles(clip).audio && this.getAudio(clip);
+			const volume = gainFromDecibels(clip.volume);
 			return Object.assign({ start: clip.start, length: clip.duration, row: rows.get(clip.track), boxes: this.getWordBoxes(clip), getPeak: function(from, to) {
-				let loudest = 0;
-				for (const { part, audio: { sampleRate, peaks }, volume } of sounds) {
-					const start = Math.max(part.start, clip.start + from * clip.duration);
-					const end = Math.min(clipEnd(part), clip.start + to * clip.duration);
-					if (start >= end) continue;
-					const [first, last] = (part.reversed ? [end, start] : [start, end]).map((time) => toRecordingTime(part, time));
-					peaks.read(first * sampleRate, last * sampleRate);
-					loudest = Math.max(loudest, Math.max(peaks.high, -peaks.low) * volume);
-				}
-				return loudest;
+				if (!audio || !audio.peaks) return 0;
+				const [first, last] = (clip.reversed ? [to, from] : [from, to]).map((fraction) => toRecordingTime(clip, clip.start + fraction * clip.duration));
+				audio.peaks.read(first * audio.sampleRate, last * audio.sampleRate);
+				return Math.max(audio.peaks.high, -audio.peaks.low) * volume;
 			} }, { color: TRACK_COLORS[track.color].color, background: TRACK_COLORS[track.color].background });
 		}), state.tracks.length);
 	}

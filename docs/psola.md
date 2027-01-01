@@ -1,6 +1,6 @@
 # PSOLA library
 
-`scripts/psola/` changes the pitch, length and formants of a voice separately. It is standalone and not used by either page yet. `docs/design.md` has the reasoning behind it.
+`scripts/psola/` changes the pitch, length and formants of a voice separately. The studio shares its resampling code but doesn't use pitch or formant shifting yet. `docs/design.md` has the reasoning behind it.
 
 It uses JavaScript modules, unlike the older scripts, so it has no globals. Only `Psola.js` needs importing:
 
@@ -25,7 +25,7 @@ The pitch detection can be changed for the whole recording or any part of it, fo
 | `ZeroCrossings.js` | ZCR |
 | `PitchMarks.js` | Puts marks on the peaks, and labels everything else as noise, silence or burst |
 | `Grains.js` | Chooses which grains go where. Touches no audio |
-| `Resample.js` | The list of interpolation methods, and a low-pass filter |
+| `scripts/audio/Resample.js` | The list of interpolation methods, and a low-pass filter |
 
 ## Finding the peaks
 The default method, "Peak matching", has no separate pitch detector. The peaks are found directly, and the pitch is the distance between them:
@@ -83,7 +83,7 @@ Praat 6.1.55 (a speech analysis program, not used by Phomeme) was the answer key
 - Praat isn't always right, so treat this as a comparison, not a score to maximise
 
 ## Interpolation
-Pitch and formant shifts read between samples. `interpolation` chooses how, from `interpolations` in `Resample.js`, sorted from fastest to slowest and also grouped by `quality`. It is meant to be one setting for a whole project, with a separate choice for previews and exports, so the library doesn't remember it: pass it to each `render`.
+Pitch and formant shifts read between samples. `interpolation` chooses how, from `interpolations` in `scripts/audio/Resample.js`, sorted from fastest to slowest and also grouped by `quality`. Pass the method to each `render`. The studio uses the same list for WAV and MP3 exports when converting the mix to a different sample rate.
 
 Rendering 22 seconds with the pitch and formants raised by 20%:
 

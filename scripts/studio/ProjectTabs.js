@@ -1,5 +1,7 @@
 // The row of open sessions and recordings. They can be dragged to reorder them
 
+import { createNameBox, getElement } from "./Page.js";
+
 const DRAG_START = 4; // Pixels before a click becomes a drag
 
 export class ProjectTabs {
@@ -10,7 +12,46 @@ export class ProjectTabs {
 		this.actions = actions;
 		this.holders = new Map(); // From tabs to their elements, kept between updates so they don't lose the focus
 		this.drag = null;
+		this.addScrolling();
 		this.addDragging();
+	}
+
+	// Scroll the row without changing which session is playing. Measure against the entire strip
+	// so the arrows don't keep themselves visible once the tabs fit again.
+	addScrolling() {
+		const strip = getElement("tabStrip");
+		const scroll = getElement("tabScroll");
+		const left = getElement("scrollTabsLeft");
+		const right = getElement("scrollTabsRight");
+		const updateButtons = () => {
+			left.disabled = scroll.scrollLeft <= 0;
+			right.disabled = scroll.scrollLeft + scroll.clientWidth >= scroll.scrollWidth - 1;
+		};
+		let previousWidth = 0;
+		const observer = new ResizeObserver(() => {
+			const width = strip.clientWidth;
+			const fits = this.list.offsetWidth <= width;
+			const reveal = !fits && (left.hidden || width < previousWidth);
+			previousWidth = width;
+			left.hidden = right.hidden = fits;
+			if (reveal) this.holders.get(this.active)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+			updateButtons();
+		});
+		observer.observe(strip);
+		observer.observe(this.list);
+		scroll.addEventListener("scroll", updateButtons);
+		for (const button of [left, right]) {
+			button.addEventListener("click", () => {
+				const step = Math.max(1, Math.round(scroll.clientWidth * 0.8));
+				scroll.scrollBy({ left: button === left ? -step : step, behavior: "smooth" });
+			});
+		}
+		strip.addEventListener("wheel", (e) => {
+			if (e.ctrlKey || left.hidden || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+			e.preventDefault();
+			const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 28 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.clientWidth : 1;
+			scroll.scrollLeft += e.deltaY * unit;
+		}, { passive: false });
 	}
 
 	addDragging() {
@@ -95,27 +136,16 @@ export class ProjectTabs {
 		return holder;
 	}
 
-	// Enter or clicking away applies the name, Escape cancels
 	rename(tab) {
 		const holder = this.holders.get(tab);
 		const button = holder.firstChild;
-		if (button.hidden || tab.files) return;
-		const input = document.createElement("input");
-		input.type = "text";
-		input.value = tab.name;
-		input.spellcheck = false;
-		input.setAttribute("aria-label", "Session name");
-		input.style.width = `${Math.max(150, button.offsetWidth)}px`;
-		input.addEventListener("keydown", function(e) {
-			if (e.key === "Escape") input.value = tab.name;
-			if (e.key === "Enter" || e.key === "Escape") input.blur();
-		});
-		input.addEventListener("blur", () => {
-			const name = input.value.trim();
+		if (button.hidden) return;
+		const input = createNameBox(button.querySelector(".name").textContent, "Name", (name) => {
 			button.hidden = false;
 			input.remove();
-			if (name && name !== tab.name) this.actions.rename(tab, name);
-		}, { once: true });
+			if (name) this.actions.rename(tab, name);
+		});
+		input.style.width = `${Math.max(150, button.offsetWidth)}px`;
 		button.hidden = true;
 		button.after(input);
 		input.focus();

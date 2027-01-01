@@ -1,6 +1,6 @@
 // A recording prepared for pitch detection, shared by every method so it's only done once
 
-import { lowPass } from "./Resample.js";
+import { lowPass } from "../audio/Resample.js";
 
 const SEARCH_RATE = 11025; // Searching is slow, so it uses a lower sample rate
 const CUTOFF = 2000; // Hz. Breath and hiss above this only get in the way

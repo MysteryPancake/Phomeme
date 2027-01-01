@@ -1,13 +1,13 @@
 // Which sessions and recordings are open, and which one is on screen
 
-import { findById, removeExtension, toRecordingTime } from "./Clips.js";
-import { getLeadKind } from "./Layers.js";
+import { removeExtension, toRecordingTime } from "./Clips.js";
+import { getLeadKind } from "./Recordings.js";
 import { getElement, getPicture, isTyping } from "./Page.js";
 import { createState, isUnsaved, Project } from "./Project.js";
 import { ProjectTabs } from "./ProjectTabs.js";
-import { createFileTab, createNewProject, createTab, DEFAULT_NAME, getGroupFiles, getHistory } from "./Tab.js";
+import { createFileTab, createNewProject, createTab, DEFAULT_NAME, getSessionFileIds, getHistory } from "./Tab.js";
 
-const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome"]; // Disabled for recordings
+const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "selectTool", "slipTool", "rippleTool"]; // Disabled for recordings
 
 export class Tabs {
 	constructor(studio, first) {
@@ -46,18 +46,19 @@ export class Tabs {
 		return Boolean(tab.files.transcript) && this.library.isTimingUnsaved(this.library.get(tab.files.transcript));
 	}
 
-	// Files have their name without its extension, and recordings have the name of their link
+	// Files have their name without its extension, and recordings have the name of their group
 	describe(tab) {
 		const isUnsaved = this.isUnsaved(tab);
 		if (!tab.files) return { name: tab.name, isUnsaved: isUnsaved };
 		const [file, ...others] = Object.values(tab.files).map((id) => this.library.get(id));
-		const name = others.length > 0 ? this.library.getLink(file.id).name : removeExtension(file.name);
+		const name = others.length > 0 ? this.library.getGroup(file.id).name : removeExtension(file.name);
 		return { name: name, isUnsaved: isUnsaved, picture: getPicture(getLeadKind(tab.files)) };
 	}
 
 	// In the window's title and the row of tabs
 	showNames() {
-		document.title = this.hasSession ? `${this.isUnsaved(this.current) ? "\u25cf " : ""}${this.describe(this.current).name} - Phomeme` : "Phomeme";
+		const current = this.hasSession && this.describe(this.current);
+		document.title = current ? `${current.name}${current.isUnsaved ? " \u25cf" : ""} - Phomeme` : "Phomeme";
 		this.row.update(this.open, this.current, (tab) => this.describe(tab));
 	}
 
@@ -120,6 +121,10 @@ export class Tabs {
 	// The name is the file's name, and browsers can't rename files. So if it has a file, this counts as an unsaved
 	// change, and saving asks where to put the new one
 	rename(tab, name) {
+		if (tab.files) {
+			this.studio.files.renameFiles(Object.values(tab.files).map((id) => this.library.get(id)), name);
+			return;
+		}
 		tab.name = name;
 		if (!tab.isNew) {
 			tab.handle = null;
@@ -157,13 +162,13 @@ export class Tabs {
 			if (this.studio.recording.isOn) this.studio.playback.pause();
 		}
 		if (isUnsaved(tab.session)) {
-			const answer = await this.studio.ask(`Save changes to ${tab.name}?`, [["Save", "save"], ["Don't save", "discard"], ["Cancel", "cancel"]]);
+			const answer = await this.studio.ask(`Save changes to ${tab.name}?`, [["Save", "save"], ["Don't save", "discard"]]);
 			// It might have been edited again while it was saving
 			if (answer === "save" ? !(await this.studio.saving.save(tab)) || isUnsaved(tab.session) : answer !== "discard") return false;
 		}
 		if (this.open.includes(tab)) this.close(tab);
 		this.sessions = this.sessions.filter((other) => other !== tab);
-		this.studio.files.release(new Set(getHistory(tab.session).flatMap(getGroupFiles)));
+		this.studio.files.release(new Set(getHistory(tab.session).flatMap(getSessionFileIds)));
 		this.studio.update();
 		return true;
 	}
@@ -172,7 +177,7 @@ export class Tabs {
 
 	// Opens a file's recording, or only the file. Each has its own tab
 	openFile(file, isAlone = false) {
-		const files = isAlone ? { [file.kind]: file.id } : this.library.getLinked(file.id);
+		const files = isAlone ? { [file.kind]: file.id } : this.library.getGroupFiles(file.id);
 		const ids = Object.values(files);
 		let tab = this.fileTabs.find((tab) => ids.length === Object.keys(tab.files).length && ids.every((id) => Object.values(tab.files).includes(id)));
 		if (!tab) {
@@ -184,16 +189,13 @@ export class Tabs {
 	}
 
 	// Opens a clip's recording and shows the part which the clip uses, with the playhead at the same sound.
-	// Clips can have several, so it's the one at that time, unless a part is chosen. The kind is to only open that file
-	openClip(clip, time, part = this.view.findPart(clip, time), kind = null) {
-		const { files } = findById(this.project.state.groups, part.group);
-		const position = toRecordingTime(part, time);
-		const kinds = new Set(this.view.getLayers(clip).map((layer) => layer.kind));
-		if (kind === null && kinds.size === 1) [kind] = kinds;
-		this.openFile(this.library.get(files[kind || getLeadKind(files)]), kind !== null);
+	openClip(clip, time) {
+		const files = this.view.getFiles(clip);
+		const position = toRecordingTime(clip, time);
+		this.openFile(this.library.get(files[getLeadKind(files)]), Object.keys(files).length === 1);
 		this.studio.playback.seek(position);
-		const length = part.duration * 1.2;
-		this.view.setView(part.offset - part.duration * 0.1, length / this.view.width);
+		const length = clip.duration * 1.2;
+		this.view.setView(clip.offset - clip.duration * 0.1, length / this.view.width);
 	}
 
 	// The tabs which show a file, by itself or in a recording

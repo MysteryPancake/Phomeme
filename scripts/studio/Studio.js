@@ -3,7 +3,7 @@
 
 import { ClipEditing } from "./ClipEditing.js";
 import { ClipPanel } from "./ClipPanel.js";
-import { findById, findGap, getEnd, getRangeClips } from "./Clips.js";
+import { findById, findGap, getEnd, getRangeClips, linkedIds } from "./Clips.js";
 import { COMMANDS, getCommand, isAvailable } from "./Commands.js";
 import { releaseFocus, releaseFocusAfterMouse } from "./Controls.js";
 import { Docking } from "./Docking.js";
@@ -11,22 +11,23 @@ import { Dropping } from "./Dropping.js";
 import { Engine, MASTER } from "./Engine.js";
 import { Files } from "./Files.js";
 import { GridOptions } from "./GridOptions.js";
-import { getLayerParts } from "./Layers.js";
 import { Library } from "./Library.js";
-import { Links } from "./Links.js";
+import { FileGroups } from "./FileGroups.js";
+import { watchMouseKeys, isMouseKey } from "./MouseBindings.js";
 import { Menus } from "./Menus.js";
 import { Meter, MeterGroup } from "./Meter.js";
 import { Metronome } from "./Metronome.js";
 import { MissingSearch } from "./MissingSearch.js";
-import { getElement, isTyping } from "./Page.js";
+import { addCloseButton, getElement, isTyping } from "./Page.js";
 import { Playback } from "./Playback.js";
 import { Preferences } from "./Preferences.js";
 import { PresetFiles } from "./PresetFiles.js";
 import { Project } from "./Project.js";
 import { Recording } from "./Recording.js";
 import { RecordingSettings } from "./RecordingSettings.js";
+import { AudioExportWindow } from "./AudioExportWindow.js";
 import { Saving } from "./Saving.js";
-import { readKeys, Shortcuts } from "./Shortcuts.js";
+import { listenForKeys, readKeys, Shortcuts } from "./Shortcuts.js";
 import { createNewProject, createTab, DEFAULT_NAME } from "./Tab.js";
 import { Tabs } from "./Tabs.js";
 import { TimelineInput } from "./TimelineInput.js";
@@ -34,14 +35,21 @@ import { TimelineView } from "./TimelineView.js";
 import { Timing } from "./Timing.js";
 import { TrackHeaders } from "./TrackHeaders.js";
 import { TrackList } from "./TrackList.js";
+import { VideoPanel } from "./VideoPanel.js";
 
 const DEFAULT_LAYOUT = {
 	type: "split", direction: "row", children: [
 		{ type: "tabs", panels: ["files"], active: "files", size: 320 },
 		{ type: "tabs", panels: ["timeline"], active: "timeline" },
-		{ type: "tabs", panels: ["clip"], active: "clip", size: 250 }
+		{ type: "split", direction: "column", size: 250, children: [
+			{ type: "tabs", panels: ["clip"], active: "clip", size: 400 },
+			{ type: "tabs", panels: ["video"], active: "video", size: 200 }
+		] }
 	]
 };
+
+// With Ctrl held, as text boxes have no use for these and the browser would do something else
+const WORKS_WHILE_TYPING = ["new", "open", "save", "exportAudio", "exportPreset", "import", "close"];
 
 class Studio {
 	constructor() {
@@ -49,10 +57,12 @@ class Studio {
 		this.docking = new Docking(getElement("dock"), getElement("parked"), {
 			files: { title: "Files", element: getElement("filesPanel"), side: "left" },
 			clip: { title: "Clip", element: getElement("clipPanel"), side: "right" },
+			video: { title: "Video", element: getElement("videoPanel"), side: "right" },
 			timeline: { title: "Timeline", element: getElement("timeline") }
 		}, "timeline", DEFAULT_LAYOUT, "phomeme-layout");
 		this.docking.onReset = () => this.trackList.reset();
 		this.shortcuts = new Shortcuts(window.localStorage, "phomeme-shortcuts");
+		watchMouseKeys(this.shortcuts, readKeys);
 		this.shortcuts.onChange(() => this.updateTooltips());
 		this.recordingSettings = new RecordingSettings(window.localStorage, "phomeme-recording");
 		this.preferences = new Preferences(getElement("preferences"), this.shortcuts, this.recordingSettings);
@@ -63,10 +73,10 @@ class Studio {
 		first.isNew = true;
 		this.project = new Project(first.session);
 		this.library = new Library(this.context);
+		this.view = new TimelineView(this.project, this.library); // Before the engine, which needs the range after a tempo change
 		this.engine = new Engine(this.context, this.project, this.library);
 		this.metronome = new Metronome(this.context, this.engine.output, this.project, window.localStorage, "phomeme-metronome");
 		this.engine.metronome = this.metronome;
-		this.view = new TimelineView(this.project, this.library);
 		this.headers = this.createHeaders();
 		this.meters = this.createMeters();
 		this.input = this.createInput();
@@ -78,13 +88,15 @@ class Studio {
 		this.recording = new Recording(this);
 		this.editing = new ClipEditing(this);
 		this.clipPanel = new ClipPanel(this);
+		this.videoPanel = new VideoPanel(this, getElement("videoPanel"));
 		this.grid = new GridOptions(this);
 		this.files = new Files(this);
-		this.links = new Links(this);
+		this.fileGroups = new FileGroups(this);
 		this.timing = new Timing(this);
 		this.presets = new PresetFiles(this);
 		this.missing = new MissingSearch(this);
 		this.saving = new Saving(this);
+		this.audioExport = new AudioExportWindow(this);
 		this.dropping = new Dropping(this);
 		this.menus = new Menus(this);
 
@@ -122,9 +134,8 @@ class Studio {
 	createInput() {
 		return new TimelineInput(this.view, this.project, {
 			select: (ids) => this.select(ids),
-			openClip: (clip, time, part, kind) => this.tabs.openClip(clip, time, part, kind),
-			toggleLayers: (clip) => this.editing.toggleLayers(this.view.selection.has(clip.id) ? this.view.selection : new Set([clip.id]), !clip.isOpen),
-			selectLayer: (found) => this.selectLayer(found),
+			openClip: (clip, time) => this.tabs.openClip(clip, time),
+			renameLabel: (label) => this.timing.startRenaming(label),
 			selectGap: (track, time) => this.selectGap(track, time),
 			activateTrack: (id) => this.activateTrack(id),
 			activateRow: (row) => this.activateRow(row),
@@ -148,9 +159,8 @@ class Studio {
 		const state = this.project.state;
 		if (this.tabs.isFile) this.timing.share();
 		// Undo can remove things which are selected
-		this.view.selection = new Set(this.selected.map((clip) => clip.id));
+		this.view.selection = linkedIds(state, new Set(this.selected.map((clip) => clip.id)));
 		if (!findById(state.tracks, this.view.activeTrack)) this.view.activeTrack = state.tracks.length > 0 ? state.tracks[0].id : null;
-		if (!this.selectedLayer) this.view.layer = null;
 		// The gap might have been filled or moved
 		const gap = this.view.gap;
 		const now = gap && findGap(state, gap.track, (gap.start + gap.end) / 2);
@@ -160,13 +170,14 @@ class Studio {
 		this.files.addUsed();
 		this.files.list.update();
 		this.clipPanel.update();
+		this.videoPanel.update();
 		this.grid.showTempo();
 		this.tabs.showNames();
 		this.view.queueDraw();
 	}
 
-	// Shows a question with some buttons, each given as its text and its answer. The first is the main one, and Escape
-	// gives "cancel". This doesn't use the dialog's close event, as that can be late enough to be mistaken for the
+	// Shows a question with some buttons, each given as its text and its answer. The first is the main one. Escape and
+	// the X in the corner give "cancel", so it doesn't need a button. This doesn't use the dialog's close event, as that can be late enough to be mistaken for the
 	// answer to the next question
 	ask(text, buttons) {
 		const dialog = getElement("question");
@@ -218,10 +229,10 @@ class Studio {
 
 	select(ids) {
 		if (this.tabs.isFile) ids = new Set(); // Its only clip can't be changed
-		this.view.selection = ids;
+		if (ids !== this.view.selection) this.view.mixClip = ids.size === 1 ? ids.values().next().value : null;
+		this.view.selection = linkedIds(this.project.state, ids);
 		this.view.isRangeSelected = false;
 		this.view.gap = null;
-		this.view.layer = null;
 		if (ids.size > 0) this.setArea("clips");
 		this.clipPanel.update();
 		this.view.queueDraw();
@@ -240,24 +251,6 @@ class Studio {
 		} else {
 			this.select(new Set(this.project.state.clips.map((clip) => clip.id)));
 		}
-	}
-
-	// Only one part of a layer can be selected, and never along with clips
-	selectLayer({ clip, layer, index }) {
-		this.select(new Set());
-		this.view.layer = { clip: clip.id, layer: layer, index: index };
-		this.setArea("clips");
-		this.view.queueDraw();
-	}
-
-	// The selected layer as { clip, layer, index, part }, or null
-	get selectedLayer() {
-		if (!this.view.layer) return null;
-		const { layer, index } = this.view.layer;
-		const { state } = this.project;
-		const clip = findById(state.clips, this.view.layer.clip);
-		const found = clip && clip.isOpen && getLayerParts(state, clip)[layer];
-		return found && found.parts[index] ? { clip: clip, layer: layer, index: index, part: found.parts[index] } : null;
 	}
 
 	// Selects the space between two clips, so Delete can close it
@@ -383,6 +376,7 @@ class Studio {
 		getElement("play").addEventListener("click", () => this.run("playPause"));
 		getElement("stop").addEventListener("click", () => this.playback.pauseOrRewind());
 		getElement("newProject").addEventListener("click", () => this.run("new"));
+		addCloseButton(getElement("question"), () => this.answer("cancel"));
 		// Escape
 		getElement("question").addEventListener("cancel", (e) => {
 			e.preventDefault();
@@ -401,8 +395,8 @@ class Studio {
 	}
 
 	addShortcuts() {
-		window.addEventListener("keydown", (e) => {
-			if (document.querySelector("dialog[open]")) return;
+		listenForKeys((e, keys) => {
+			if (document.querySelector("dialog:modal")) return;
 			if (e.key === "Escape") {
 				// Escape cancels dragging first, and otherwise clears the range and gap
 				if (!e.defaultPrevented && !this.input.isDragging && !this.project.isChanging && !this.headers.drag && !this.headers.resizing && !isTyping(e.target)) {
@@ -417,7 +411,6 @@ class Studio {
 				releaseFocus();
 				return;
 			}
-			const keys = readKeys(e);
 			// Enter presses whatever was reached with Tab, so Space is always free to play. Browsers don't do this for tick boxes
 			if (keys === "Enter" && e.target.matches("button:focus-visible, input[type=checkbox]:focus-visible")) {
 				if (e.target.matches("input") && !e.repeat) e.target.click();
@@ -427,7 +420,7 @@ class Studio {
 			if (!id) return;
 			const command = getCommand(id);
 			// Text boxes need most keys for themselves
-			if (isTyping(e.target) && !(["open", "save"].includes(id) && (e.ctrlKey || e.metaKey))) return;
+			if (isTyping(e.target) && !(WORKS_WHILE_TYPING.includes(id) && (e.ctrlKey || e.metaKey))) return;
 			if (e.target.matches("input[type=range]") && ["Home", "End", "Up", "Down", "Left", "Right", "PageUp", "PageDown"].includes(keys)) return;
 			e.preventDefault();
 			if (keys === "Space") releaseFocus(); // Or some browsers would press the button when the key is let go
@@ -437,6 +430,11 @@ class Studio {
 			} else {
 				this.run(id);
 			}
+		}, (e, keys) => {
+			if (isTyping(e.target) || e.target.closest(".menu, dialog") || this.input.isDragging || this.project.isChanging) return false;
+			if (!this.shortcuts.find(keys) && !isMouseKey(keys)) return false;
+			e.preventDefault();
+			return true;
 		});
 	}
 }

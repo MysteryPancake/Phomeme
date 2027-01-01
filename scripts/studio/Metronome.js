@@ -135,6 +135,10 @@ export class Metronome {
 	}
 
 	tick(when, isFirst) {
+		this.ticks.push({ time: when, source: this.playSound(when, isFirst) });
+	}
+
+	playSound(when, isFirst) {
 		const key = `${this.sound} ${isFirst}`;
 		if (!this.buffers.has(key)) {
 			const samples = createSound(this.sound, isFirst, this.context.sampleRate);
@@ -146,7 +150,7 @@ export class Metronome {
 		source.buffer = this.buffers.get(key);
 		source.connect(this.output);
 		source.start(Math.max(0, when));
-		this.ticks.push({ time: when, source: source });
+		return source;
 	}
 
 	// So a sound can be heard when it's chosen
@@ -155,6 +159,13 @@ export class Metronome {
 		if (this.getPasses) return;
 		this.tick(this.context.currentTime, true);
 		this.previewEnd = this.context.currentTime + 0.3; // Long enough for the level meter to notice it
+	}
+
+	// For tapping a tempo. Unlike a preview, it's heard even while the metronome is running
+	playTap(isFirst) {
+		this.context.resume();
+		this.playSound(this.context.currentTime, isFirst);
+		this.previewEnd = this.context.currentTime + 0.3;
 	}
 
 	get isPreviewing() {

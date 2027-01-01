@@ -1,14 +1,13 @@
 // Every file the sessions can use, and how they belong together. It's kept apart from the sessions' states as audio never
 // changes and is too big to copy. Sessions refer to files by their IDs.
 //
-// Audio, transcripts and videos are separate files, which know nothing about each other. The only relation between them is a link,
-// which makes a recording out of one file of each kind. This is what design.md calls a hard link. It doesn't matter where
-// the files or the link came from, so imports, presets, sessions and the user all make the same thing
+// A group combines up to one audio file, transcript and video in a recording.
+// Imports, presets, sessions and manual grouping all use the same library groups.
 
 import { removeExtension } from "./Clips.js";
 import { getFileName } from "./FileFinder.js";
 import { areSameTiers } from "./Labels.js";
-import { getLeadKind, KINDS } from "./Layers.js";
+import { getLeadKind, KINDS } from "./Recordings.js";
 import { GrowingPeaks, Peaks } from "./Peaks.js";
 import { getTiersEnd, getTranscriptLength } from "./Transcripts.js";
 
@@ -29,12 +28,13 @@ export class Library {
 	constructor(context) {
 		this.context = context;
 		// Files are { id, kind, name, path, duration, status, progress, problem, isListed, order, folder }
-		// The path is how sessions refer to it, which is a link for files from presets
+		// The path is how sessions refer to it, which is a link for files from presets. The name is from the path until the user changes it
 		// The duration is null until it's known
 		// The status is "waiting" or "downloading", then "ready" or "failed", or it's "missing" if a session needs a file which isn't here
 		// The problem is why it failed, or null
 		// Files stay here after they're deleted if a session might still need them for undo, but they aren't listed
-		// The folder is the ID of the preset it's from, or null. Files from presets can also have a title to show instead of the name
+		// The folder is the ID of the preset it's from, or null. Files from presets can also have a title to show instead of the name,
+		// which is kept in originalTitle if the user renames it. Recordings and folders have an originalName once they're renamed
 		//
 		// Audio also has { blob, buffer, peaks, isUnsaved }. The blob is the original file. The buffer is null until it's first
 		// needed, as decoded audio takes far more memory. Recordings are unsaved, as they aren't in any file yet
@@ -42,9 +42,9 @@ export class Library {
 		// Videos also have { blob }, which is null if it's from a preset. Those are played from their link instead of being downloaded
 		//
 		// Transcripts also have { tiers, importedTiers, savedTiers }, see Transcripts.js. Replace the whole list to change it.
-		// The imported ones are from before the user changed any timing, and the saved ones are from when a session was last saved
+		// The imported ones are from before the user changed any timing or text, and the saved ones are from when a session was last saved
 		this.files = new Map();
-		this.links = []; // { id, name, files, isOpen }, where the files are { kind: ID } and it's open if the Files panel shows them
+		this.groups = []; // { id, name, files, isOpen }, where the files are { kind: ID } and it's open if the Files panel shows them
 		this.folders = []; // { id, name, author, description, url, order, isOpen }, for presets
 		this.lastId = 0;
 	}
@@ -82,9 +82,9 @@ export class Library {
 	}
 
 	// One from a session, which has everything except the audio and videos. The length is 0 if it was never known
-	addSaved({ kind, path, duration, tiers, importedTiers }) {
-		if (kind !== "transcript") return this.add(kind, path, { duration: duration || null, status: "missing" });
-		return this.add(kind, path, { duration: duration, status: tiers.length > 0 ? "ready" : "missing", tiers: tiers, importedTiers: importedTiers });
+	addSaved({ kind, path, name = getFileName(path), duration, tiers, importedTiers }) {
+		if (kind !== "transcript") return this.add(kind, path, { name: name, duration: duration || null, status: "missing" });
+		return this.add(kind, path, { name: name, duration: duration, status: tiers.length > 0 ? "ready" : "missing", tiers: tiers, importedTiers: importedTiers });
 	}
 
 	// Gives a file its audio, or its video if that's what it is. It might not be the same length, if the user chose a different
@@ -101,7 +101,7 @@ export class Library {
 
 	remove(id) {
 		this.files.delete(id);
-		this.links = this.links.filter((link) => !Object.values(link.files).includes(id));
+		this.groups = this.groups.filter((group) => !Object.values(group.files).includes(id));
 	}
 
 	// If a session can't play some audio or a video until it's found
@@ -110,36 +110,36 @@ export class Library {
 		return kind !== "transcript" && !buffer && ["missing", "failed"].includes(status);
 	}
 
-	// Changes to timing are only saved inside sessions
+	// Changes to timing and text are only saved inside sessions
 	isTimingUnsaved({ kind, tiers, importedTiers, savedTiers }) {
 		return kind === "transcript" && tiers !== savedTiers && !areSameTiers(tiers, importedTiers);
 	}
 
-	/* Links */
+	/* Groups */
 
-	getLink(id) {
-		return this.links.find((link) => Object.values(link.files).includes(id)) || null;
+	getGroup(id) {
+		return this.groups.find((group) => Object.values(group.files).includes(id)) || null;
 	}
 
 	// Everything in the same recording as a file, including itself, as { kind: ID }
-	getLinked(id) {
-		const link = this.getLink(id);
-		return link ? link.files : { [this.get(id).kind]: id };
+	getGroupFiles(id) {
+		const group = this.getGroup(id);
+		return group ? group.files : { [this.get(id).kind]: id };
 	}
 
-	// What the Files panel shows as one row: every listed recording, and every file which isn't in one. Each is { link, files },
-	// with its lead first and no link if it's a single file
+	// What the Files panel shows as one row: every listed recording, and every file which isn't in one. Each is { group, files },
+	// with its lead first and no group if it's a single file
 	getRecordings() {
 		const shown = new Set();
 		return this.listed.map((file) => {
 			if (shown.has(file)) return null;
-			const files = this.sort(Object.values(this.getLinked(file.id)).map((id) => this.get(id)));
+			const files = this.sort(Object.values(this.getGroupFiles(file.id)).map((id) => this.get(id)));
 			files.forEach((file) => shown.add(file));
-			return { link: this.getLink(file.id), files: files };
+			return { group: this.getGroup(file.id), files: files };
 		}).filter(Boolean);
 	}
 
-	// The one which leads goes first, see Layers.js
+	// The one which leads goes first, see Recordings.js
 	sort(files) {
 		const lead = getLeadKind(Object.fromEntries(files.map((file) => [file.kind, file])));
 		return [...files].sort((a, b) => (b.kind === lead) - (a.kind === lead) || KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
@@ -147,24 +147,24 @@ export class Library {
 
 	// The file which leads the recording this one is in, which can be itself
 	getLead(id) {
-		return this.sort(Object.values(this.getLinked(id)).map((id) => this.get(id)))[0];
+		return this.sort(Object.values(this.getGroupFiles(id)).map((id) => this.get(id)))[0];
 	}
 
-	// Some files and everything linked to them
-	addLinked(files) {
-		return [...new Set(files.flatMap((file) => [file, ...Object.values(this.getLinked(file.id)).map((id) => this.get(id))]))];
+	// Some files and everything grouped with them
+	addGrouped(files) {
+		return [...new Set(files.flatMap((file) => [file, ...Object.values(this.getGroupFiles(file.id)).map((id) => this.get(id))]))];
 	}
 
-	// Why files can't be linked, or null if they can. Files can be added to those which are already linked, if it has none of that kind
-	getLinkProblem(files) {
-		if (files.length < 2) return "Select the files to link first, such as some audio and its transcript";
-		const link = this.getLink(files[0].id);
-		if (link && files.every((file) => this.getLink(file.id) === link)) return "They're already linked";
+	// Why files can't be grouped, or null if they can. Files can be added to those which are already grouped, if it has none of that kind
+	getGroupProblem(files) {
+		if (files.length < 2) return "Select the files to group first, such as some audio and its transcript";
+		const group = this.getGroup(files[0].id);
+		if (group && files.every((file) => this.getGroup(file.id) === group)) return "They're already grouped";
 		const findExtra = (files) => files.find((file, i) => files.some((other, j) => j < i && other.kind === file.kind));
 		const extra = findExtra(files);
-		if (extra) return `Only one ${extra.kind === "audio" ? "audio file" : extra.kind} can be in a link`;
-		const all = this.addLinked(files);
-		if (findExtra(all)) return `${files.find((file) => this.getLink(file.id)).name} is already linked. Unlink it first`;
+		if (extra) return `Only one ${extra.kind === "audio" ? "audio file" : extra.kind} can be in a group`;
+		const all = this.addGrouped(files);
+		if (findExtra(all)) return `${files.find((file) => this.getGroup(file.id)).name} is already grouped. Ungroup it first`;
 		const [lead, ...others] = this.sort(all);
 		const long = others.find((file) => this.isTooLong(file, lead));
 		return long ? `${long.name} is longer than ${lead.name}, so it's probably for something else` : null;
@@ -175,27 +175,27 @@ export class Library {
 		return kind === "transcript" && lead.duration !== null && getTiersEnd(tiers) > lead.duration + 1;
 	}
 
-	// Check for problems first. Sessions have to be told afterwards, see followLinks in Layers.js.
-	// Files which were already linked bring everything they were linked to
-	link(files, name = null) {
-		const all = this.sort(this.addLinked(files));
-		const old = this.links.filter((link) => all.some((file) => this.getLink(file.id) === link));
-		const link = {
-			id: this.createId("link"), name: name || (old.length > 0 ? old[0].name : removeExtension(all[0].name)),
-			files: Object.fromEntries(all.map((file) => [file.kind, file.id])), isOpen: old.some((link) => link.isOpen)
+	// Check for problems first. Sessions have to be told afterwards, see followGroups in Recordings.js.
+	// Files which were already grouped bring everything they were grouped with
+	group(files, name = null) {
+		const all = this.sort(this.addGrouped(files));
+		const old = this.groups.filter((group) => all.some((file) => this.getGroup(file.id) === group));
+		const group = {
+			id: this.createId("group"), name: name || (old.length > 0 ? old[0].name : removeExtension(all[0].name)),
+			files: Object.fromEntries(all.map((file) => [file.kind, file.id])), isOpen: old.some((group) => group.isOpen)
 		};
-		this.links = this.links.filter((other) => !old.includes(other));
-		this.links.push(link);
-		return link;
+		this.groups = this.groups.filter((other) => !old.includes(other));
+		this.groups.push(group);
+		return group;
 	}
 
-	unlink(link) {
-		this.links = this.links.filter((other) => other !== link);
+	ungroup(group) {
+		this.groups = this.groups.filter((other) => other !== group);
 	}
 
 	// What placeSources needs for the recording a file is in. The kind is to only use that part of it
 	getSource(file, kind = null) {
-		const files = this.getLinked(file.id);
+		const files = this.getGroupFiles(file.id);
 		const lead = this.getLead(file.id);
 		return { name: lead.name, files: files, duration: lead.duration, ...(kind ? { kind: kind } : {}) };
 	}

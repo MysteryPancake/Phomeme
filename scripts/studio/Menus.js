@@ -1,11 +1,10 @@
+import { mouseMatches } from "./MouseBindings.js";
 // What's in every menu. Most items are commands, see Commands.js
 
-import { findById, moveTrack } from "./Clips.js";
-import { areSameTiers, resetLabel } from "./Labels.js";
-import { canResetLink, extractLayer } from "./Layers.js";
+import { moveTrack } from "./Clips.js";
 import { addMenuBar, showMenu } from "./Menu.js";
 import { findControl } from "./MixControls.js";
-import { getElement } from "./Page.js";
+import { getElement, isTyping } from "./Page.js";
 import { isLink } from "./Presets.js";
 
 export class Menus {
@@ -31,6 +30,15 @@ export class Menus {
 			projects: (e) => this.getProjectMenu(e)
 		};
 		window.addEventListener("contextmenu", (e) => {
+			// Unless it's being typed in
+			const isTempo = e.target === getElement("tempo");
+			if ((isTempo || getElement("signature").contains(e.target)) && !(isTyping(e.target) && document.activeElement === e.target)) {
+				e.preventDefault();
+				const { grid } = this.studio;
+				const isDisabled = getElement(isTempo ? "tempo" : "beats").disabled;
+				if (!isDisabled && !this.input.isDragging && !this.project.isChanging) showMenu(e.clientX, e.clientY, isTempo ? grid.getTempoMenu() : grid.getSignatureMenu());
+				return;
+			}
 			// Text boxes keep the browser's menu, for its copy, paste and spelling
 			if (e.target.closest("input[type=text]:not([readonly])")) return;
 			e.preventDefault();
@@ -61,16 +69,29 @@ export class Menus {
 	/* Along the top */
 
 	getFileMenu() {
+		const { saving } = this.studio;
+		const recent = saving.recent.handles.map((handle) => ({
+			label: handle.name,
+			action: () => saving.openRecent(handle)
+		}));
 		return [
 			this.studio.getItem("new"),
 			this.studio.getItem("open"),
-			this.studio.getItem("save"),
-			this.studio.getItem("close"),
+			{
+				label: "Open recent", disabled: recent.length === 0,
+				submenu: [...recent, null, { label: "Clear list", action: () => saving.recent.clear() }]
+			},
 			null,
 			this.studio.getItem("import"),
 			{ label: "Add preset...", action: () => this.studio.presets.window.show() },
-			{ label: "Export preset...", disabled: this.library.listed.length === 0, action: () => this.studio.presets.showExport(this.library.listed) },
-			{ label: "Missing files...", disabled: this.studio.missing.getFiles().length === 0, action: () => this.studio.missing.show() }
+			{ label: "Missing files...", disabled: this.studio.missing.getFiles().length === 0, action: () => this.studio.missing.show() },
+			null,
+			this.studio.getItem("save"),
+			null,
+			this.studio.getItem("exportAudio"),
+			this.studio.getItem("exportPreset"),
+			null,
+			this.studio.getItem("close")
 		];
 	}
 
@@ -101,7 +122,7 @@ export class Menus {
 			null,
 			this.studio.getItem("split"),
 			this.studio.getItem("reverse"),
-			...this.getLinkItems(),
+			...this.getGroupingOrLinkingItems(),
 			null,
 			this.studio.getItem("addTrack"),
 			null,
@@ -154,9 +175,7 @@ export class Menus {
 		const box = getElement("lanes").getBoundingClientRect();
 		const hit = this.view.findClip(e.clientX - box.left, e.clientY - box.top);
 		const track = this.project.state.tracks[this.view.toRow(e.clientY - box.top)];
-		const layer = this.view.findLayer(e.clientX - box.left, e.clientY - box.top);
 		this.studio.activateRow(this.view.toRow(e.clientY - box.top));
-		if (layer) return this.getLayerMenu(layer, this.view.toTime(e.clientX - box.left));
 		const paste = this.studio.getItem("paste");
 		const ripplePaste = this.studio.getItem("ripplePaste");
 		if (this.view.isInRange(e.clientX - box.left, e.clientY - box.top)) {
@@ -196,10 +215,9 @@ export class Menus {
 		}
 		// Right clicking part of the selection affects all of it
 		if (!this.view.selection.has(hit.clip.id)) this.studio.select(new Set([hit.clip.id]));
-		const part = this.view.findPart(hit.clip, this.view.toTime(e.clientX - box.left));
-		const audio = this.studio.files.getPartAudio(part);
+		const audio = this.studio.files.getClipAudio(hit.clip);
 		return [
-			...this.getLocateItems(findById(this.project.state.groups, part.group).files),
+			...this.getLocateItems(this.view.getFiles(hit.clip)),
 			this.studio.getItem("cut"),
 			this.studio.getItem("copy"),
 			paste,
@@ -211,10 +229,10 @@ export class Menus {
 			this.studio.getItem("trimEnd"),
 			this.studio.getItem("reverse"),
 			null,
-			...this.getLinkItems(),
+			...this.getGroupingOrLinkingItems(),
 			null,
 			{ label: "Open recording", action: () => this.studio.tabs.openClip(hit.clip, this.view.toTime(e.clientX - box.left)) },
-			...this.studio.links.getTranscriptItems(audio),
+			...this.studio.fileGroups.getTranscriptItems(audio),
 			null,
 			{ label: "Show clip settings", disabled: this.studio.docking.isVisible("clip"), action: () => this.studio.docking.open("clip") },
 			this.studio.getItem("delete", { action: () => this.studio.editing.deleteClips() }),
@@ -233,9 +251,9 @@ export class Menus {
 		const box = getElement("lanes").getBoundingClientRect();
 		const [x, y] = [e.clientX - box.left, e.clientY - box.top];
 		const audio = this.library.get(this.studio.tabs.current.files.audio);
-		const { tiers, importedTiers } = this.project.state;
-		const found = this.studio.timing.findLabel(x, y);
-		const reset = found && resetLabel(tiers, importedTiers, found.tier, found.index);
+		const { tiers } = this.project.state;
+		const rename = this.studio.timing.getRenameItem(x, y);
+		const reset = this.studio.timing.getLabelResetItem(x, y);
 		return [
 			...this.getLocateItems(this.studio.tabs.current.files),
 			...(this.view.isInRange(x, y) ? [
@@ -248,44 +266,20 @@ export class Menus {
 				this.studio.selectAll();
 			} }),
 			null,
-			...(found ? [{ label: `Reset timing of "${tiers[found.tier].labels[found.index].label}"`, disabled: areSameTiers(tiers, reset), action: () => this.project.change((state) => {
-				state.tiers = reset;
-			}) }] : []),
+			...(rename ? [rename] : []),
+			...(reset ? [reset] : []),
 			...(tiers.length > 0 ? [this.studio.timing.getResetItem(), null] : []),
-			...(audio && this.studio.tabs.current.files.transcript ? [...this.studio.links.getTranscriptItems(audio), null] : []),
+			...(audio && this.studio.tabs.current.files.transcript ? [...this.studio.fileGroups.getTranscriptItems(audio), null] : []),
 			this.studio.getItem("fit")
 		];
 	}
 
-	getLayerMenu(found, time) {
-		this.studio.selectLayer(found);
-		const { clip, layer } = this.studio.selectedLayer;
-		const only = new Set([clip.id]);
-		return [
-			this.studio.getItem("split", { label: "Split layer at playhead" }),
-			{ label: "Extract layer", action: () => this.studio.editing.changeAndSelect((state) => extractLayer(state, findById(state.clips, clip.id), layer)) },
-			this.studio.getItem("delete", { label: "Delete layer" }),
-			null,
-			{ label: "Unlink", action: () => {
-				this.studio.select(only);
-				this.studio.editing.unlink();
-			} },
-			{ label: "Reset link", disabled: !canResetLink(clip), action: () => {
-				this.studio.select(only);
-				this.studio.editing.resetLink();
-			} },
-			{ label: "Hide layers", action: () => this.studio.editing.toggleLayers(only, false) },
-			null,
-			{ label: `Open ${found.kind}`, action: () => this.studio.tabs.openClip(clip, time, found.bounds, found.kind) }
-		];
-	}
-
-	getLinkItems() {
-		return (this.studio.area === "files" ? ["link", "unlink"] : ["link", "unlink", "resetLink", "showLayers"]).map((id) => this.studio.getItem(id));
+	getGroupingOrLinkingItems() {
+		return (this.studio.area === "files" ? ["group", "ungroup"] : ["link", "unlink"]).map((id) => this.studio.getItem(id));
 	}
 
 	getRulerMenu(e) {
-		const time = this.input.snapTime(Math.max(0, this.view.toTime(e.clientX - getElement("ruler").getBoundingClientRect().left)), e.altKey);
+		const time = this.input.snapTime(Math.max(0, this.view.toTime(e.clientX - getElement("ruler").getBoundingClientRect().left)), mouseMatches("ignoreSnap", e));
 		return [
 			{ label: "Play from here", action: () => {
 				this.studio.playback.seek(time);
@@ -318,15 +312,15 @@ export class Menus {
 		const row = tracks.findIndex((track) => track.id === id);
 		const clips = this.project.state.clips.filter((clip) => clip.track === id);
 		return [
+			{ label: "Reset volume", disabled: tracks[row].volume === 0, action: () => this.studio.editing.changeTrack(id, (track) => { track.volume = 0; }) },
+			{ label: "Reset panning", disabled: tracks[row].pan === 0, action: () => this.studio.editing.changeTrack(id, (track) => { track.pan = 0; }) },
+			{ label: "Reset height", disabled: tracks[row].height === undefined, action: () => this.studio.headers.resetHeight(id) },
+			null,
 			{ label: "Rename", action: () => this.studio.headers.rename(id) },
 			{ label: "Select its clips", disabled: clips.length === 0, action: () => this.studio.select(new Set(clips.map((clip) => clip.id))) },
 			null,
 			{ label: "Move up", disabled: row === 0, action: () => this.project.change((state) => moveTrack(state, id, row - 1)) },
 			{ label: "Move down", disabled: row === tracks.length - 1, action: () => this.project.change((state) => moveTrack(state, id, row + 1)) },
-			null,
-			{ label: "Reset volume", disabled: tracks[row].volume === 0, action: () => this.studio.editing.changeTrack(id, (track) => { track.volume = 0; }) },
-			{ label: "Reset panning", disabled: tracks[row].pan === 0, action: () => this.studio.editing.changeTrack(id, (track) => { track.pan = 0; }) },
-			{ label: "Reset height", disabled: tracks[row].height === undefined, action: () => this.studio.headers.resetHeight(id) },
 			null,
 			add,
 			{ label: "Delete track", action: () => this.studio.editing.deleteTrack(id) },
@@ -343,10 +337,11 @@ export class Menus {
 			{ label: "Close", action: () => this.studio.tabs.close(tab) },
 			{ label: "Close others", disabled: this.studio.tabs.open.length === 1, action: () => this.studio.tabs.closeOthers(tab) }
 		];
-		if (tab.files) return [create, null, ...close];
+		const rename = { label: "Rename", action: () => this.studio.tabs.row.rename(tab) };
+		if (tab.files) return [create, rename, this.studio.files.getResetFilesItem(Object.values(tab.files).map((id) => this.library.get(id))), null, ...close];
 		return [
 			create,
-			{ label: "Rename", action: () => this.studio.tabs.row.rename(tab) },
+			rename,
 			{ label: "Save", action: () => this.studio.saving.save(tab) },
 			null,
 			...close
@@ -367,14 +362,12 @@ export class Menus {
 		if (!this.studio.files.list.selection.has(id)) this.studio.files.list.select([id]);
 		const ids = this.studio.files.list.selection;
 		const end = [null, ...general, null, this.studio.getItem("delete")];
+		const rename = { label: "Rename", action: () => this.studio.files.list.rename(id) };
 		const tab = this.studio.tabs.sessions.find((tab) => tab.id === id);
 		if (tab) {
 			return [
 				{ label: "Open", shortcut: "Enter", action: () => this.studio.tabs.openSession(tab) },
-				{ label: "Rename", action: () => {
-					this.studio.tabs.openSession(tab);
-					this.studio.tabs.row.rename(tab);
-				} },
+				rename,
 				{ label: "Save", action: () => this.studio.saving.save(tab) },
 				...end
 			];
@@ -387,6 +380,8 @@ export class Menus {
 		if (entry.type === "folder") {
 			return [
 				{ label: entry.isOpen ? "Close" : "Open", shortcut: "Enter", action: () => this.studio.files.toggleEntry(id) },
+				rename,
+				this.studio.files.getResetNameItem(id),
 				exporting,
 				...retry,
 				...end
@@ -401,13 +396,15 @@ export class Menus {
 			...(missing ? [{ label: "Locate file...", action: () => this.studio.missing.locate(missing) }, null] : []),
 			...(recordings.length > 0 ? [{ label: "Save recording...", action: () => this.studio.saving.saveRecordings(recordings) }, null] : []),
 			...(retry.length > 0 ? [...retry, null] : []),
-			...(entry.type === "linked" ? [{ label: "Show files", checked: entry.isOpen, action: () => this.studio.files.toggleEntry(id) }] : []),
+			...(entry.type === "fileGroup" ? [{ label: "Show files", checked: entry.isOpen, action: () => this.studio.files.toggleEntry(id) }] : []),
 			{ label: "Open", shortcut: "Enter", disabled: !canUse, action: () => this.studio.files.openRecording([id]) },
+			rename,
+			this.studio.files.getResetNameItem(id),
 			{ label: "Add at playhead", disabled: !this.studio.tabs.hasSession || this.studio.tabs.isFile || !canUse, action: () => this.studio.files.placeEntries([...ids]) },
 			{ label: "Select its clips", disabled: clips.length === 0 || this.studio.tabs.isFile, action: () => this.studio.select(new Set(clips.map((clip) => clip.id))) },
 			null,
-			...this.getLinkItems(),
-			...(audio.length === 1 ? this.studio.links.getTranscriptItems(audio[0]) : []),
+			...this.getGroupingOrLinkingItems(),
+			...(audio.length === 1 ? this.studio.fileGroups.getTranscriptItems(audio[0]) : []),
 			null,
 			exporting,
 			...end

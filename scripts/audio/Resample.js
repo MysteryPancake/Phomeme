@@ -117,6 +117,16 @@ export function createInterpolator(id, speed = 1) {
 	return found.create(speed);
 }
 
+// Convert a block of one channel. Absolute sample offsets keep the phase continuous across blocks.
+// Include neighbouring input samples on each side for the interpolator, except at the ends of the signal.
+export function resampleBlock(samples, interpolator, speed, inputStart, outputStart, length) {
+	const output = new Float32Array(length);
+	for (let i = 0; i < length; i++) {
+		output[i] = interpolator.read(samples, (outputStart + i) * speed - inputStart);
+	}
+	return output;
+}
+
 // Removes frequencies above the cutoff, which is a fraction of the sample rate
 export function lowPass(samples, cutoff) {
 	const reach = Math.ceil(3 / cutoff);

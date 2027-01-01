@@ -2,7 +2,7 @@
 
 import { Downloads } from "./Downloads.js";
 import { ExportWindow } from "./ExportWindow.js";
-import { KINDS } from "./Layers.js";
+import { KINDS } from "./Recordings.js";
 import { count, getElement } from "./Page.js";
 import { checkLink, isFromPreset, isLink } from "./Presets.js";
 import { PresetWindow } from "./PresetWindow.js";
@@ -27,6 +27,10 @@ export class PresetFiles {
 
 	// Exports the recordings which some files are in. If they're all from the same preset, it begins with its details
 	showExport(files) {
+		if (files.length === 0) {
+			this.studio.setStatus("There are no files to export", true);
+			return;
+		}
 		const recordings = this.library.getRecordings().filter((recording) => recording.files.some((file) => files.includes(file))).sort((a, b) => a.files[0].order - b.files[0].order);
 		const [id, ...others] = new Set(recordings.map(({ files }) => files[0].folder));
 		const folder = others.length === 0 && this.library.folders.find((folder) => folder.id === id);
@@ -42,21 +46,21 @@ export class PresetFiles {
 			library.folders.push(folder);
 		}
 		const files = recordings.flatMap((recording) => this.addRecording(folder, recording));
-		this.studio.links.apply();
+		this.studio.fileGroups.apply();
 		this.studio.setStatus(`Downloading ${folder.name}...`);
 		await this.downloads.add(files);
 		const failed = files.filter((file) => file.status === "failed").length;
 		this.studio.setStatus(`Downloaded ${folder.name}${failed > 0 ? `, but ${count(failed, "file")} failed` : ""}`, failed > 0);
 	}
 
-	// Lists one recording's files and links them, unless the user already has them. Returns the ones to download
+	// Lists one recording's files and groups them, unless the user already has them. Returns the ones to download
 	addRecording(folder, recording) {
 		const library = this.library;
 		const find = (path) => library.listed.find((file) => file.path === path);
 		const audio = recording.audio && find(recording.audio);
 		// It could already have another transcript or video, from a session or chosen by the user
-		const linked = audio ? library.getLinked(audio.id) : {};
-		const kinds = KINDS.filter((kind) => recording[kind] && (!linked[kind] || library.get(linked[kind]).path === recording[kind]));
+		const grouped = audio ? library.getGroupFiles(audio.id) : {};
+		const kinds = KINDS.filter((kind) => recording[kind] && (!grouped[kind] || library.get(grouped[kind]).path === recording[kind]));
 		const added = [];
 		const files = kinds.map((kind) => {
 			let file = find(recording[kind]);
@@ -67,8 +71,8 @@ export class PresetFiles {
 			if (file.folder === null) file.folder = folder.id;
 			return file;
 		});
-		// Both being here already means the user unlinked them
-		if (added.length > 0 && library.getLinkProblem(files) === null) library.link(files, recording.name);
+		// Both being here already means the user ungrouped them
+		if (added.length > 0 && library.getGroupProblem(files) === null) library.group(files, recording.name);
 		return files.filter((file) => added.includes(file) || file.status === "missing");
 	}
 
@@ -91,7 +95,7 @@ export class PresetFiles {
 		const strange = online.filter((file) => !isFromPreset(checkLink(file.path), this.window.presets));
 		if (strange.length > 0) {
 			const hosts = [...new Set(strange.map((file) => new URL(file.path).host))];
-			const answer = await this.studio.ask(`${name} uses ${count(strange.length, "file")} from ${hosts.slice(0, 5).join(", ")}${hosts.length > 5 ? ` and ${count(hosts.length - 5, "other site")}` : ""}. Download ${strange.length === 1 ? "it" : "them"}?`, [["Download", "download"], ["Not now", "cancel"]]);
+			const answer = await this.studio.ask(`${name} uses ${count(strange.length, "file")} from ${hosts.slice(0, 5).join(", ")}${hosts.length > 5 ? ` and ${count(hosts.length - 5, "other site")}` : ""}. Download ${strange.length === 1 ? "it" : "them"}?`, [["Download", "download"]]);
 			if (answer !== "download") online.splice(0, online.length, ...online.filter((file) => !strange.includes(file)));
 		}
 		if (online.length === 0) return;

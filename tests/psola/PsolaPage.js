@@ -1,6 +1,6 @@
 import { Psola, windowNames } from "../../scripts/psola/Psola.js";
 import { detectionDefaults, methods } from "../../scripts/psola/Detection.js";
-import { interpolations } from "../../scripts/psola/Resample.js";
+import { interpolations } from "../../scripts/audio/Resample.js";
 import { fillSlider } from "../../scripts/studio/Controls.js";
 import { formatTime, parseTime } from "../../scripts/studio/Time.js";
 import { Overview } from "../../scripts/studio/Overview.js";

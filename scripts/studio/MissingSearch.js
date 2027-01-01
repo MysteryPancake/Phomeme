@@ -50,7 +50,7 @@ export class MissingSearch {
 			this.studio.setStatus(`Reading ${blob.name}...`);
 			const contents = await this.studio.files.read(file.kind, blob);
 			if (contents.duration < file.duration && !isSameLength(contents.duration, file.duration)) {
-				const answer = await this.studio.ask(`${blob.name} is shorter than ${file.name} was, so some clips could end ${file.kind === "audio" ? "in silence" : "with no picture"}. Use it anyway?`, [["Use it", "use"], ["Cancel", "cancel"]]);
+				const answer = await this.studio.ask(`${blob.name} is shorter than ${file.name} was, so some clips could end ${file.kind === "audio" ? "in silence" : "with no picture"}. Use it anyway?`, [["Use it", "use"]]);
 				if (answer !== "use") return;
 			}
 			if (!this.getFiles().includes(file)) return; // It was deleted or found while this was waiting

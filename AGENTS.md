@@ -19,8 +19,12 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 
 ## Layout
 - `index.html`, `old-mixer.html`, `old-editor.html`: must stay in the root. GitHub Pages serves `index.html` at `https://mysterypancake.github.io/Phomeme`, and the others by name under it
-- `scripts/lib/`: vendored libraries, don't edit. `midi.js` and `tonal.js` aren't loaded by any page
+- FileGroups.js handles Group and Ungroup in Files. Recordings.js resolves source files for clips. Link and Unlink in multitrack coordinate edits across separate clips using clip.link. Volume and pan belong to each clip. Clips have no expandable children.
+- Transcript timing and text are shared across all uses of the file. Edit it in single view. Double clicking a clip title opens its recording. Double clicking a label selects its time range, and in single view also lets its text be changed. Timing.js updates open file tabs and marks affected sessions unsaved. Version 0 needs no compatibility code for earlier session formats
+- `scripts/studio/VideoPanel.js`: the optional Video panel follows the playhead. Video stays muted because the audio engine plays sound separately
+- `scripts/lib/`: vendored libraries, don't edit. `midi.js` and `tonal.js` aren't loaded by any page. The studio's MP3 export worker loads `lamejs.js`
 - `styles/theme.css`: the look of the new pages, shared by `index.html` and the test pages
+- `scripts/audio/Resample.js`: interpolation and sample rate conversion shared by the studio audio exporter and PSOLA
 - `scripts/psola/`: pitch, stretch and formant shifting library, not used by any of the pages yet. Read `docs/psola.md` before changing it
 - `presets.json`: list of hosted voices, see below
 - `tools/lookup/lookup.json`: maps aligner-specific phoneme symbols to general ones. Loaded by `old-mixer.html`. Generated from the text files beside it by `tools/generate-lookup.js`
@@ -29,7 +33,7 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 - `tests/psola/`: test page for the PSOLA library, with automatic checks
 - `tests/studio/`: automatic checks for the new editor
 - `tests/formats/`: example alignment files. Read `docs/test-files.md` before relying on them
-- The rest of `tools/`: standalone development scripts, not used by the apps. `create-index.js` is broken, see `docs/todo.md`. `detect-pitch.js` needs `npm install --no-save wav-decoder`, and expects `inputmusic.wav` and `outputmusic.wav` in the current folder
+- The rest of `tools/`: standalone development scripts, not used by the apps. `detect-pitch.js` needs `npm install --no-save wav-decoder`, and expects `inputmusic.wav` and `outputmusic.wav` in the current folder
 
 ## Running
 - Serve the root over HTTP. `run.bat` on Windows and `sh run.sh` on Mac and Linux do this with Python, at `http://localhost:8000`, and open the browser. Opening the files directly stops them loading JSON and text files

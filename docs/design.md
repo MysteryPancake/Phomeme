@@ -23,81 +23,23 @@ The current code treats phonemes as children of words, which was only designed f
 **Suggestion**, which `index.html` now uses: tiers, like Praat. A tier is a named sequence of `{ start, end, label }`, and a recording can have any number of them. Which phonemes belong to a word comes from their times overlapping, not from nesting. Mixing takes an ordered list of tiers to try, such as words then phonemes.
 
 ### Clips
-A clip contains timed data: audio, a transcript, a video, perhaps MIDI. All of them can be cut, split and edited the same way. It can contain several of these at once, see "Subtracks". A track is a row which clips are placed on, and isn't limited to one kind.
+A clip uses a time range from one recording. Its audio, transcript and video share a single start, offset and duration. A track can hold clips of different kinds. See "Groups and links".
 
-### Links
-Linking puts things inside one clip, so they move, trim and split together. How the tracks are arranged doesn't matter. There are two levels:
-- **Hard link:** the ground truth, which belongs to the recording. A preset's audio, transcript and video are linked like this, and stay linked wherever they're used. A recording and everything hard linked to it is called a group. It's edited in the single view, and changes apply everywhere it's used
-  - Audio, transcripts and videos are separate things, not parts of one file. The hard link is the only relation between them, and each can be loaded, opened and used without the others. The author was clear about this
-  - Any files can be hard linked by selecting them in the Files panel, right clicking and choosing "Link", and "Unlink" separates them. A linked group looks the same as a preset's recording, and those can be unlinked too. The author wants one general system for all of it
-- **Soft link:** made and removed on the timeline, like in Premiere Pro. Select an audio clip and a transcript clip, then right click and choose "Link". "Unlink" splits a clip apart. It overrides the hard link for those clips only, and never changes it
+### Groups and links
 
-Everything linked is a subtrack of the clip, see below. Unlike Premiere, a transcript is drawn on top of its audio in one row, as it already is. The author only wants this for transcripts, because it looks nice. This is only the combined view: each is still a separate layer when the clip is opened. Two recordings can't be drawn on top of each other, so the combined view splits its height between them.
+Group and Ungroup in the Files panel organise audio, transcripts and video into recordings. A group can contain one file of each kind. Its arrow in Files shows the individual files. Dragging the group to the timeline creates one clip with the waveform and transcript together. Video appears in the Video panel. Dragging just the video file lets you choose a different moment for a picture.
 
-This is built, except for MIDI and showing videos, see "Links and layers" in `studio.md`.
+Link and Unlink in multitrack coordinate edits between timeline clips. Linking preserves the clips' tracks, positions, appearance and individual volume and panning. Moving, trimming, splitting and deleting act on linked clips together. Splitting creates independent links on either side of the cut. Timeline links are saved in the session and can be undone.
 
-Videos can be part of a link before they can be shown. Showing them needs a separate window, which comes later.
+Double clicking the title bar opens the source in single view. Double clicking a word or phoneme selects its time range. Clips have no expandable children.
 
-**Suggestions**, the first two of which the author leans towards:
-- With several clips selected, pair up those which overlap in time instead of making one big unit. Three audio clips above three transcript clips become three linked clips
-- If one transcript covers several audio clips, cut it where they begin and end, so each gets its own piece
-- The linked clip goes on the highest selected track. Unlinking leaves the audio there and puts the rest on the tracks below, adding more if there's no space
-- Linking never moves anything in time. If one is longer, the result covers both, and is silent or has no labels where one is missing
-- Copying or splitting a clip keeps its soft link
-- Soft links are part of the session, so they can be undone
-
-### Unlinking and resetting
-Unlinking a clip gives a separate clip for each thing inside it, such as the audio, transcript and video of a preset, each on its own track. They can then be moved, cut and changed separately, and linked again.
-
-Right clicking any of them and choosing "Reset link" turns that one back into the whole clip, as the recording has it. It only affects that clip. It doesn't look for the others, which stay wherever they are, and it doesn't remember where they came from. So after unlinking audio and its transcript, resetting both gives two whole clips.
-
-**Suggestions:**
-- The reset clip keeps the start and length of the one which was reset, and everything else is lined up to match it
-- Linking again keeps things where they are, even if the transcript no longer lines up with the sound. Resetting is what lines them up
-- A transcript by itself is silent, and looks like its two rows of labels without a waveform
-- A video by itself is a plain clip with its name, until videos can be shown
-- Importing a video gives its sound as separate audio, linked to it
-
-### Subtracks
-A clip acts like a folder of data, and can have several subtracks inside. They belong to the clip and not to the track it's on, so clips with completely different subtracks can sit on the same track:
-
-    track 1:  [clip 1]         [clip 2]
-                subtrack 1       subtrack 1
-                subtrack 2       subtrack 2
-                                 subtrack 3
-
-A subtrack can be any kind of data. A recording from a preset is the same thing:
-
-    track 1:  [clip 1]         [clip 2]
-                audio            audio
-                transcript       transcript
-                                 video
-
-A clip has a dropdown arrow beside its name. Closed, it's one combined view, such as a waveform with its transcript drawn on top. Open, each subtrack is also shown as a separate layer underneath, where it can be split, extracted and so on:
-
-    closed:  [v voice: waveform and words together]
-
-    open:    [^ voice: waveform and words together]
-                [audio]
-                [transcript]
-
-The clip moves as one unit. It was inspired by take folders in Logic Pro. Subtracks have no mute or solo, as the author found the track's were enough. Speech to speech uses a track folder instead, see "Tracks" under "The editor".
-
-**Suggestions:**
-- The combined view stays at the top while it's open. Editing it affects every layer, and editing a layer only affects that one
-- Dragging a layer out of the clip extracts it as its own clip, and the rest stay linked. "Unlink" extracts all of them at once
-- Clips start closed, so they look the same as they do now
-- Opening a clip makes its track taller, to fit whichever open clip has the most layers. Other clips on the track stay as they are
-- A subtrack can hold many pieces in a row, which a generated mix needs. They can be edited while the clip is open
-- Linking clips which already have subtracks puts all of them side by side in one clip. The author agreed there should never be clips inside clips
-
-### Timing layers
-Editing a recording's labels is nondestructive. The imported timing is the first layer and is never changed. Fixes are a second layer on top, and "Reset to default" removes them.
+### Transcript timing
+Editing a recording's labels is nondestructive. The imported timing stays available for resets. Timing corrections in single view apply to every use of that transcript. Drag a label to slide it, or select several to slide them together. Drag a boundary to retime it or Shift-drag a word boundary to stretch its phonemes. Phonemes always stay inside their word and joined to their neighbours. Only separate words can be split apart.
 
 **Suggestions:**
 - Allow resetting one label or the whole transcript
 - Resetting can be undone
-- Sessions save both layers, so resetting still works after opening one
+- Sessions save the original and corrected timing so resets still work after reopening
 
 ### Choosing clips
 Every candidate gets a score, and the best overall score wins. The aim is for the sequence to sound as consistent and natural as possible.
@@ -126,10 +68,10 @@ This is only possible when the recording's next label matches the one being repl
 ## The editor
 A multitrack audio editor with tools specific to phonetics.
 - Loads audio with any supported alignment, or creates the alignment itself
-- Dragging a clip's edge trims it, Ctrl+dragging the edge stretches it
+- Dragging a clip's edge trims it, Shift+dragging the edge stretches it. On edges and boundaries, the author wants Shift to always mean stretching. Inside a clip it splits instead
 - All editing is nondestructive: clips store settings, and the source audio is never changed
 - Settings have "reset to defaults" buttons
-- Processing is optional and layered: pitch correction, stretching, alignment to labels and so on are each switched on separately. Most are off unless they make sense for the task. A clip with nothing switched on plays the original audio untouched
+- Processing is optional. pitch correction, stretching, alignment to labels and so on are each switched on separately. Most are off unless they make sense for the task. A clip with nothing switched on plays the original audio untouched
 - It opens into an empty session for now. The old "Step 1, Step 2" screens may be reconsidered later
 
 ### Look
@@ -147,7 +89,8 @@ It should feel similar to Adobe Audition and FL Studio: a dark interface which e
 
 Preferences from later feedback, mostly comparing it to Audition and the old editor:
 - The menus along the top are plain words such as File and Edit, not buttons
-- Playback and zoom are icons, not buttons with text. Each has a box behind it like Ableton's, so it's clear where it ends, and record is red. The author asked for both. The box fills with red while recording. They're at the top beside the menus: playback, then zoom, the time, the tempo and snapping. "Add track" is above the track names
+- Windows close with an X in the corner instead of a "Close" or "Cancel" button. The only exception is File > Close
+- Playback and zoom are icons, not buttons with text. Each has a box behind it like Ableton's, so it's clear where it ends, and record is red. The author asked for both. The box fills with red while recording. They're at the top beside the menus: playback, then the tools, zoom, the time, the tempo and snapping. Fit to window and continuous scrolling are only in the View menu, as the author finds them too niche for buttons. "Add track" is a + in the empty row below the last track, as the author suggested
 - Actions in panels are icons above the content, not buttons with text
 - Panel tabs are the same shade as the panel. Only an underline and brighter text show which is open
 - Items in a list need to look like distinct things: a divider, an icon and some information in columns
@@ -158,8 +101,10 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - Don't fill empty panels with instructions such as "Import some audio to begin"
 - Don't explain what people already expect, such as "Undo brings everything back". Tooltips only name the thing, and messages only say what happened
 - Shortcuts should work while things are being dragged, such as splitting repeatedly while moving a clip or the playhead, unless that would break something
-- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Premiere Pro's keys for the select tool, ripple edit tool, slip tool, snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K
+- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Q, W and E for the select, slip and ripple edit tools, in the same order as their buttons, so they're easy to remember. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K
 - Right clicking matters. Everything which can be selected should have its own menu, and the browser's menu shouldn't appear
+- Anything the user changes should have a way to reset it, which puts back everything about it. The author asked for this after Reset only put back the timing of a word, and not its text
+- Resetting a control, such as a knob or a track's height, always goes at the top of its right click menu. Resets for anything which isn't a control, such as shortcuts, the layout, names or labels, go wherever they fit
 - Don't put delete buttons beside things, they're too easy to click by accident. Deleting is right click or select, then Delete
 - Lists should allow box selection. The timeline selects ranges instead
 - The list of files is shared by every session, like the old editor and Audition. Sessions are listed in it beside the audio, and only use files from it. Several can be open, as tabs inside the timeline and not across the whole window
@@ -168,22 +113,23 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - No import button in the Files panel, the author finds it ugly. The menus and dropping files are enough
 - The Files panel shows names and formats by default. Names don't have an extension like `.wav` or `.phomeme`, there or in the tabs, as the format already says it. The author asked for other columns, such as contents, clips and duration, to be shown by right clicking the header like Audition, and for clicking one to sort by it
 - Tracks are reordered by dragging their left side
-- Volume and panning look like Audacity 4's: a pan dial, then a volume slider. On tracks, mute and solo are above them beside the name, and the meter is below, with enough room that nothing looks cramped. Tracks and clips share the same controls. The values only appear while changing them
+- Volume and panning look like Adobe Audition's: a knob for each with its number beside it, which is always shown, and volume says dB. Both stay together on the left, however wide the track list is. They're labelled V and P instead of having icons. Dragging, scrolling or clicking the number changes it too. Volume has no upper limit, so its knob keeps turning. On tracks, mute and solo are above them beside the name, and the meter is below, with enough room that nothing looks cramped. Tracks and clips share the same controls
+- Every knob and number goes up as the mouse is dragged up, and down as it's dragged down. Knobs turn right as they go up. Moving the mouse sideways does nothing. The author asked for this to be a rule, so new ones should do the same
 - Holding Ctrl while dragging makes fine changes, for every slider, dial and number. New ones should do the same. The mouse wheel changes every number too
 - The track list can be made narrower or hidden, so it doesn't take up so much space. The author asked for both
 - Each track has a level meter with a scale and its peak, to see how much headroom is left. The one in the top bar is for everything together, and is only the coloured bars
 - Don't add buttons to panels for things which already have shortcuts, such as splitting and deleting clips
 
 ### Tools
-A toolbar like FL Studio's, above the track names. The author asked for a select tool, with the text cursor as its icon, and a slip tool, which slides the recording inside a clip as if the clip were a window into it. They later asked for Premiere Pro's ripple edit tool, where trimming or extending a clip pushes everything after it. Its icon is a bracket and an arrow, `]->`, as Premiere's looked too much like the slip tool's. More may follow.
+A toolbar like FL Studio's, in the top bar. It used to be above the track names, but moved when the track list was hidden, and the author didn't like the spacing changing. The author asked for a select tool, with the text cursor as its icon, and a slip tool, which slides the recording inside a clip as if the clip were a window into it. They later asked for Premiere Pro's ripple edit tool, where trimming or extending a clip pushes everything after it. Its icon is a bracket and an arrow, `]->`, as Premiere's looked too much like the slip tool's. More may follow.
 
 ### Grid and snapping
-The author asked for a tempo and time signature next to the time, which affect the grid and snapping, and for a menu of snap sizes like FL Studio's and Audacity's. They're in the top bar, like FL Studio: clicking the magnet turns snapping on or off, and the dropdown beside it picks the size. It's off by default. The background alternates every 4 bars in 4/4 and every 3 in 3/4, at any zoom, which the author confirmed is what FL Studio does. Snapping should work like FL Studio's, so moving clips and the playhead both follow the grid. Clips, words and phonemes have their own switches in the same menu. The author wants them on by default, wherever they make sense, and to work even when the grid's snapping is off.
+Changing the tempo keeps clips on the same bar and beat, as the author asked. They should also stretch to match once there's stretching. The author asked for a tempo and time signature next to the time, which affect the grid and snapping, and for a menu of snap sizes like FL Studio's and Audacity's. They're in the top bar, like FL Studio: clicking the magnet turns snapping on or off, and the dropdown beside it picks the size. It's off by default. The background alternates every 4 bars in 4/4 and every 3 in 3/4, at any zoom, which the author confirmed is what FL Studio does. Snapping should work like FL Studio's, so moving clips and the playhead both follow the grid. Clips, words and phonemes have their own switches in the same menu. The author wants them on by default, wherever they make sense, and to work even when the grid's snapping is off.
 
 ### Playback
 The playhead can be moved, and playback starts from it. It plays even when there are no clips. The time display can be edited by typing.
 
-- Dragging a clip's name moves it, and only clicking the name selects it. A range highlights the clips it goes over, as box selection did. Double clicking the name shows its layers, like the arrow. Double clicking anywhere within a word selects its time, or a phoneme's if it's on the phoneme's label. Holding Ctrl while dragging the selected time cuts it out of its clip and moves it. Without a selection there, Ctrl does the same to the word or phoneme under the mouse. Without Ctrl, dragging a word or phoneme's label moves the whole clip, like its name. The author asked for this, after trying having them split out or select a range instead. Dragging anywhere else on the tracks selects a range of time, across as many tracks as it's dragged over, including the blank space below them. Double clicking between a clip's words selects its whole length. Pasting goes on the selected track, or adds tracks if blank space below them was clicked, and so does recording. When pasting, clips from several tracks keep their arrangement downwards from there. This replaced box selection. Delete removes that part of the clips without losing any audio, and Cut and Copy work on it too. Nothing else moves: the author decided against shifting later clips back. The ripple versions of delete, cut, paste, duplicate and trim do that instead, with Ctrl or Shift added to the usual keys. By default they act like cutting or adding to a tape of the whole project: every track is cut straight through, whatever is there. The author asked for this, with an option to only affect the edited tracks. This replaced Ctrl+drag on the ruler. Over the tracks, Ctrl+drag on a clip's edges is for stretching. Playing starts at the beginning of the range and stops at its end. The loop button repeats the range, or everything if there isn't one
+- Dragging a clip's name moves it, and only clicking the name selects it. A range highlights the clips it goes over, as box selection did. Double clicking the name opens single view. Double clicking anywhere within a word selects its time, or a phoneme's if it's on the phoneme's label. Holding Shift while dragging the selected time cuts it out of its clip and moves it, and so does holding it while dragging anywhere in a word. Without Shift, dragging a label moves the whole clip, like its name. The author tried splitting by labels with no key and decided against it, but users can choose it in Preferences. Shift used to be Ctrl, which the author found uncomfortable to hold. They wanted words and the selected time to be separate shortcuts. Dragging empty space selects a range of time, across as many tracks as it's dragged over, including the blank space below them. Double clicking between a clip's words selects its whole length. Pasting goes on the selected track, or adds tracks if blank space below them was clicked, and so does recording. When pasting, clips from several tracks keep their arrangement downwards from there. This replaced box selection. Delete removes that part of the clips without losing any audio, and Cut and Copy work on it too. Nothing else moves: the author decided against shifting later clips back. The ripple versions of delete, cut, paste, duplicate and trim do that instead, with Ctrl or Shift added to the usual keys. By default they act like cutting or adding to a tape of the whole project: every track is cut straight through, whatever is there. The author asked for this, with an option to only affect the edited tracks. This replaced Ctrl+drag on the ruler. Over the tracks, Shift+drag on a clip's edges is for stretching. Playing starts at the beginning of the range and stops at its end. The loop button repeats the range, or everything if there isn't one
 - Double clicking the space between clips selects it as a box (the author didn't want a single click to), and deleting it closes the gap, like Premiere Pro. The box should be more subtle than Premiere's, but the author found 20% white too dim, so it's 40%
 
 ### Navigating the timeline
@@ -191,7 +137,7 @@ The playhead can be moved, and playback starts from it. It plays even when there
 - Zooming out stops once the whole timeline fits. It should never show empty space past the end
 - New projects start with one track
 - Dragging a file, clip or track into the blank space below the tracks adds as many as it takes to reach the mouse. A dragged track goes below the new ones
-- The mouse's shape should show what it can do: an open hand over anything which can be moved, a closed one while moving it, arrows over edges, and the text cursor over the ruler and where a range can be selected (the author finds the crosshair ugly)
+- The mouse's shape should show what it can do: an open hand over anything which can be moved, a closed one while moving it, arrows over edges, the normal pointer over the ruler, which moves the playhead, and the text cursor where a range can be selected (the author finds the crosshair ugly)
 - Importing from the timeline's right click menu puts the file where the click was
 - Clips can be dragged to begin before 0:00. That part is hidden and silent, but not lost
 - The grid is always visible, even with no tracks or clips, like FL Studio
@@ -210,7 +156,7 @@ The playhead can be moved, and playback starts from it. It plays even when there
 It works like a regular track folder, but also as a unit. The author chose this over putting both in one clip. The user needs a quick way to toggle between hearing the source and the target, which is what mute and solo were for.
 
 **Suggestions:**
-- Folders work like clips with layers do: the folder has its own row with a combined view. Editing on that row affects every track inside, and editing on a track inside only affects that track. So nothing has to be linked across tracks
+- A folder has its own row with a combined view. Editing on that row affects every track inside, and editing on a track inside only affects that track. Timeline links can also join individual clips across tracks
 - An arrow in the track list closes the folder to just its row
 - The folder has its own mute, solo, volume and panning, which apply on top of the ones inside
 - Any tracks can be put in a folder, not only those from speech to speech. Folders can't go inside folders, at least at first
@@ -219,6 +165,8 @@ It works like a regular track folder, but also as a unit. The author chose this 
 - Build it in two steps: first folders which only organise, then editing on the folder's row
 
 **Metronome:** a button in the top bar, like FL Studio's. Right clicking it chooses between a beep, a tick and a wooden sound.
+
+**Tempo menu:** the author asked for right clicking the tempo to have a tempo tapper at the top, like FL Studio's, which plays a sound on each tap, then a reset and presets from 80 to 160 in steps of 10. Right clicking the time signature is similar, with a reset and common time signatures.
 
 **Recording** has a switch for playing the other tracks at the same time, and a choice of input device.
 
@@ -236,13 +184,13 @@ How the sound is joined is covered under "Clip joins" below.
 - Use the same curves for a single clip's fade in and fade out
 
 ### Correcting a boundary
-When a label's boundary is fixed in the single view, clips already placed from it update, unless the user has edited that clip. The clip keeps its start, end and duration in the multitrack. The corrected piece of source audio is always resized to fill the same space, which switches stretching on for that clip.
+When a label's boundary is fixed in either view, every clip using the transcript updates. The clip keeps its start, end and duration in the multitrack. The corrected piece of source audio is always resized to fill the same space, which switches stretching on for that clip.
 
 Phonemes generally sit inside words, so where a word and phoneme share a boundary they move together.
 
 ### Views
 - **Multitrack view:** arranges clips from any number of groups. This is for sequencing, so both the timing and pitch of clips are edited here
-- **Single view:** shows one whole recording with its transcript, like Adobe Audition's waveform editor. It opens as a tab beside the session tabs, by double clicking the recording in the Files panel, or one of the layers of an open clip. The audio, the transcript and both together each open in their own tab. A transcript's tab shows nothing from its audio, and doesn't need any. It is mainly for editing labels, such as fixing alignment mistakes by moving their boundaries. These edits change the hard link, so they apply everywhere, see "Timing layers". It draws the waveform, a dot on each detected pitch peak when using PSOLA, and a box around each label. Dragging a file still adds it to the session. A first version of this is built, without pitch, see `studio.md`
+- **Single view:** shows one whole recording with its transcript, like Adobe Audition's waveform editor. It opens as a tab beside the session tabs, by double clicking the recording in the Files panel, or the title bar of a timeline clip. The audio, the transcript and both together each open in their own tab. A transcript's tab shows nothing from its audio, and doesn't need any. It is mainly for editing labels, such as fixing alignment mistakes by moving their boundaries. These edits apply everywhere the transcript is used, see "Transcript timing". It draws the waveform, a dot on each detected pitch peak when using PSOLA, and a box around each label. Dragging a file still adds it to the session. A first version of this is built, without pitch, see `studio.md`
 
 ### Pitch correction and stretching
 By default everything keeps its original pitch. With the grains left in their original positions, PSOLA should reproduce the source exactly, which is also the first thing to test.
@@ -300,7 +248,7 @@ Alignment can come from anywhere, including offline aligners such as Gentle or K
 Transcribing and aligning in the browser, perhaps with ONNX or WebAssembly, would make the process more automatic, but it is optional.
 
 ### Video
-Not planned yet. A source could eventually have a video which plays in time with the sliced audio. Until then, the After Effects script rebuilds the video from an Audition session.
+The Video panel previews the sliced video in time with the audio. The After Effects script rebuilds the video from an Audition session.
 
 ### Presets
 Anyone should be able to host their own voice, and other people should be able to add it and download from it. So presets can't be trusted, and have to be checked. `studio.md` describes the format and the checks. Rosen is about 680 MB with its videos, or 54 MB of audio, so recordings only download when they're asked for.
@@ -338,16 +286,14 @@ More formats are welcome in both directions. The existing format converters were
 The author considers `old-editor.html` a messy prototype: too many globals, poor code quality, an ugly interface and probably plenty of glitches. Treat it as a guide to the intended features, not as code or design to imitate. The "Shake" preference can probably be removed.
 
 ## Decisions
-- Hard links belong to the recording and are edited in the single view. Soft links override them on the timeline
-- Linking puts things in one clip. It shows them combined, and a dropdown arrow shows each one as a separate layer. Subtracks belong to the clip, not the track
-- Unlinking gives separate clips. Resetting one makes it whole again, without affecting the others
-- Fixes to timing are a layer over the imported timing, and can be reset
+- Files are grouped into recordings. Timeline clips can be linked across tracks and retain their own volume and pan.
+- Corrections to timing and text can be reset to what was imported
 - Recordings open in tabs beside the sessions
 - After Effects, Premiere and Resolve all matter for video export
 - Keep `tools/adobe/convert-audition.jsx`, the author finds it useful. It reads Audition sessions, so the `.sesx` export has to stay too. XML export is an addition, not a replacement
 - No build step unless something truly needs one. Use plain JavaScript that runs as it is
 - The original pitch is the default for tuning
-- Clip timing and pitch are edited in the multitrack view, labels mainly in the single view
+- Clip timing and pitch are edited in the multitrack view, labels in single view
 - The piano roll must work with any tuning system, not only western tuning
 - Merging is manual
 - Alignment doesn't have to run in the browser

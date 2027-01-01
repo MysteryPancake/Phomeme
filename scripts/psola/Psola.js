@@ -9,7 +9,7 @@
 import { Detection } from "./Detection.js";
 import { createMarks, Kind } from "./PitchMarks.js";
 import { planGrains } from "./Grains.js";
-import { createInterpolator } from "./Resample.js";
+import { createInterpolator } from "../audio/Resample.js";
 import { VoiceAudio } from "./VoiceAudio.js";
 
 // Each maps 0 (edge) to 1 (peak), and adds up to 1 with its own mirror image

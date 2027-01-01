@@ -1,11 +1,10 @@
 // Editing the timeline with the mouse
 
 import { getBoundaries, snapSlip } from "./Boundaries.js";
-import { clipEnd, detachRange, findById, findSnap, fromRecordingTime, getRangeClips, moveClips, rippleEdit, slipClips, trimEnd, trimStart, yToRow } from "./Clips.js";
-import { isCtrl } from "./Controls.js";
+import { clipEnd, detachRange, findById, findSnap, fromRecordingTime, getRangeClips, linkedIds, moveClips, slipClips, toRecordingTime, trimLinked, yToRow } from "./Clips.js";
+import { mouseMatches } from "./MouseBindings.js";
 import { snapToGrid } from "./Grid.js";
-import { extractLayerPart, getLayerParts, moveLayerPart, trimLayerPart } from "./Layers.js";
-import { isWordEdge, moveBoundary, stretchWords } from "./Labels.js";
+import { canMoveLabel, findBlock, isLabelInside, isWordEdge, moveBlock, moveBoundary, moveLabel, stretchWords } from "./Labels.js";
 import { SMALLEST_LABEL } from "./TimelineView.js";
 
 const SNAP_REACH = 8; // Pixels
@@ -14,7 +13,7 @@ const SMALLEST_VISIBLE = 14; // Pixels of a clip which can't be dragged past the
 const RANGE_REACH = 5; // How close to an end of the range counts as grabbing it
 
 export class TimelineInput {
-	// The actions are { openClip(clip, time, part, kind), toggleLayers(clip), selectLayer(found), select(ids), selectGap(track, time), activateTrack(id), activateRow(row), seek(time), startSeek(), endSeek(), setRange(range), selectRange(range), finishRange(), clearRange() }
+	// The actions are { openClip(clip, time), select(ids), selectGap(track, time), activateTrack(id), activateRow(row), seek(time), startSeek(), endSeek(), setRange(range), selectRange(range), finishRange(), clearRange() }
 	constructor(view, project, actions) {
 		this.view = view;
 		this.project = project;
@@ -26,6 +25,7 @@ export class TimelineInput {
 		this.hover = null; // Where the mouse last was
 		this.drag = null;
 		this.rulerDrag = null;
+		this.view.onGlide = () => this.updateDrag();
 		this.addListeners();
 	}
 
@@ -55,14 +55,18 @@ export class TimelineInput {
 		lanes.addEventListener("pointerup", (e) => this.release(e));
 		lanes.addEventListener("pointercancel", () => this.cancel());
 		lanes.addEventListener("dblclick", (e) => this.doubleClick(e));
-		// The cursor shows what holding Ctrl would do, even if the mouse is still. So does the timing of a label being dragged
+		// Refresh the cursor and active boundary when the held keys change.
 		for (const type of ["keydown", "keyup"]) {
 			window.addEventListener(type, (e) => {
-				if (e.repeat || !["Control", "Meta", "Shift"].includes(e.key)) return;
-				const isDown = type === "keydown";
+				if (e.repeat) return;
+				const keys = this.getMouseKeys(e);
+				let changed = false;
 				for (const point of [this.hover, this.drag && this.drag.point]) {
-					if (point) point[e.key === "Shift" ? "isShift" : "isCtrl"] = isDown;
+					if (!point || !Object.keys(keys).some((key) => point[key] !== keys[key])) continue;
+					Object.assign(point, keys);
+					changed = true;
 				}
+				if (!changed) return;
 				if (this.drag && this.drag.type === "boundary") this.apply();
 				else if (this.hover && !this.drag) this.showCursor(this.hover);
 			});
@@ -80,12 +84,15 @@ export class TimelineInput {
 
 	turnWheel(e, element) {
 		e.preventDefault();
-		if (e.altKey) {
+		if (mouseMatches("scrollTracks", e)) {
 			this.view.scroller.scrollTop += e.deltaY;
-		} else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+		} else if (mouseMatches("scrollAcross", e)) {
+			this.view.scrollByPixels(e.deltaX || e.deltaY);
+			return;
+		} else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
 			this.view.isCentring = false;
 			this.view.setView(this.view.scroll + (e.deltaX || e.deltaY) * this.view.zoom, this.view.zoom);
-		} else {
+		} else if (mouseMatches("wheelZoom", e)) {
 			const x = e.clientX - element.getBoundingClientRect().left;
 			// Pinching a trackpad counts as Ctrl and scrolling, in much smaller steps
 			const amount = Math.exp(e.deltaY * (e.ctrlKey && Math.abs(e.deltaY) < 50 ? 0.01 : 0.002));
@@ -96,7 +103,12 @@ export class TimelineInput {
 			} else {
 				this.view.zoomAt(x, amount);
 			}
+			return;
 		}
+		this.updateDrag();
+	}
+
+	updateDrag() {
 		if (this.drag) this.apply();
 		if (this.rulerDrag) this.applyRuler();
 	}
@@ -106,7 +118,7 @@ export class TimelineInput {
 	pressRuler(e) {
 		if (e.button !== 0 || this.isDragging) return;
 		this.view.ruler.setPointerCapture(e.pointerId);
-		this.rulerDrag = { x: e.clientX - this.view.ruler.getBoundingClientRect().left, noSnap: e.altKey };
+		this.rulerDrag = { x: e.clientX - this.view.ruler.getBoundingClientRect().left, noSnap: mouseMatches("ignoreSnap", e) };
 		this.actions.startSeek();
 		this.applyRuler();
 		this.scrollRulerNearEdges();
@@ -115,7 +127,7 @@ export class TimelineInput {
 	moveOnRuler(e) {
 		if (!this.rulerDrag) return;
 		this.rulerDrag.x = e.clientX - this.view.ruler.getBoundingClientRect().left;
-		this.rulerDrag.noSnap = e.altKey;
+		this.rulerDrag.noSnap = mouseMatches("ignoreSnap", e);
 		this.applyRuler();
 	}
 
@@ -150,53 +162,88 @@ export class TimelineInput {
 
 	/* The tracks */
 
+	getMouseKeys(e) {
+		return {
+			noSnap: mouseMatches("ignoreSnap", e),
+			splitRange: mouseMatches("splitPiece", e),
+			splitWord: mouseMatches("splitWord", e),
+			splitWordKey: mouseMatches("splitWord", e, true),
+			stretch: mouseMatches("stretchWord", e),
+			separate: mouseMatches("separateLabels", e)
+		};
+	}
+
 	getPoint(e) {
 		const box = this.view.lanes.getBoundingClientRect();
-		return { x: e.clientX - box.left, y: e.clientY - box.top, noSnap: e.altKey, isCtrl: isCtrl(e), isShift: e.shiftKey };
+		return { x: e.clientX - box.left, y: e.clientY - box.top, ...this.getMouseKeys(e) };
 	}
 
-	// The same as the view's, except words and phonemes count as the bar, so dragging them moves the whole clip.
-	// Only the labels themselves do, as ranges are selected by dragging the waveform
-	findHandle(x, y) {
+	// Only single view edits transcript timing.
+	findTarget(point) {
+		const { x, y, stretch, separate } = point;
 		const hit = this.view.findClip(x, y);
-		return hit && hit.part === "body" && !this.view.isSingle && this.view.findLabel(x, y, true) ? { clip: hit.clip, part: "bar" } : hit;
+		const target = { hit };
+		if (!hit) return target;
+		if (!this.view.isSingle) {
+			if (hit.part === "body" && this.view.findLabel(x, y, true)) target.hit = { clip: hit.clip, part: "bar" };
+			return target;
+		}
+		if (this.tool !== "select") return target;
+		const found = this.view.findTranscript(x, y);
+		if (!found || (!found.tier && hit.part !== "body")) return target;
+		const { clip, tiers, tier } = found;
+		const edge = this.view.findBoundary(x, y, found);
+		if (edge && (tier || stretch || separate || !this.getRangeEnd(x, y))) {
+			target.timing = { clip: clip, tiers: tiers, edge: edge };
+		} else if (tier && !stretch && !separate && hit.part === "body") {
+			const time = toRecordingTime(clip, this.view.toTime(x));
+			const label = this.view.getLabel(clip, this.view.toRow(y), tier, time);
+			const tierIndex = tiers.findIndex((item) => item.labels === tier.labels);
+			const block = this.findSelectedBlock(clip, tiers);
+			// Labels too small to see can still be dragged with the rest, but those only partly in the range move by themselves
+			const isInBlock = block && (label ? isLabelInside(tier.labels[label.index], block) : time >= block.start && time <= block.end);
+			if (isInBlock && !this.getRangeEnd(x, y)) target.timing = { clip: clip, tiers: tiers, block: block };
+			else if (label && canMoveLabel(tiers, tierIndex, label.index)) target.timing = { clip: clip, tiers: tiers, tier: tierIndex, index: label.index };
+		}
+		return target;
 	}
 
-	// Where a word or phoneme starts or ends. Through the waveform, the ends of the range come first unless a key which
-	// only affects labels is held
-	findBoundary({ x, y, isCtrl, isShift }) {
-		const boundary = this.view.findBoundary(x, y);
-		return boundary && (boundary.isOnRow || isCtrl || isShift || !this.getRangeEnd(x, y)) ? boundary : null;
+	// The labels inside the range in single view, which slide together. It's null if there are less than two
+	findSelectedBlock(clip, tiers) {
+		const range = this.view.getLabelRange(clip);
+		return range && findBlock(tiers, range);
 	}
 
 	showCursor(point) {
 		const { x, y } = point;
-		const layer = this.view.findLayer(x, y);
-		if (layer) {
-			this.view.lanes.style.cursor = layer.part === "body" ? "grab" : "ew-resize";
+		const { hit, timing } = this.findTarget(point);
+		if (timing) {
+			const resize = timing.edge;
+			this.view.lanes.style.cursor = resize ? "ew-resize" : "grab";
 			return;
 		}
-		const hit = this.findHandle(x, y);
 		const rangeEnd = this.getRangeEnd(x, y);
 		const part = rangeEnd || (hit && hit.part);
 		const resize = this.tool === "ripple" && !rangeEnd ? "col-resize" : "ew-resize";
-		const isEdge = this.findBoundary(point) || part === "start" || part === "end" || (this.tool === "slip" && hit);
-		this.view.lanes.style.cursor = this.findPiece(point) ? "grab" : part === "arrow" ? "pointer" : isEdge ? resize : part === "bar" ? "grab" : "text";
+		const isEdge = part === "start" || part === "end" || (this.tool === "slip" && hit);
+		this.view.lanes.style.cursor = this.findPiece(point) ? "grab" : isEdge ? resize : part === "bar" ? "grab" : "text";
 	}
 
-	// What dragging would split out of its clip while holding Ctrl, as { ids, range }, or null. Inside the selected range
-	// that's everything in it, and otherwise it's the word or phoneme under the mouse
-	findPiece({ x, y, isCtrl }) {
+	// What dragging would split out of its clip, as { ids, range }, or null. Inside the selected range that's everything in it, if
+	// the keys for that are held. Otherwise it's the word or phoneme whose label is under the mouse. Dragging the rest of a word
+	// selects a range, so that only splits it out with a key
+	findPiece({ x, y, splitRange, splitWord, splitWordKey }) {
 		const hit = this.view.findClip(x, y);
-		if (!isCtrl || this.tool === "slip" || !hit || this.view.isSingle) return null;
+		if (!(splitRange || splitWord) || this.tool === "slip" || !hit || this.view.isSingle) return null;
 		const { range } = this.view;
 		const [time, row] = [this.view.toTime(x), this.view.toRow(y)];
 		const isInside = range && time >= range.start && time <= range.end && row >= range.top && row <= range.bottom;
-		if (isInside && getRangeClips(this.project.state, range).some((clip) => clip.id === hit.clip.id)) {
+		if (splitRange && isInside && getRangeClips(this.project.state, range).some((clip) => clip.id === hit.clip.id)) {
 			return { ids: new Set(this.project.state.clips.map((clip) => clip.id)), range: range };
 		}
 		// The edges of clips and the range keep their own uses
-		const label = hit.part === "body" && !this.getRangeEnd(x, y) ? this.view.findLabel(x, y) : null;
+		if (!splitWord || hit.part !== "body" || this.getRangeEnd(x, y)) return null;
+		const label = this.view.findLabel(x, y, !splitWordKey);
 		return label && { ids: new Set([hit.clip.id]), range: { top: row, bottom: row, start: label.start, end: label.end } };
 	}
 
@@ -217,35 +264,19 @@ export class TimelineInput {
 		return toStart < toEnd ? "start" : "end";
 	}
 
-	// The bar along the top of a clip moves it, and so do its words and phonemes. Its edges trim it, and anywhere else selects a range of time. Holding Ctrl
-	// moves only the range, or a word or phoneme. With the slip tool, dragging any part of a clip slides its recording. Clicking does the same as usual.
-	// The ripple edit tool only changes what dragging the edges of clips does.
-	// The ends of the range come before the edges of clips, which can still be trimmed from the bar.
-	// In a recording, dragging the line where a word or phoneme starts or ends changes its timing, and everything else selects a range.
-	// Everything at that time moves together, unless Shift is held, which separates two labels that touch.
-	// Holding Ctrl stretches whole words, with their phonemes. Both keys can be pressed or released while dragging
+	// The split shortcut is read on press. Boundary shortcuts can change while dragging.
 	press(e) {
 		if (e.button !== 0 || this.isDragging) return;
 		const point = this.getPoint(e);
-		const layer = this.view.findLayer(point.x, point.y);
-		if (layer) {
-			this.pressLayer(e, point, layer);
-			return;
-		}
-		const hit = this.findHandle(point.x, point.y);
-		if (hit && hit.part === "arrow") {
-			this.actions.toggleLayers(hit.clip);
-			return;
-		}
+		const { hit, timing } = this.findTarget(point);
 		const { selection, range } = this.view;
-		const piece = this.findPiece(point);
-		const boundary = this.findBoundary(point);
-		const rangeEnd = piece || boundary ? null : this.getRangeEnd(point.x, point.y);
-		const isAdding = e.shiftKey || e.ctrlKey || e.metaKey;
+		const piece = timing ? null : this.findPiece(point);
+		const rangeEnd = piece || timing ? null : this.getRangeEnd(point.x, point.y);
+		const isAdding = mouseMatches("addClips", e);
 		this.actions.activateRow(this.view.toRow(point.y));
 		this.view.lanes.setPointerCapture(e.pointerId);
 		this.drag = {
-			type: boundary ? "boundary" : rangeEnd || !hit || hit.part === "body" ? "range" : hit.part,
+			type: timing ? (timing.edge ? "boundary" : "label") : rangeEnd || !hit || hit.part === "body" ? "range" : hit.part,
 			clip: hit && hit.clip,
 			startX: point.x,
 			startY: point.y,
@@ -254,7 +285,7 @@ export class TimelineInput {
 			kept: isAdding ? new Set(selection) : new Set(),
 			wasSelected: hit && selection.has(hit.clip.id),
 			isAdding: isAdding,
-			boundary: boundary,
+			timing: timing,
 			rangeEnd: rangeEnd,
 			fixed: rangeEnd && (rangeEnd === "start" ? range.end : range.start), // The other end stays still
 			before: { selection: selection, range: range, isRangeActive: this.view.isRangeActive },
@@ -265,33 +296,10 @@ export class TimelineInput {
 		this.drag.isSlip = this.tool === "slip" && hit !== null;
 		this.drag.toDetach = piece;
 		this.drag.isRipple = this.tool === "ripple" && !piece && (this.drag.type === "start" || this.drag.type === "end") && !rangeEnd;
-		if (!this.drag.isSlip && (this.drag.type === "bar" || piece)) this.view.lanes.style.cursor = "grabbing";
-		if (hit && !["range", "boundary"].includes(this.drag.type) && !this.drag.wasSelected) {
+		if (!this.drag.isSlip && (this.drag.type === "bar" || this.drag.type === "label" || piece)) this.view.lanes.style.cursor = "grabbing";
+		if (hit && !timing && this.drag.type !== "range" && !this.drag.wasSelected) {
 			this.actions.select(new Set([...this.drag.kept, hit.clip.id]));
 		}
-	}
-
-	// Layers of open clips can be moved and trimmed by themselves, or dragged onto another track to take them out.
-	// Clicking one also moves the playhead, to split it there
-	pressLayer(e, point, layer) {
-		const { selection, range, isRangeActive } = this.view;
-		this.actions.activateRow(this.view.toRow(point.y));
-		this.view.lanes.setPointerCapture(e.pointerId);
-		this.actions.selectLayer(layer);
-		this.drag = {
-			type: "layer",
-			clip: layer.clip,
-			layer: layer,
-			startX: point.x,
-			startY: point.y,
-			startTime: this.view.toTime(point.x),
-			startRow: this.view.toRow(point.y),
-			tracks: this.project.state.tracks, // Taking a layer out makes the track shorter, which would move other tracks under the mouse
-			before: { selection: selection, range: range, isRangeActive: isRangeActive },
-			moved: false,
-			point: point
-		};
-		if (!["start", "end"].includes(layer.part)) this.view.lanes.style.cursor = "grabbing";
 	}
 
 	move(e) {
@@ -336,24 +344,19 @@ export class TimelineInput {
 
 	prepare() {
 		const drag = this.drag;
-		if (drag.type === "boundary") {
+		if (drag.timing) {
 			this.project.begin();
-			const playhead = this.snapsTo.clips ? [this.view.playhead] : [];
-			drag.moveTargets = [...playhead, ...this.getBoundaries(drag.clip).filter((time) => Math.abs(time - drag.boundary.time) > 1e-4)];
-			// Phonemes inside a stretched word move too, so there's nothing to line up with where they used to be
-			drag.stretchTargets = isWordEdge(this.project.state.tiers, drag.boundary.time) ? playhead : drag.moveTargets;
-			drag.targets = drag.moveTargets;
-			return;
-		}
-		if (drag.type === "layer") {
-			this.project.begin();
-			const { state } = this.project;
-			drag.targets = this.snapsTo.clips ? [0, this.view.playhead, ...state.clips.filter((clip) => clip.id !== drag.clip.id).flatMap((clip) => [clip.start, clipEnd(clip)])] : [];
-			getLayerParts(state, drag.clip).forEach((layer, i) => layer.parts.forEach((part, index) => {
-				if (i === drag.layer.layer && index === drag.layer.index) return;
-				if (this.snapsTo.clips) drag.targets.push(part.start, clipEnd(part));
-				if (layer.kind === "transcript") drag.targets.push(...this.getPartBoundaries(part));
-			}));
+			const { clip, tiers, edge, block, tier, index } = drag.timing;
+			const label = block || (!edge && tiers[tier].labels[index]);
+			const first = edge ? edge.time : label.start;
+			const last = edge ? edge.time : label.end;
+			const ends = [first, last].map((time) => fromRecordingTime(clip, time)).sort((a, b) => a - b);
+			drag.edges = ends;
+			// Selecting a range puts the playhead at its start, and it follows when the range is moved
+			const isFollowing = block && Math.abs(this.view.playhead - drag.before.range.start) < 1e-4;
+			const playhead = this.snapsTo.clips && !isFollowing ? [this.view.playhead] : [];
+			drag.moveTargets = [...playhead, ...this.getBoundaries(drag.clip).filter((time) => time < ends[0] - 1e-4 || time > ends[1] + 1e-4)];
+			drag.stretchTargets = edge && isWordEdge(tiers, edge.time) ? playhead : drag.moveTargets;
 			return;
 		}
 		if (drag.type !== "range") {
@@ -371,7 +374,7 @@ export class TimelineInput {
 			this.actions.select(this.view.selection);
 		}
 		// Only line up with things which aren't moving
-		const moving = drag.type === "range" ? new Set() : drag.type === "bar" ? this.view.selection : new Set([drag.clip.id]);
+		const moving = drag.type === "range" ? new Set() : drag.type === "bar" ? this.view.selection : linkedIds(this.project.state, new Set([drag.clip.id]));
 		if (drag.isRipple) {
 			for (const clip of this.project.state.clips) {
 				if (clip.track === drag.clip.track && clip.start > drag.clip.start) moving.add(clip.id);
@@ -394,7 +397,7 @@ export class TimelineInput {
 	// carries on from the result. Each part is its own undo
 	interrupt(edit) {
 		const drag = this.drag;
-		if (drag && drag.type === "layer") return; // The edit could change which layer is being held
+		if (drag && drag.timing) return;
 		if (!this.isEditing) {
 			edit();
 			return;
@@ -457,14 +460,10 @@ export class TimelineInput {
 	// Where a clip's words and phonemes start and end, if it snaps to them. The first tier is words and the last is
 	// phonemes. Ones too small to have lines around them are left out, or it would seem to stick to nothing
 	getBoundaries(clip, includesHidden) {
-		return this.view.getTranscripts(clip).flatMap(({ part }) => this.getPartBoundaries(part, includesHidden));
-	}
-
-	// The part has to be from a transcript's layer
-	getPartBoundaries(part, includesHidden) {
-		const tiers = this.view.getTiers(part);
+		if (!this.view.getFiles(clip).transcript) return [];
+		const tiers = this.view.getTiers(clip);
 		const used = tiers.filter((tier, i) => i === 0 ? this.snapsTo.words : i === tiers.length - 1 && this.snapsTo.phonemes);
-		return getBoundaries(part, used, includesHidden, SMALLEST_LABEL * this.view.zoom);
+		return getBoundaries(clip, used, includesHidden, SMALLEST_LABEL * this.view.zoom);
 	}
 
 	// The words and phonemes for a single time in some rows. Inside a clip with a transcript, other tracks don't count
@@ -517,6 +516,32 @@ export class TimelineInput {
 		return toLabel;
 	}
 
+	// Snap in timeline time, then edit the source transcript. Reversed parts run in the opposite direction.
+	applyTiming(moveBy) {
+		const { timing, point, edges, moveTargets, stretchTargets, before } = this.drag;
+		const { clip, tiers, edge, block, tier, index } = timing;
+		this.drag.targets = point.stretch ? stretchTargets : moveTargets;
+		const move = moveBy + this.snap(edges.map((time) => time + moveBy));
+		const distance = clip.reversed ? -move : move;
+		const end = clip.offset + clip.duration;
+		let result;
+		if (edge) {
+			const to = Math.max(clip.offset, Math.min(end, edge.time + distance));
+			result = (point.stretch ? stretchWords : moveBoundary)(tiers, edge.time, to, point.separate ? edge.side : null);
+			if (Math.abs(result.time - edge.time - distance) > 1e-9) this.view.snapLine = null;
+		} else {
+			result = block ? moveBlock(tiers, block, distance, clip.offset, end) : moveLabel(tiers, tier, index, distance, clip.offset, end);
+			if (Math.abs(result.distance - distance) > 1e-9) this.view.snapLine = null;
+		}
+		if (block) {
+			// The range can reach past the labels, but not past the ends of the clip
+			const moved = clip.reversed ? -result.distance : result.distance;
+			const limit = (time) => Math.max(clip.start, Math.min(clipEnd(clip), time + moved));
+			this.actions.setRange({ ...before.range, start: limit(before.range.start), end: limit(before.range.end) });
+		}
+		this.project.update((state) => { state.tiers = result.tiers; });
+	}
+
 	apply() {
 		const { type, clip, point, startTime, startRow, moved, piece, isRipple } = this.drag;
 		if (!moved) return;
@@ -540,18 +565,8 @@ export class TimelineInput {
 				if (piece) detachRange(state, piece.ids, piece.range); // Every update starts again, but gives the same IDs
 				moveClips(state, this.view.selection, time, rows, SMALLEST_VISIBLE * this.view.zoom);
 			});
-		} else if (type === "layer") {
-			this.applyLayer(moveBy);
-		} else if (type === "boundary") {
-			const { time: from, side } = this.drag.boundary;
-			this.drag.targets = point.isCtrl ? this.drag.stretchTargets : this.drag.moveTargets;
-			const wanted = from + moveBy + this.snap([from + moveBy]);
-			const to = Math.min(wanted, Math.max(from, clipEnd(clip)));
-			this.project.update((state) => {
-				const { tiers, time } = (point.isCtrl ? stretchWords : moveBoundary)(state.tiers, from, to, point.isShift ? side : null);
-				state.tiers = tiers;
-				if (Math.abs(time - wanted) > 1e-9) this.view.snapLine = null; // Something was in the way
-			});
+		} else if (this.drag.timing) {
+			this.applyTiming(moveBy);
 		} else if (type === "slip") {
 			this.view.snapLine = null;
 			const distance = point.noSnap ? moveBy : this.snapSlip(clip, moveBy);
@@ -565,99 +580,60 @@ export class TimelineInput {
 			if (isRipple && type === "start" && this.view.snapLine !== null) this.view.snapLine = clip.start;
 			this.project.update((state) => {
 				const held = findById(state.clips, clip.id);
-				if (isRipple) {
-					rippleEdit(state, held, time, type === "start", this.ripplesAllTracks);
-				} else {
-					(type === "start" ? trimStart : trimEnd)(state, held, time);
-				}
+				trimLinked(state, held, time, type === "start", isRipple, this.ripplesAllTracks);
 			});
 		}
-	}
-
-	applyLayer(moveBy) {
-		const drag = this.drag;
-		const { clip: { id }, layer, index, bounds, part } = drag.layer;
-		const isTrim = part === "start" || part === "end";
-		const edges = part === "start" ? [bounds.start] : part === "end" ? [clipEnd(bounds)] : [bounds.start, clipEnd(bounds)];
-		const isStill = !isTrim && Math.abs(moveBy) < DRAG_START * this.view.zoom && this.isSnapping && !drag.point.noSnap;
-		if (isStill) this.view.snapLine = null;
-		const move = isStill ? 0 : moveBy + this.snap(edges.map((edge) => edge + moveBy));
-		const row = Math.min(drag.lastRow, Math.max(0, yToRow(drag.tracks, drag.point.y + this.view.scroller.scrollTop)));
-		this.project.update(function(state) {
-			const clip = findById(state.clips, id);
-			drag.extracted = null;
-			if (isTrim) {
-				trimLayerPart(state, clip, layer, index, edges[0] + move, part === "start");
-			} else if (row === drag.startRow) {
-				moveLayerPart(state, clip, layer, index, move);
-			} else {
-				drag.extracted = extractLayerPart(state, clip, layer, index, move, row).id;
-			}
-		});
 	}
 
 	release() {
 		if (!this.drag) return;
 		const { type, clip, moved, wasSelected, isAdding, kept, startTime, startRow, rangeEnd, point } = this.drag;
-		if (type === "layer") {
-			const { extracted, layer } = this.drag;
-			this.project.commit();
-			if (moved && extracted) {
-				this.actions.select(new Set([extracted]));
-				this.actions.activateTrack(findById(this.project.state.clips, extracted).track);
-			} else if (!moved && layer.part === "body") {
-				this.actions.seek(this.snapTime(startTime, point.noSnap, [], startRow));
-			}
-		} else if (type === "range" || (type === "boundary" && !moved)) {
+		if (type === "range" || (this.drag.timing && !moved)) {
 			if (moved) {
 				this.actions.finishRange();
 			} else if (!rangeEnd) {
-				// Only the bar and labels select a clip, so clicking the rest of it is like clicking empty space
 				this.actions.select(kept);
 				if (!isAdding) this.actions.clearRange();
 				this.actions.seek(this.snapTime(startTime, point.noSnap, [], startRow));
 			}
 		} else if (moved) {
 			this.project.commit();
+			if (this.drag.timing && this.drag.timing.block) this.actions.finishRange(); // It moved too
 			if (type === "bar") this.actions.activateTrack(findById(this.project.state.clips, clip.id).track);
 		} else if (wasSelected) {
 			// Pressing a selected clip might have been the start of moving them all, so this waits until now
-			if (isAdding) kept.delete(clip.id);
+			if (isAdding) for (const id of linkedIds(this.project.state, new Set([clip.id]))) kept.delete(id);
 			this.actions.select(isAdding ? kept : new Set([clip.id]));
 		}
 		this.finish();
 	}
 
 	// Double clicking a phoneme selects its time, and anywhere else within a word selects the word's. Between words it
-	// selects all of the clip's. On the clip's name, it shows or hides the layers, like
-	// the arrow. Double clicking a layer opens only that part of the recording. So does the name if the clip has no layers to show.
-	// Holding Shift or Ctrl extends the range to reach it. Between clips, it selects the gap
+	// selects all of the clip's. On the clip's name, it opens the recording.
+	// Between clips, it selects the gap
 	doubleClick(e) {
 		const { x, y } = this.getPoint(e);
 		if (this.isDragging) return;
-		const layer = this.view.findLayer(x, y);
-		if (layer) {
-			if (layer.part === "body") this.actions.openClip(layer.clip, this.view.toTime(x), layer.bounds, layer.kind);
-			return;
-		}
 		// Labels count even at the edge of a clip, or there would be little of a short phoneme left to click
 		const label = this.view.findLabel(x, y);
 		const hit = this.view.findClip(x, y);
-		if (hit && hit.part === "bar") {
-			if (this.view.canOpen(hit.clip)) this.actions.toggleLayers(hit.clip);
-			else this.actions.openClip(hit.clip, this.view.toTime(x));
+		if (hit && this.view.isInBar(y)) {
+			this.actions.openClip(hit.clip, this.view.toTime(x));
 			return;
 		}
 		const row = this.view.toRow(y);
 		const track = this.project.state.tracks[row];
-		if (!hit && track && !e.shiftKey && !isCtrl(e)) this.actions.selectGap(track.id, this.view.toTime(x));
+		const extend = mouseMatches("extendRange", e);
+		if (!hit && track && !extend) this.actions.selectGap(track.id, this.view.toTime(x));
 		if (!label && !(hit && hit.part === "body")) return;
 		const { start, end } = label || { start: Math.max(0, hit.clip.start), end: clipEnd(hit.clip) };
 		const old = this.view.range;
-		this.actions.selectRange((e.shiftKey || isCtrl(e)) && old ?
+		this.actions.selectRange(extend && old ?
 			{ top: Math.min(row, old.top), bottom: Math.max(row, old.bottom), start: Math.min(start, old.start), end: Math.max(end, old.end) } :
 			{ top: row, bottom: row, start: start, end: end });
 		this.actions.finishRange();
+		// On the text itself in single view, it can also be changed
+		if (this.view.isSingle && !extend && this.view.findLabel(x, y, true)) this.actions.renameLabel(label);
 	}
 
 	cancel() {
@@ -666,9 +642,9 @@ export class TimelineInput {
 			this.actions.endSeek();
 		}
 		if (!this.drag) return;
-		const { type, moved, before, piece } = this.drag;
+		const { type, moved, before, piece, timing } = this.drag;
 		this.project.cancel();
-		if ((type === "range" || piece) && moved) {
+		if ((type === "range" || piece || (timing && timing.block)) && moved) {
 			if (before.isRangeActive) {
 				this.actions.selectRange(before.range);
 			} else {

@@ -4,11 +4,13 @@ Everything still to do, in one place. It combines the author's own list from Dec
 
 Items marked **(author)** are from the author's list, lightly tidied. The rest came from the other docs, and the indented notes from an AI. `design.md` explains how the bigger features should work, so read what it says before starting one.
 
-Unless it says otherwise, everything is for `index.html`. Tick items off when they're done there. Put new unfinished work here instead of in the other docs.
+Unless it says otherwise, everything is for `index.html`. Remove items when they're done there. Put new unfinished work here instead of in the other docs.
 
 ## Mixing
-- [ ] Text to speech and speech to speech
-	- Only `old-mixer.html` can mix. See "Two ways to mix" and "Choosing clips" in `design.md`. Comparing different aligners needs `tools/lookup/lookup.json`
+- [ ] Text to speech from a typed sentence
+	- Build a sequence of editable timeline clips from the source recordings. Try whole words first, then phonemes. See "Two ways to mix" and "Choosing clips" in `design.md`
+- [ ] Speech to speech from a timed transcript
+	- Only `old-mixer.html` can mix so far. Comparing different aligners needs `tools/lookup/lookup.json`
 - [ ] Volume and pitch matching, and humanizing **(author)**
 	- The pitch and volume weights on `old-mixer.html` have no effect
 - [ ] Fix punctuation matching so it actually works again **(author)**
@@ -29,17 +31,23 @@ Unless it says otherwise, everything is for `index.html`. Tick items off when th
 	- See "Merging at a boundary" in `design.md`
 
 ## Editing
-- [ ] Renaming, adding and deleting labels
-	- Only their timing can be changed so far
+- [ ] Adding and deleting labels
+	- Only their timing and text can be changed so far
+- [ ] Changing the text of labels in the multitrack
+	- Only single view can, as the author asked to leave the multitrack for later. It has to be part of the session's undo, but transcripts aren't in its state
 - [ ] Track folders, which speech to speech needs
 	- See "Tracks" in `design.md`
 - [ ] Panels which float outside the window
+- [ ] Shortcuts with Alt and a letter on a Mac
+	- Option types a symbol there, so `readKeys` doesn't recognise Alt+N or Alt+W
 
 ## Pitch and stretching
 - [ ] Pitch modification **(author)**
-	- The library in `scripts/psola/` does this, but no page uses it yet. See `psola.md`
-- [ ] Stretching clips by Ctrl+dragging their edges
-	- The library does this too. Clips should also stretch to fit when a label's timing is corrected, see "Correcting a boundary" in `design.md`
+	- The library in `scripts/psola/` does this, but the studio does not use it yet. See `psola.md`
+- [ ] Stretching clips by Shift+dragging their edges
+	- Shift-dragging a word boundary changes transcript timing only. Audio clips should also stretch to fit when a label's timing is corrected, see "Correcting a boundary" in `design.md`
+- [ ] Stretching clips to match when the tempo changes **(author)**
+	- `setTempo` in `Clips.js` keeps them on their beat, but their lengths stay the same. Speeding up can make them overlap, and slowing down leaves gaps
 - [ ] Formant shifting, and settings for pitch detection, window function and interpolation
 	- See "Pitch correction and stretching" in `design.md`
 - [ ] A piano roll with pitch boxes, for any tuning system
@@ -53,44 +61,32 @@ Unless it says otherwise, everything is for `index.html`. Tick items off when th
 
 ## Audio
 - [ ] Crossfading **(author)**
-	- See "Crossfades" and "Clip joins" in `design.md`. The PSOLA library also can't line up the peaks of two clips yet
+	- See "Crossfades" in `design.md`. The PSOLA library also can't line up the peaks of two clips yet
 - [ ] Automatic click and pop removal **(author)**
 - [ ] Audio effects such as normalization or silence removal **(author)**
 
 ## Microphone and alignment
-- [x] Microphone input and output, with automatic transcription using the speech API, and grey text for bits of speech which are still processing **(author)**
-	- Done on the old pages. `index.html` can record, but doesn't transcribe
-- [x] A way to set the recording microphone **(author)**
+- [ ] Automatically transcribe speech using the speech API and show interim results in grey **(author)**
+	- The old pages use speech recognition. The studio currently records audio only
 - [ ] A way to set the audio transcription microphone **(author)**
 - [ ] Creating an alignment for audio which has no transcript
-	- `old-mixer.html` sends it to the Gentle demo server. Doing it in the browser is optional, see "Alignment" in `design.md`
+	- `old-mixer.html` sends it to the Gentle demo server. Doing it in the browser is optional. See "Alignment" in `design.md`
 
 ## Importing and exporting
-- [ ] WAV and MP3 export, and playing the results **(author)**
-	- The timeline plays, but can't be exported. `Engine.scheduleClips` and `Wav.js` were written with this in mind
 - [ ] Adobe Audition export
 	- `old-mixer.html` has this, and it has to stay available
 - [ ] Maybe a Final Cut type XML export option **(author)**
 	- See "Exporting to other software" in `design.md`, which also suggests REAPER and other formats
 - [ ] MIDI parsing **(author)**
 	- `scripts/index/Convert.js` has a converter, but no page passes it anything. See `old-experiments.md` for what it gets wrong, such as drums
-- [x] Loading videos, and linking them like audio and transcripts
-	- See "Videos" in `studio.md`
-- [ ] Video playing, in its own panel **(author)**
-	- See "Video" in `design.md`
-	- **Suggestion:** begin with a muted video which follows the playhead, and only later make fast cuts exact, as seeking a video may be too slow for phonemes. Where videos overlap, show the highest track's
-- [x] Making presets in the main window, by exporting recordings from the Files panel **(author)**
-	- It asks for the preset's details, then writes the audio, transcripts and an `index.json` to a folder. Opening a preset and exporting it again is how the author wants to replace Rosen and Donkey Kong
-	- It mustn't lose the links to videos. `old-mixer.html` only reads plain lists with full links, and Gentle transcripts
-	- The library doesn't keep the original transcript files, so they have to be written again, including any corrected timing
+- [ ] Make fast video cuts exact. Browser seeking can be too slow for individual phonemes, particularly with online videos and reversed clips
+- [ ] Verify the full preset workflow with a real folder in Chrome or Edge
+	- Export, upload and add the hosted preset by URL. Verify playback in the studio, a full mix in `old-mixer.html` and loading in `old-editor.html`
+- [ ] Re-export and replace the hosted Rosen and Donkey Kong presets after verifying the workflow
 
 ## Tools and tests
-- [ ] Remove `tools/create-index.js`, once presets can be made in the main window
-	- It's broken: it expects a `PRESETS` folder which isn't in this repo, and only makes links for Rosen
 - [ ] Make `tools/adobe/convert-audition.jsx` add markers
 	- `addMarkers` is unfinished
-- [ ] Test TextGrids in unusual layouts which contain a few real labels
-	- The `empty-*` files in `tests/formats/` have none, so they can't prove a parser works
 
 ## After it works properly
 - [ ] Remove the old pages, once everything useful in them exists in `index.html`

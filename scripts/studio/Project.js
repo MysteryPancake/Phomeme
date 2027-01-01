@@ -1,19 +1,20 @@
 // Everything the user can edit, with undo. This only holds plain data, so it can be copied and saved as JSON.
 // Times are in seconds, volumes are in decibels, and panning is from -100 (left) to 100 (right). The audio itself is in Library.js
 //
-// bpm, beats, beatUnit: the tempo and time signature, which only affect the grid. For 6/8, beats is 6 and beatUnit is 8
+// bpm, beats, beatUnit: the tempo and time signature. Use setTempo in Clips.js to change the tempo, as clips follow it. For 6/8, beats is 6 and beatUnit is 8
 // groups: { id, name, files, duration }, a recording. The files are { audio, transcript }, with the ID of each it has
 // tracks: { id, name, color, volume, pan, muted, solo, height }, from top to bottom. Those which were never resized have no height
 // clips: { id, group, track, start, offset, duration, volume, pan }, where the offset is how far into the recording it begins.
-// Clips can also have "layers", if they aren't just their recording, and "isOpen", if the layers are shown. See Layers.js.
+// Linked timeline clips share a numeric link ID.
 // Reversed clips also have "reversed", and play the same part of the recording backwards
 
-import { fitOpenLayers } from "./Clips.js";
 
 const UNDO_LIMIT = 200;
+export const DEFAULT_TEMPO = 120;
+export const DEFAULT_SIGNATURE = { beats: 4, beatUnit: 4 };
 
 export function createState() {
-	return { nextId: 1, bpm: 120, beats: 4, beatUnit: 4, groups: [], tracks: [], clips: [] };
+	return { nextId: 1, bpm: DEFAULT_TEMPO, ...DEFAULT_SIGNATURE, groups: [], tracks: [], clips: [] };
 }
 
 // Everything belonging to one open project: its state, its history and what was last saved
@@ -86,7 +87,6 @@ export class Project {
 		if (!this.isChanging) return;
 		const state = this.session.copy(this.session.before);
 		edit(state);
-		fitOpenLayers(state);
 		this.session.state = state;
 		this.notify();
 	}

@@ -1,7 +1,7 @@
 // The simplest way to guess a pitch: count how often the audio crosses zero.
 // Harmonics add extra crossings, so it only works well on voices which are close to a sine wave
 
-import { lowPass } from "./Resample.js";
+import { lowPass } from "../audio/Resample.js";
 
 const HOP = 0.005; // Seconds between measurements
 const WINDOW = 0.03; // Seconds of crossings to use each time

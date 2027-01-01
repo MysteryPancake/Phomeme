@@ -1,6 +1,6 @@
 // The Clip panel, which has the settings of whatever clips are selected
 
-import { clipEnd, moveClips, trimEnd } from "./Clips.js";
+import { clipEnd, moveClips, trimLinked } from "./Clips.js";
 import { MixControls } from "./MixControls.js";
 import { addNumberEditing, TIME_STEP } from "./NumberEditing.js";
 import { count, getElement } from "./Page.js";
@@ -12,13 +12,13 @@ export class ClipPanel {
 		const { project, view } = studio;
 		Object.assign(this, { project, view });
 		const trimBy = (state, seconds) => {
-			for (const clip of state.clips) {
-				if (this.view.selection.has(clip.id)) trimEnd(state, clip, clipEnd(clip) + seconds);
+			for (const clip of this.editTargets(state)) {
+				trimLinked(state, clip, clipEnd(clip) + seconds, false);
 			}
 		};
 		for (const [id, edit, dragBy] of [
 			["clipStart", (state, clip, time) => moveClips(state, new Set([clip.id]), time - clip.start, 0), (state, seconds) => moveClips(state, this.view.selection, seconds, 0)],
-			["clipLength", (state, clip, time) => trimEnd(state, clip, clip.start + time), trimBy]
+			["clipLength", (state, clip, time) => trimLinked(state, clip, clip.start + time, false), trimBy]
 		]) {
 			addNumberEditing(getElement(id), (text) => {
 				const time = parseTime(text);
@@ -26,7 +26,9 @@ export class ClipPanel {
 					this.studio.setStatus("Type a time such as 4.5 or 1:20.5", true);
 				} else {
 					this.studio.setStatus("Ready");
-					this.studio.editing.changeSelected((state, clip) => edit(state, clip, time));
+					this.project.change((state) => {
+						for (const clip of this.editTargets(state)) edit(state, clip, time);
+					});
 				}
 				this.update();
 			}, {
@@ -39,16 +41,31 @@ export class ClipPanel {
 			});
 		}
 		this.mix = new MixControls(this.project, (state, name, value) => {
-			for (const clip of state.clips) {
-				if (this.view.selection.has(clip.id)) clip[name] = value;
-			}
+			for (const clip of this.mixTargets(state)) clip[name] = value;
 		});
 		getElement("clipReversed").parentElement.before(this.mix.element);
 		getElement("clipReversed").addEventListener("change", () => this.studio.editing.toggleReverse());
 	}
 
+	// A link coordinates positions, but its members have independent mix controls.
+	mixTargets(state) {
+		const clips = state.clips.filter((clip) => this.view.selection.has(clip.id));
+		const focus = clips.find((clip) => clip.id === this.view.mixClip);
+		return focus ? [focus] : clips;
+	}
+
+	editTargets(state) {
+		const seen = new Set();
+		return this.mixTargets(state).filter((clip) => {
+			if (!clip.link) return true;
+			if (seen.has(clip.link)) return false;
+			seen.add(clip.link);
+			return true;
+		});
+	}
+
 	update() {
-		const clips = this.studio.selected;
+		const clips = this.mixTargets(this.project.state);
 		getElement("clipSettings").hidden = clips.length === 0;
 		if (clips.length === 0) return;
 		getElement("clipTitle").textContent = clips.length === 1 ? this.view.getName(clips[0]) : count(clips.length, "clip");

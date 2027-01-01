@@ -1,11 +1,16 @@
+import { mouseMatches } from "./MouseBindings.js";
 // Command does the same on a Mac, where Ctrl and clicking is a right click
 export function isCtrl(e) {
 	return e.ctrlKey || e.metaKey;
 }
 
-// How much dragging a slider, dial or number changes it. Holding Ctrl is for small changes
+// How much dragging a slider, dial or number changes it. Use the fine adjustment shortcut for small changes
+export function isFine(e) {
+	return mouseMatches(e.type === "wheel" ? "fineWheel" : "fineDrag", e);
+}
+
 export function getDragSpeed(e) {
-	return isCtrl(e) ? 0.1 : 1;
+	return isFine(e) ? 0.1 : 1;
 }
 
 // Stops a button or slider keeping the keyboard to itself. Text boxes, the file list, menus and windows still need it

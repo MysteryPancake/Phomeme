@@ -1,3 +1,4 @@
+import { mouseMatches } from "./MouseBindings.js";
 // Dragging files onto the page, from the Files panel or anywhere else
 
 import { getElement } from "./Page.js";
@@ -31,16 +32,23 @@ export class Dropping {
 			// One transcript dropped onto a recording is for that one, whatever it's called
 			const audio = files.length === 1 && isTranscript(files[0].name) ? this.studio.files.findAudio(e) : null;
 			if (audio) {
-				await this.studio.links.useTranscript(audio, files[0]);
+				await this.studio.fileGroups.useTranscript(audio, files[0]);
 				return;
 			}
 			const projects = files.filter((file) => file.name.endsWith(".phomeme"));
 			if (projects.length > 0) {
+				// Request handles during the drop event, before awaiting any imports.
+				const items = [...e.dataTransfer.items].filter((item) => item.kind === "file");
+				const handles = projects.map((project) => {
+					const item = items[files.indexOf(project)];
+					return item?.getAsFileSystemHandle?.().catch(() => null);
+				});
 				// Audio goes first, so the sessions can find it
 				const audio = files.filter((file) => !projects.includes(file));
 				if (audio.length > 0) await this.studio.files.import(audio);
-				for (const project of projects) {
-					await this.studio.saving.open(project, null);
+				for (const [index, project] of projects.entries()) {
+					const handle = await handles[index];
+					await this.studio.saving.open(project, handle?.kind === "file" && handle.name === project.name ? handle : null);
 				}
 				return;
 			}
@@ -63,6 +71,6 @@ export class Dropping {
 	getPlace(e) {
 		const box = getElement("lanesWindow").getBoundingClientRect();
 		const row = this.view.toRow(e.clientY - box.top);
-		return { row: row, start: this.input.snapTime(Math.max(0, this.view.toTime(e.clientX - box.left)), e.altKey, [this.view.playhead], row) };
+		return { row: row, start: this.input.snapTime(Math.max(0, this.view.toTime(e.clientX - box.left)), mouseMatches("ignoreSnap", e), [this.view.playhead], row) };
 	}
 }

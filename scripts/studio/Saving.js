@@ -1,8 +1,9 @@
 // Opening and saving sessions, and saving recordings as files. See ProjectFile.js for what's in a session's file
 
 import { isSameLength, isSameName } from "./FileFinder.js";
+import { HandleHistory } from "./HandleHistory.js";
 import { areSameTiers } from "./Labels.js";
-import { followLinks, getFileUses } from "./Layers.js";
+import { followGroups, getFileUses, getLeadKind } from "./Recordings.js";
 import { count, getElement, isTyping } from "./Page.js";
 import { isUnsaved } from "./Project.js";
 import { createProjectFile, readProjectFile } from "./ProjectFile.js";
@@ -17,7 +18,7 @@ async function writeFile(handle, blob) {
 }
 
 // For browsers which can't choose where to save
-function download(blob, name) {
+export function download(blob, name) {
 	const link = document.createElement("a");
 	link.href = URL.createObjectURL(blob);
 	link.download = name;
@@ -39,6 +40,7 @@ async function findFreeName(folder, name) {
 export class Saving {
 	constructor(studio) {
 		this.studio = studio;
+		this.recent = new HandleHistory("phomeme-recent", "sessions");
 		const { project, library, view } = studio;
 		Object.assign(this, { project, library, view });
 		getElement("projectFile").addEventListener("change", async (e) => {
@@ -66,6 +68,23 @@ export class Saving {
 		}
 	}
 
+	async openRecent(handle) {
+		try {
+			if (await handle.requestPermission({ mode: "read" }) !== "granted") {
+				this.studio.setStatus("Access to " + handle.name + " wasn't granted. Use File > Open to choose it again.", true);
+				return;
+			}
+			await this.open(await handle.getFile(), handle);
+		} catch (error) {
+			if (error.name === "NotFoundError") {
+				this.recent.remove(handle);
+				this.studio.setStatus("Couldn't find " + handle.name + ". Use File > Open if it moved.", true);
+			} else if (error.name !== "AbortError") {
+				this.studio.setStatus("Couldn't open " + handle.name + ": " + error.message, true);
+			}
+		}
+	}
+
 	async open(file, handle) {
 		this.studio.setStatus(`Opening ${file.name}...`);
 		try {
@@ -73,6 +92,7 @@ export class Saving {
 			const existing = await this.findOpen(handle);
 			if (existing) {
 				this.studio.tabs.openSession(existing);
+				this.recent.add(handle);
 				this.studio.setStatus(`${existing.name} is already open`);
 				return;
 			}
@@ -82,6 +102,7 @@ export class Saving {
 			const tab = createTab(state, file.name.replace(/\.phomeme$/, ""), handle);
 			if (isChanged) tab.session.saved = null;
 			this.studio.tabs.openSession(tab);
+			if (handle) this.recent.add(handle);
 			if (this.studio.missing.getFiles().length > 0) {
 				await this.studio.missing.folders.searchAllowed(async (files) => {
 					await this.studio.missing.find(files);
@@ -94,7 +115,7 @@ export class Saving {
 			for (const file of files) {
 				if (file.kind === "audio" && file.blob) await this.studio.files.prepare(file);
 			}
-			this.studio.setStatus(`Opened ${file.name}${different.length > 0 ? `. It had different links or timing for ${different.join(", ")}, but what was already loaded was kept` : ""}`);
+			this.studio.setStatus(`Opened ${file.name}${different.length > 0 ? `. It had different groups or timing for ${different.join(", ")}, but what was already loaded was kept` : ""}`);
 			const missing = files.filter((file) => this.studio.missing.getFiles().includes(file)).length;
 			if (missing > 0) this.studio.missing.window.show(`${tab.name} uses ${missing === 1 ? "a file which isn't" : `${missing} files which aren't`} loaded. Locate one, or choose a folder to look for them all.`);
 		} catch (error) {
@@ -109,7 +130,7 @@ export class Saving {
 		return null;
 	}
 
-	// Gives a session which was just read the library's files, adding any which aren't there. Files and links which are already
+	// Gives a session which was just read the library's files, adding any which aren't there. Files and groups which are already
 	// loaded are shared with the other sessions, so they're kept if the session has something else.
 	// Returns the files, the names of those which were different, and whether the session had to change
 	addSessionFiles(state, saved) {
@@ -137,14 +158,15 @@ export class Saving {
 		}
 		for (const group of state.groups) {
 			group.files = Object.fromEntries(Object.entries(group.files).map(([kind, id]) => [kind, files.get(id).id]));
-			const linked = Object.values(group.files).map((id) => this.library.get(id));
-			const link = this.library.getLink(linked[0].id);
-			if (linked.length < 2 || link && linked.every((file) => this.library.getLink(file.id) === link)) continue;
-			if (linked.every((file) => !this.library.getLink(file.id)) || this.library.getLinkProblem(linked) === null) this.library.link(linked);
+			const members = Object.values(group.files).map((id) => this.library.get(id));
+			group.name = this.library.get(group.files[getLeadKind(group.files)]).name; // It could have been renamed here
+			const existingGroup = this.library.getGroup(members[0].id);
+			if (members.length < 2 || existingGroup && members.every((file) => this.library.getGroup(file.id) === existingGroup)) continue;
+			if (members.every((file) => !this.library.getGroup(file.id)) || this.library.getGroupProblem(members) === null) this.library.group(members);
 			else different.add(group.name);
 		}
-		if (followLinks(state, (id) => this.library.getLinked(id))) isChanged = true;
-		this.studio.links.apply();
+		if (followGroups(state, (id) => this.library.getGroupFiles(id))) isChanged = true;
+		this.studio.fileGroups.apply();
 		return { files: [...files.values()], different: [...different], isChanged: isChanged };
 	}
 
@@ -173,6 +195,7 @@ export class Saving {
 				tab.name = tab.handle.name.replace(/\.phomeme$/, "");
 			}
 			await this.writeSession(tab, fileName);
+			if (tab.handle) this.recent.add(tab.handle);
 			this.studio.setStatus(`Saved ${tab.name}.phomeme`);
 			// The recordings might get different names, which the session has to refer to
 			if (await this.offerRecordings(tab) && tab.handle) await this.writeSession(tab, fileName);
@@ -205,7 +228,7 @@ export class Saving {
 		const files = this.library.listed.filter((file) => file.isUnsaved && this.studio.files.getClipsUsing(tab.session.state, [file.id]).length > 0);
 		if (files.length === 0) return false;
 		const isOne = files.length === 1;
-		const answer = await this.studio.ask(`${tab.name} uses ${isOne ? files[0].name : count(files.length, "recording")}, which only ${isOne ? "exists" : "exist"} in this window. Save ${isOne ? "it" : "them"} as ${isOne ? "a file" : "files"} too, or ${isOne ? "it" : "they"} will be lost when you close it.`, [[isOne ? "Save recording" : "Save recordings", "save"], ["Not now", "cancel"]]);
+		const answer = await this.studio.ask(`${tab.name} uses ${isOne ? files[0].name : count(files.length, "recording")}, which only ${isOne ? "exists" : "exist"} in this window. Save ${isOne ? "it" : "them"} as ${isOne ? "a file" : "files"} too, or ${isOne ? "it" : "they"} will be lost when you close it.`, [[isOne ? "Save recording" : "Save recordings", "save"]]);
 		return answer === "save" && this.saveRecordings(files, tab.handle);
 	}
 
@@ -215,7 +238,7 @@ export class Saving {
 			const folder = window.showDirectoryPicker ? await window.showDirectoryPicker({ mode: "readwrite", ...(near ? { startIn: near } : {}) }) : null;
 			for (const file of files) {
 				if (folder) {
-					const name = await findFreeName(folder, file.name);
+					const name = await findFreeName(folder, file.name.replace(/[\\/:*?"<>|]/g, "_"));
 					await writeFile(await folder.getFileHandle(name, { create: true }), file.blob);
 					file.path = `${folder.name}/${name}`;
 					this.studio.files.rename(file, name);

@@ -2,49 +2,12 @@
 // can, but it can ask the user again before letting the page read them
 
 import { readFolder } from "./FileFinder.js";
+import { HandleHistory } from "./HandleHistory.js";
 
-const LIMIT = 10;
-const STORE = "folders";
-
-function finish(request) {
-	return new Promise(function(resolve, reject) {
-		request.onsuccess = () => resolve(request.result);
-		request.onerror = () => reject(request.error);
-	});
-}
-
-export class Folders {
+export class Folders extends HandleHistory {
 	constructor(name) {
-		this.name = name; // Of the database
-		this.handles = []; // The last one used is first
+		super(name, "folders");
 		this.lists = []; // For browsers without handles, which only have the files themselves
-		this.loaded = this.load();
-	}
-
-	// Storage can't hold handles in every browser, and might not be allowed. Then they last until the page closes
-	async load() {
-		try {
-			const request = indexedDB.open(this.name);
-			request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-			this.database = await finish(request);
-			this.handles = await finish(this.database.transaction(STORE).objectStore(STORE).get("all")) || [];
-		} catch (error) {
-			console.warn("Folders can't be remembered", error);
-		}
-	}
-
-	async add(handle) {
-		await this.loaded;
-		const others = [];
-		for (const other of this.handles) {
-			if (!(await other.isSameEntry(handle))) others.push(other);
-		}
-		this.handles = [handle, ...others].slice(0, LIMIT);
-		try {
-			if (this.database) await finish(this.database.transaction(STORE, "readwrite").objectStore(STORE).put(this.handles, "all"));
-		} catch (error) {
-			console.warn("The folder can't be remembered", error);
-		}
 	}
 
 	addFiles(files) {

@@ -2,7 +2,7 @@
 //
 // tiers: { name, labels }, where the labels are { start, end, label } in order, with times in seconds
 //
-// Labels can be anything, not only words and phonemes. Nothing links the tiers except their times.
+// Labels can be anything, not only words and phonemes. Only timing connects the tiers.
 // Silence is a gap between labels, unless the file has its own label for it
 
 import { rankMatches } from "./FileFinder.js";

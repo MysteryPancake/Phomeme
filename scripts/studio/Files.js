@@ -1,16 +1,16 @@
 // The Files panel, and everything which can be done to the files in it. Every session shares them, and Library.js has the files
 // themselves
 
-import { clipEnd, findById, placeSources, removeExtension, removeGroup } from "./Clips.js";
+import { clipEnd, getExtension, placeSources, removeExtension, removeGroup } from "./Clips.js";
 import { FileColumns, sortGroups } from "./FileColumns.js";
 import { getFileName, isSameLength, isSameName } from "./FileFinder.js";
 import { FileList } from "./FileList.js";
 import { getFileRows } from "./FileRows.js";
 import { areSameTiers } from "./Labels.js";
-import { getFileUses, getLeadKind } from "./Layers.js";
+import { getFileUses, getLeadKind } from "./Recordings.js";
 import { count, getElement } from "./Page.js";
 import { isUnsaved } from "./Project.js";
-import { getGroupFiles, getHistory, getNextOrder } from "./Tab.js";
+import { getSessionFileIds, getHistory, getNextOrder } from "./Tab.js";
 import { findRecording, isTranscript, readTranscript } from "./Transcripts.js";
 import { isVideo, readVideo } from "./Video.js";
 
@@ -36,6 +36,7 @@ export class Files {
 		this.list = new FileList(getElement("files"), getElement("fileColumns"), this.columns, () => this.getEntries(), {
 			open: (ids) => this.openEntries(ids),
 			toggle: (id) => this.toggleEntry(id),
+			rename: (id, name) => this.renameEntry(id, name),
 			startDrag: (ids) => {
 				this.dragged = this.findChosen(ids);
 			},
@@ -85,14 +86,14 @@ export class Files {
 		const isMoving = (entry) => ids.includes(entry.id);
 		const order = [...before.slice(0, row).filter((entry) => !isMoving(entry)), ...before.filter(isMoving), ...before.slice(row).filter((entry) => !isMoving(entry))];
 		order.forEach(({ id, type, files }, i) => {
-			// Linked files move together, so they're still beside each other if they're unlinked
-			const items = ["file", "linked"].includes(type) ? files.map((id) => this.library.get(id)) : [...this.studio.tabs.sessions, ...this.library.folders].filter((item) => item.id === id);
+			// Grouped files move together, so they're still beside each other if they're ungrouped
+			const items = ["file", "fileGroup"].includes(type) ? files.map((id) => this.library.get(id)) : [...this.studio.tabs.sessions, ...this.library.folders].filter((item) => item.id === id);
 			for (const item of items) item.order = i + 1;
 		});
 		this.list.update();
 	}
 
-	// Folders show or hide what's inside them. Sessions, recordings and their layers open in a tab.
+	// Folders show or hide what's inside them. Sessions, recordings and their files open in a tab.
 	// Only one tab opens at a time, as decoding everything in a large preset would use too much memory
 	openEntries(ids) {
 		const entries = this.getEntries().filter((entry) => ids.includes(entry.id));
@@ -109,7 +110,7 @@ export class Files {
 	}
 
 	toggleEntry(id) {
-		const row = [...this.library.folders, ...this.library.links].find((item) => item.id === id);
+		const row = [...this.library.folders, ...this.library.groups].find((item) => item.id === id);
 		row.isOpen = !row.isOpen;
 		this.list.update();
 	}
@@ -138,8 +139,8 @@ export class Files {
 		const entries = this.getEntries();
 		return entries.filter((entry) => chosen.has(entry.id)).flatMap(({ id, type, kind, files, parent }) => {
 			const file = files && this.library.get(files[0]);
-			if (["file", "linked"].includes(type)) return [{ file: file, kind: null }];
-			if (type !== "layer" || chosen.has(parent)) return [];
+			if (["file", "fileGroup"].includes(type)) return [{ file: file, kind: null }];
+			if (type !== "groupFile" || chosen.has(parent)) return [];
 			const siblings = entries.filter((entry) => entry.parent === parent);
 			if (!siblings.every((entry) => chosen.has(entry.id))) return [{ file: file, kind: kind }];
 			return id === siblings[0].id ? [{ file: file, kind: null }] : [];
@@ -154,7 +155,7 @@ export class Files {
 		getElement("audioFiles").click();
 	}
 
-	// Everything is added to the Files panel, and new files are linked to those with the same name. The place is where to put
+	// Everything is added to the Files panel, and new files are grouped with those with the same name. The place is where to put
 	// them on the timeline, or null to only list them
 	async import(blobs, place = null) {
 		const tab = this.studio.tabs.current;
@@ -173,8 +174,8 @@ export class Files {
 			}
 		}
 		const files = [...new Set([...added.values()].flat())];
-		this.studio.links.linkSameNames(files.filter((file) => !known.has(file)));
-		// A transcript which was linked to something already listed doesn't need a clip of its own
+		this.studio.fileGroups.groupSameNames(files.filter((file) => !known.has(file)));
+		// A transcript which was grouped with something already listed doesn't need a clip of its own
 		const leads = new Set(files.filter((file) => file.kind !== "transcript" || files.includes(this.library.getLead(file.id))).map((file) => this.library.getLead(file.id)));
 		const sources = [...leads].map((file) => this.library.getSource(file));
 		if (place && sources.length > 0) {
@@ -220,10 +221,10 @@ export class Files {
 		const missing = this.studio.missing.getFiles().find((file) => file.kind === "video" && isSameName(file.path, name) && (file.duration === null || isSameLength(file.duration, duration)));
 		if (missing && !existing) this.fill(missing, name, blob, contents);
 		const video = existing || missing || this.add(this.library.addVideo(name, blob, duration));
-		const linked = this.studio.links.getLinkedAudio(video.id);
-		const isWaiting = linked && this.library.isMissing(linked.id) && isSameName(linked.path, name);
-		const canUse = (file) => file.kind === "audio" && file.duration !== null && Math.abs(file.duration - duration) < 1 && !this.library.getLinked(file.id).video;
-		if (linked ? !isWaiting : findRecording(name, this.library.listed.filter(canUse))) return [video];
+		const grouped = this.studio.fileGroups.getGroupedAudio(video.id);
+		const isWaiting = grouped && this.library.isMissing(grouped.id) && isSameName(grouped.path, name);
+		const canUse = (file) => file.kind === "audio" && file.duration !== null && Math.abs(file.duration - duration) < 1 && !this.library.getGroupFiles(file.id).video;
+		if (grouped ? !isWaiting : findRecording(name, this.library.listed.filter(canUse))) return [video];
 		const audio = await this.addAudio(name, blob).catch(() => null); // Not every video has sound
 		return audio ? [audio, video] : [video];
 	}
@@ -244,7 +245,7 @@ export class Files {
 	// Undo and pasting can bring back clips whose files were deleted
 	addUsed() {
 		for (const id of getFileUses(this.project.state).keys()) {
-			if (!this.library.get(id).isListed) Object.values(this.library.getLinked(id)).forEach((id) => this.add(this.library.get(id)));
+			if (!this.library.get(id).isListed) Object.values(this.library.getGroupFiles(id)).forEach((id) => this.add(this.library.get(id)));
 		}
 	}
 
@@ -285,7 +286,7 @@ export class Files {
 		}
 		this.fill(file, file.path, blob, buffer);
 		this.studio.setStatus(`Loaded ${file.name}`);
-		this.studio.links.checkLength(file);
+		this.studio.fileGroups.checkLength(file);
 		return true;
 	}
 
@@ -298,7 +299,7 @@ export class Files {
 		else Object.assign(file, { status: "failed", problem: PROBLEMS.video });
 		this.studio.update();
 		this.studio.setStatus(contents ? `Loaded ${file.name}` : `Couldn't load ${file.name}: ${file.problem}`, !contents);
-		this.studio.links.checkLength(file);
+		this.studio.fileGroups.checkLength(file);
 		return Boolean(contents);
 	}
 
@@ -329,23 +330,21 @@ export class Files {
 	}
 
 	// The audio of the recording which part of a clip uses, or null
-	getPartAudio(part) {
-		return this.library.get(findById(this.project.state.groups, part.group).files.audio) || null;
+	getClipAudio(clip) {
+		return this.library.get(this.view.getFiles(clip).audio) || null;
 	}
 
 	// Which audio the mouse is over, in the Files panel or on the timeline, or null
 	findAudio(e) {
 		if (getElement("filesPanel").contains(e.target)) {
 			const [chosen] = this.findChosen([this.list.getId(e.target)]);
-			return chosen ? this.studio.links.getLinkedAudio(chosen.file.id) : null;
+			return chosen ? this.studio.fileGroups.getGroupedAudio(chosen.file.id) : null;
 		}
 		if (!getElement("lanesWindow").contains(e.target)) return null;
 		const box = getElement("lanes").getBoundingClientRect();
 		const [x, y] = [e.clientX - box.left, e.clientY - box.top];
-		const layer = this.view.findLayer(x, y);
 		const hit = this.view.findClip(x, y);
-		const part = layer ? layer.bounds : hit && this.view.findPart(hit.clip, this.view.toTime(x));
-		return part ? this.getPartAudio(part) : null;
+		return hit ? this.getClipAudio(hit.clip) : null;
 	}
 
 	/* Changing and deleting files */
@@ -353,13 +352,14 @@ export class Files {
 	// Gives a file its audio or video, once it has been decoded or found
 	fill(file, path, blob, contents) {
 		if (file.kind === "audio" && this.engine.playing && !this.studio.recording.isOn && this.countClips([file.id]) > 0) this.studio.playback.pause(); // Its clips weren't playing
-		const isDifferent = !isSameName(file.name, path) || (file.duration !== null && !isSameLength(file.duration, contents.duration));
+		const isRenamed = file.name !== getFileName(file.path); // The user's own name for it stays
+		const isDifferent = !isSameName(file.path, path) || (file.duration !== null && !isSameLength(file.duration, contents.duration));
 		this.library.fill(file, path, blob, contents);
 		for (const tab of this.studio.tabs.getFileTabs(file.id)) {
 			if (tab.files[getLeadKind(tab.files)] === file.id) this.studio.tabs.resizeFileTab(tab, contents.duration);
 		}
 		if (isDifferent) {
-			this.rename(file, getFileName(path));
+			if (!isRenamed) this.rename(file, getFileName(path));
 			this.markUnsaved(file);
 		}
 		this.view.overviewChanged = true;
@@ -367,10 +367,90 @@ export class Files {
 		this.studio.update();
 	}
 
+	// For the user. Nothing on their computer is renamed, as its path stays the same
+	renameEntry(id, name) {
+		const tab = this.studio.tabs.sessions.find((tab) => tab.id === id);
+		const folder = this.library.folders.find((folder) => folder.id === id);
+		if (tab) {
+			this.studio.tabs.rename(tab, name);
+		} else if (folder) {
+			folder.originalName ??= folder.name;
+			folder.name = name;
+		} else {
+			this.renameFiles(this.getEntryFiles(id), name);
+		}
+	}
+
+	// One file, or everything in a recording
+	getEntryFiles(id) {
+		const group = this.library.groups.find((group) => group.id === id);
+		return (group ? Object.values(group.files) : [id]).map((id) => this.library.get(id));
+	}
+
+	// For right clicking a folder, file or recording
+	getResetNameItem(id) {
+		const folder = this.library.folders.find((folder) => folder.id === id);
+		if (!folder) return this.getResetFilesItem(this.getEntryFiles(id));
+		const { originalName = folder.name } = folder;
+		return { label: "Reset name", disabled: folder.name === originalName, action: () => {
+			folder.name = originalName;
+			this.studio.update();
+		} };
+	}
+
+	getResetFilesItem(files) {
+		const isRenamed = files.some((file) => file.name !== getFileName(file.path)) || this.getOriginalGroupName(files) !== null;
+		return { label: "Reset name", disabled: !isRenamed, action: () => this.resetNames(files) };
+	}
+
+	// Null unless these are a recording which was renamed. Sessions don't save what it was called, so then it's from its file
+	getOriginalGroupName(files) {
+		if (files.length === 1) return null;
+		const [lead] = this.library.sort(files);
+		const group = this.library.getGroup(lead.id);
+		const path = getFileName(lead.path);
+		const name = group.originalName || (lead.name === path ? group.name : removeExtension(path));
+		return name === group.name ? null : name;
+	}
+
+	// Every name goes back to what it was before the user changed it
+	resetNames(files) {
+		const groupName = this.getOriginalGroupName(files);
+		for (const file of files) {
+			const name = getFileName(file.path);
+			if (file.name === name) continue;
+			this.rename(file, name);
+			file.title = file.originalTitle || null;
+			this.markUnsaved(file);
+		}
+		if (groupName !== null) this.library.getGroup(files[0].id).name = groupName;
+		this.view.queueDraw();
+		this.studio.update();
+	}
+
+	// Takes one file, or everything in a recording. That includes its files which had the same name as the one which leads it.
+	// The name has no extension, as they keep theirs
+	renameFiles(files, name) {
+		const [lead] = this.library.sort(files);
+		const old = removeExtension(lead.name);
+		const group = this.library.getGroup(lead.id);
+		if (group) group.originalName ??= group.name;
+		for (const file of files.filter((file) => removeExtension(file.name) === old)) {
+			const extension = getExtension(file.name);
+			this.rename(file, extension ? `${name}.${extension}` : name);
+			if (file.title) file.originalTitle = file.title;
+			file.title = null;
+			this.markUnsaved(file);
+		}
+		if (files.length > 1) group.name = name;
+		this.view.queueDraw();
+		this.studio.update();
+	}
+
 	// Every session calls the file by its new name, including in its undo
 	rename(file, name) {
-		const link = this.library.getLink(file.id);
-		if (link && link.name === removeExtension(file.name)) link.name = removeExtension(name);
+		const group = this.library.getGroup(file.id);
+		if (group && this.library.getLead(file.id) === file && group.name === removeExtension(file.name)) group.name = removeExtension(name);
 		file.name = name;
 		const tabs = [...this.studio.tabs.sessions, ...this.studio.tabs.getFileTabs(file.id)];
 		for (const group of [this.studio.editing.copied, ...tabs.flatMap((tab) => getHistory(tab.session))].flatMap((state) => state.groups)) {
@@ -400,20 +480,20 @@ export class Files {
 		await this.delete(files);
 	}
 
-	// Deleting one file of a recording unlinks it first, so the others stay
+	// Deleting one file of a recording ungroups it first, so the others stay
 	async delete(files) {
 		const ids = files.map((file) => file.id);
 		const users = this.studio.tabs.sessions.filter((tab) => this.getClipsUsing(tab.session.state, ids).length > 0);
 		if (users.length > 0) {
-			const answer = await this.studio.ask(`Delete ${files.length === 1 ? files[0].name : count(files.length, "file")}? This also deletes ${files.length === 1 ? "it" : "them"} from the clips in ${users.map((tab) => tab.name).join(", ")}.`, [["Delete", "delete"], ["Cancel", "cancel"]]);
+			const answer = await this.studio.ask(`Delete ${files.length === 1 ? files[0].name : count(files.length, "file")}? This also deletes ${files.length === 1 ? "it" : "them"} from the clips in ${users.map((tab) => tab.name).join(", ")}.`, [["Delete", "delete"]]);
 			if (answer !== "delete") return;
 		}
 		this.studio.tabs.finishEditing();
 		const clips = this.countClips(ids);
-		// Recordings which are deleted whole stay linked, so undo in a session brings all of them back
-		this.studio.links.remove(this.library.links.filter((link) => {
-			const kept = Object.values(link.files).filter((id) => !ids.includes(id)).length;
-			return kept > 0 && kept < Object.keys(link.files).length;
+		// Recordings which are deleted whole stay grouped, so undo in a session brings all of them back
+		this.studio.fileGroups.remove(this.library.groups.filter((group) => {
+			const kept = Object.values(group.files).filter((id) => !ids.includes(id)).length;
+			return kept > 0 && kept < Object.keys(group.files).length;
 		}), files);
 		this.studio.tabs.forget(ids.flatMap((id) => this.studio.tabs.getFileTabs(id)));
 		for (const file of files) file.isListed = false;
@@ -428,7 +508,7 @@ export class Files {
 
 	// Forgets files which nothing needs any more, including to undo or paste
 	release(ids) {
-		const used = new Set([this.studio.editing.copied, ...this.studio.tabs.sessions.flatMap((tab) => getHistory(tab.session))].flatMap(getGroupFiles));
+		const used = new Set([this.studio.editing.copied, ...this.studio.tabs.sessions.flatMap((tab) => getHistory(tab.session))].flatMap(getSessionFileIds));
 		for (const id of ids) {
 			if (!used.has(id) && this.library.get(id) && !this.library.get(id).isListed) this.library.remove(id);
 		}

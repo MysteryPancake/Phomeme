@@ -1,9 +1,11 @@
 // Everything the user can do with a shortcut, and what it does. Preferences, menus, buttons and tooltips all use this list, so
 // adding a command here is enough for it to work. It's in the order the Preferences window shows
 
-import { canResetLink } from "./Layers.js";
 
 const ZOOM_STEP = 1.5;
+
+// Browsers keep Ctrl+N and Ctrl+W for themselves, and pages can't stop them. They only reach the editor when it's installed as an
+// app or is full screen, so those commands also have keys which always work. Those are first, as menus show the first
 
 // Each command has these:
 // - label: what Preferences calls it
@@ -39,23 +41,22 @@ export const COMMANDS = [
 	{ id: "duplicate", group: "Editing", label: "Duplicate", keys: ["Ctrl+D"], dragging: "edit", run: (studio) => studio.editing.duplicate(), canRun: (studio) => studio.selected.length > 0 },
 	{ id: "delete", group: "Editing", label: "Delete", keys: ["Delete", "Backspace"], usesFiles: true, dragging: "edit", run: (studio) => studio.editing.delete(), canRun: (studio) => studio.editing.canDelete },
 	{ id: "selectAll", group: "Editing", label: "Select all", keys: ["Ctrl+A"], where: "open", usesFiles: true, dragging: "edit", run: (studio) => studio.selectAll(), canRun: (studio) => studio.canSelectAll },
-	{ id: "addTrack", group: "Editing", label: "Add track", keys: [], once: true, hasButton: true, dragging: "edit", run: (studio) => studio.editing.addTrack() },
+	{ id: "addTrack", group: "Editing", label: "Add track", keys: ["T"], once: true, hasButton: true, dragging: "edit", run: (studio) => studio.editing.addTrack() },
 
-	{ id: "selectTool", group: "Tools", label: "Select tool", keys: ["V"], hasButton: true, run: (studio) => studio.editing.setTool("select") },
-	{ id: "rippleTool", group: "Tools", label: "Ripple edit tool", keys: ["B"], hasButton: true, run: (studio) => studio.editing.setTool("ripple") },
-	{ id: "slipTool", group: "Tools", label: "Slip tool", keys: ["Y"], hasButton: true, run: (studio) => studio.editing.setTool("slip") },
+	{ id: "selectTool", group: "Tools", label: "Select tool", keys: ["Q"], hasButton: true, run: (studio) => studio.editing.setTool("select") },
+	{ id: "slipTool", group: "Tools", label: "Slip tool", keys: ["W"], hasButton: true, run: (studio) => studio.editing.setTool("slip") },
+	{ id: "rippleTool", group: "Tools", label: "Ripple edit tool", keys: ["E"], hasButton: true, run: (studio) => studio.editing.setTool("ripple") },
 
 	{ id: "split", group: "Clips", label: "Split at playhead", keys: ["K"], dragging: "edit", run: (studio) => studio.editing.split(), canRun: (studio) => studio.editing.canSplit },
 	{ id: "moveStart", group: "Clips", label: "Move start to playhead", keys: ["["], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(true) },
 	{ id: "moveEnd", group: "Clips", label: "Move end to playhead", keys: ["]"], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(false) },
 	{ id: "trimStart", group: "Clips", label: "Trim start to playhead", keys: ["Ctrl+["], dragging: "edit", run: (studio) => studio.editing.trimToPlayhead(true), canRun: (studio) => studio.editing.canTrimToPlayhead(true) },
 	{ id: "trimEnd", group: "Clips", label: "Trim end to playhead", keys: ["Ctrl+]"], dragging: "edit", run: (studio) => studio.editing.trimToPlayhead(false), canRun: (studio) => studio.editing.canTrimToPlayhead(false) },
-	{ id: "reverse", group: "Clips", label: "Reverse on or off", name: "Reverse", keys: [], once: true, dragging: "edit", run: (studio) => studio.editing.toggleReverse(), canRun: (studio) => studio.selected.length > 0, isChecked: (studio) => studio.editing.isReversed },
-	{ id: "link", group: "Clips", label: "Link", keys: ["Ctrl+L"], usesFiles: true, once: true, dragging: "edit", run: (studio) => studio.editing.link(), canRun: (studio) => studio.editing.canLink },
-	{ id: "unlink", group: "Clips", label: "Unlink", keys: ["Ctrl+Shift+L"], usesFiles: true, once: true, dragging: "edit", run: (studio) => studio.editing.unlink(), canRun: (studio) => studio.editing.canUnlink },
-	{ id: "resetLink", group: "Clips", label: "Reset link", keys: [], once: true, dragging: "edit", run: (studio) => studio.editing.resetLink(), canRun: (studio) => studio.selected.some(canResetLink) },
-	{ id: "showLayers", group: "Clips", label: "Show or hide layers", name: "Show layers", keys: [], once: true, dragging: "edit", run: (studio) => studio.editing.toggleLayers(studio.view.selection, !studio.editing.isShowingLayers),
-		canRun: (studio) => studio.editing.openable.length > 0, isChecked: (studio) => studio.editing.isShowingLayers },
+	{ id: "reverse", group: "Clips", label: "Reverse on or off", name: "Reverse", keys: ["Shift+R"], once: true, dragging: "edit", run: (studio) => studio.editing.toggleReverse(), canRun: (studio) => studio.selected.length > 0, isChecked: (studio) => studio.editing.isReversed },
+	{ id: "link", group: "Clips", label: "Link", keys: ["Ctrl+L"], once: true, dragging: "edit", run: (studio) => studio.editing.link(), canRun: (studio) => studio.area !== "files" && studio.editing.canLink },
+	{ id: "unlink", group: "Clips", label: "Unlink", keys: ["Ctrl+Shift+L"], once: true, dragging: "edit", run: (studio) => studio.editing.unlink(), canRun: (studio) => studio.area !== "files" && studio.editing.canUnlink },
+	{ id: "group", group: "Files", label: "Group", keys: ["Ctrl+G"], usesFiles: true, once: true, dragging: "never", run: (studio) => studio.fileGroups.group(studio.files.getSelected()), canRun: (studio) => studio.area === "files" && studio.files.getSelected().length > 1 && studio.files.getSelected().some((file) => !studio.library.getGroup(file.id)) },
+	{ id: "ungroup", group: "Files", label: "Ungroup", keys: ["Ctrl+Shift+G"], usesFiles: true, once: true, dragging: "never", run: (studio) => studio.fileGroups.ungroup(studio.files.getSelected()), canRun: (studio) => studio.area === "files" && studio.files.getSelected().some((file) => studio.library.getGroup(file.id)) },
 
 	{ id: "rippleDelete", group: "Ripple", label: "Ripple delete", keys: ["Shift+Delete", "Ctrl+Delete", "Ctrl+Backspace"], dragging: "edit", run: (studio) => studio.editing.rippleDelete(), canRun: (studio) => studio.editing.canRippleDelete },
 	{ id: "rippleCut", group: "Ripple", label: "Ripple cut", keys: ["Ctrl+Shift+X"], dragging: "edit", run: (studio) => studio.editing.rippleCut(), canRun: (studio) => studio.copyable.length > 0 },
@@ -67,20 +68,22 @@ export const COMMANDS = [
 
 	{ id: "zoomIn", group: "View", label: "Zoom in", keys: ["+", "="], where: "open", hasButton: true, dragging: "zoom", run: (studio) => studio.view.zoomBy(1 / ZOOM_STEP) },
 	{ id: "zoomOut", group: "View", label: "Zoom out", keys: ["-"], where: "open", hasButton: true, dragging: "zoom", run: (studio) => studio.view.zoomBy(ZOOM_STEP) },
-	{ id: "fit", group: "View", label: "Fit to window", keys: ["\\"], where: "open", hasButton: true, dragging: "zoom", run: (studio) => studio.view.showAll() },
+	{ id: "fit", group: "View", label: "Fit to window", keys: ["\\"], where: "open", dragging: "zoom", run: (studio) => studio.view.showAll() },
 	{ id: "snap", group: "View", label: "Snap to grid on or off", name: "Snap to grid", keys: ["S"], where: "open", once: true, hasButton: true, run: (studio) => studio.grid.toggleSnap(), isChecked: (studio) => studio.input.canSnap },
 	{ id: "beats", group: "View", label: "Bars and beats on or off", name: "Bars and beats", keys: [], once: true, run: (studio) => studio.grid.toggleBeats(), isChecked: (studio) => studio.view.showsBeats },
-	{ id: "followPlayhead", group: "View", label: "Follow playhead on or off", name: "Follow playhead", keys: [], where: "open", once: true, run: (studio) => studio.playback.toggleFollowing(), isChecked: (studio) => studio.view.followsPlayhead },
-	{ id: "continuousScrolling", group: "View", label: "Continuous scrolling on or off", name: "Continuous scrolling", keys: [], where: "open", once: true, hasButton: true, run: (studio) => studio.playback.toggleScrolling(), isChecked: (studio) => studio.view.scrollsContinuously },
+	{ id: "followPlayhead", group: "View", label: "Follow playhead on or off", name: "Follow playhead", keys: ["F"], where: "open", once: true, run: (studio) => studio.playback.toggleFollowing(), isChecked: (studio) => studio.view.followsPlayhead },
+	{ id: "continuousScrolling", group: "View", label: "Continuous scrolling on or off", name: "Continuous scrolling", keys: [], where: "open", once: true, run: (studio) => studio.playback.toggleScrolling(), isChecked: (studio) => studio.view.scrollsContinuously },
 	{ id: "trackList", group: "View", label: "Show or hide the track list", name: "Track list", keys: [], once: true, run: (studio) => studio.trackList.toggle(), isChecked: (studio) => !studio.trackList.isHidden },
 
-	{ id: "new", group: "Project", label: "New", keys: [], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.tabs.create() },
+	{ id: "new", group: "Project", label: "New", keys: ["Alt+N", "Ctrl+N"], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.tabs.create() },
 	{ id: "open", group: "Project", label: "Open", name: "Open...", keys: ["Ctrl+O"], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.saving.choose() },
 	{ id: "save", group: "Project", label: "Save", keys: ["Ctrl+S"], where: "open", once: true, dragging: "never", run: (studio) => studio.saving.save(), canRun: (studio) => !studio.tabs.isFile },
-	{ id: "close", group: "Project", label: "Close", keys: [], where: "open", once: true, dragging: "never", run: (studio) => studio.tabs.close(studio.tabs.current) },
-	{ id: "nextProject", group: "Project", label: "Next session", keys: [], where: "open", dragging: "never", run: (studio) => studio.tabs.step(1) },
-	{ id: "previousProject", group: "Project", label: "Previous session", keys: [], where: "open", dragging: "never", run: (studio) => studio.tabs.step(-1) },
-	{ id: "import", group: "Project", label: "Import", name: "Import...", keys: [], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.files.choose() },
+	{ id: "exportAudio", group: "Project", label: "Export audio", name: "Export audio...", keys: ["Ctrl+E"], once: true, dragging: "never", run: (studio) => studio.audioExport.show(), canRun: (studio) => studio.audioExport.available },
+	{ id: "exportPreset", group: "Project", label: "Export preset", name: "Export preset...", keys: ["Ctrl+Shift+E"], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.presets.showExport(studio.library.listed), canRun: (studio) => studio.library.listed.length > 0 },
+	{ id: "close", group: "Project", label: "Close", keys: ["Alt+W", "Ctrl+W"], where: "open", once: true, dragging: "never", run: (studio) => studio.tabs.close(studio.tabs.current) },
+	{ id: "nextProject", group: "Project", label: "Next session", keys: ["Alt+Right"], where: "open", dragging: "never", run: (studio) => studio.tabs.step(1) },
+	{ id: "previousProject", group: "Project", label: "Previous session", keys: ["Alt+Left"], where: "open", dragging: "never", run: (studio) => studio.tabs.step(-1) },
+	{ id: "import", group: "Project", label: "Import", name: "Import...", keys: ["Ctrl+I"], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.files.choose() },
 	{ id: "preferences", group: "Project", label: "Preferences", name: "Preferences...", keys: ["Ctrl+,"], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.preferences.open() }
 ];
 

@@ -12,13 +12,35 @@ export function closeMenu() {
 	element.remove();
 }
 
-// Items are { label, shortcut, action, disabled, checked }, or null for a gap. "checked" is only for things which switch on and off
 export function showMenu(x, y, items, owner = null) {
 	closeMenu();
+	const previousFocus = document.activeElement;
+	const element = createMenu(items);
+	// Everything outside an open dialog is blocked, so it has to go inside
+	(document.querySelector("dialog:modal") || document.body).append(element);
+	positionMenu(element, x, y);
+	element.focus({ preventScroll: true });
+	current = { element, owner, previousFocus };
+}
+
+function positionMenu(element, x, y) {
+	element.style.left = `${Math.max(0, Math.min(x, window.innerWidth - element.offsetWidth - 4))}px`;
+	element.style.top = `${Math.max(0, Math.min(y, window.innerHeight - element.offsetHeight - 4))}px`;
+}
+
+// Items have an action or a submenu. A null item separates groups.
+function createMenu(items, back = null) {
 	const element = document.createElement("div");
 	element.className = "menu";
 	element.tabIndex = -1;
 	element.setAttribute("role", "menu");
+	let expanded;
+	function collapse() {
+		if (!expanded) return;
+		expanded.setAttribute("aria-expanded", false);
+		element.lastElementChild.remove();
+		expanded = null;
+	}
 	for (const item of items) {
 		if (!item) {
 			const gap = document.createElement("div");
@@ -35,19 +57,48 @@ export function showMenu(x, y, items, owner = null) {
 		label.textContent = item.label;
 		const shortcut = document.createElement("span");
 		shortcut.className = "shortcut";
-		shortcut.textContent = item.shortcut || "";
+		shortcut.textContent = item.submenu ? "›" : item.shortcut || "";
 		button.append(label, shortcut);
-		button.addEventListener("click", function() {
-			closeMenu(); // First, so the action can move the focus somewhere else
-			item.action();
+		if (back) button.title = item.label;
+		if (item.submenu) {
+			button.setAttribute("aria-haspopup", "menu");
+			button.setAttribute("aria-expanded", false);
+			const expand = function() {
+				if (button.disabled || expanded === button) return;
+				collapse();
+				expanded = button;
+				button.setAttribute("aria-expanded", true);
+				const child = createMenu(item.submenu, () => {
+					collapse();
+					button.focus();
+				});
+				child.setAttribute("aria-label", item.label);
+				element.append(child);
+				const box = element.getBoundingClientRect();
+				const x = box.right + child.offsetWidth > window.innerWidth ? box.left - child.offsetWidth : box.right;
+				positionMenu(child, x, button.getBoundingClientRect().top - 4);
+			};
+			button.addEventListener("pointerenter", expand);
+			button.addEventListener("click", () => {
+				expand();
+				element.lastElementChild.querySelector("button:not(:disabled)")?.focus();
+			});
+		} else {
+			button.addEventListener("click", function() {
+				closeMenu(); // First, so the action can move the focus somewhere else
+				item.action();
+			});
+		}
+		button.addEventListener("pointerenter", () => {
+			if (button !== expanded) collapse();
+			button.focus({ preventScroll: true });
 		});
-		button.addEventListener("pointerenter", () => button.focus({ preventScroll: true }));
 		element.append(button);
 	}
 	element.addEventListener("contextmenu", (e) => e.preventDefault());
 	element.addEventListener("keydown", function(e) {
 		e.stopPropagation(); // Or it would also trigger the page's shortcuts
-		const buttons = [...element.querySelectorAll("button:not(:disabled)")];
+		const buttons = [...element.querySelectorAll(":scope > button:not(:disabled)")];
 		const index = buttons.indexOf(document.activeElement);
 		const targets = {
 			ArrowDown: index + 1,
@@ -56,21 +107,21 @@ export function showMenu(x, y, items, owner = null) {
 			End: buttons.length - 1
 		};
 		if (e.key in targets) {
+			collapse();
 			if (buttons.length > 0) buttons[targets[e.key] % buttons.length].focus();
+			e.preventDefault();
+		} else if (back && (e.key === "ArrowLeft" || e.key === "Escape")) {
+			back();
+			e.preventDefault();
+		} else if (e.key === "ArrowRight" && buttons[index]?.hasAttribute("aria-haspopup")) {
+			buttons[index].click();
 			e.preventDefault();
 		} else if (e.key === "Escape" || e.key === "Tab") {
 			closeMenu();
 			e.preventDefault();
 		}
 	});
-	const previousFocus = document.activeElement;
-	// Everything outside an open dialog is blocked, so it has to go inside
-	(document.querySelector("dialog[open]") || document.body).append(element);
-	// Keep it on the screen
-	element.style.left = `${Math.max(0, Math.min(x, window.innerWidth - element.offsetWidth - 4))}px`;
-	element.style.top = `${Math.max(0, Math.min(y, window.innerHeight - element.offsetHeight - 4))}px`;
-	element.focus({ preventScroll: true });
-	current = { element, owner, previousFocus };
+	return element;
 }
 
 // For a button which opens a menu below it, and closes it if it's already open
@@ -113,6 +164,7 @@ export function addMenuBar(menus) {
 	window.addEventListener("keydown", function(e) {
 		const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
 		if (!step || !current || !menus.has(current.owner)) return;
+		if (e.target.closest(".menu .menu") || (step === 1 && e.target.matches(".menu [aria-haspopup]"))) return;
 		e.preventDefault();
 		e.stopPropagation();
 		open(buttons[(buttons.indexOf(current.owner) + step + buttons.length) % buttons.length]);
@@ -122,6 +174,8 @@ export function addMenuBar(menus) {
 window.addEventListener("pointerdown", function(e) {
 	if (current && !current.element.contains(e.target) && !(current.owner && current.owner.contains(e.target))) closeMenu();
 }, true);
-window.addEventListener("wheel", closeMenu, { capture: true, passive: true });
+window.addEventListener("wheel", (e) => {
+	if (!e.target.closest(".menu .menu")) closeMenu();
+}, { capture: true, passive: true });
 window.addEventListener("blur", closeMenu);
 window.addEventListener("resize", closeMenu);

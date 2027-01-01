@@ -110,9 +110,9 @@ export class Overview {
 		this.picture.height = this.canvas.height;
 		const context = this.picture.getContext("2d");
 		context.setTransform(ratio, 0, 0, ratio, 0, 0);
-		context.fillStyle = "#24292d";
+		context.fillStyle = "#14181d";
 		context.fillRect(0, 0, this.width, height);
-		context.fillStyle = "#1b1f22";
+		context.fillStyle = "#0c0f13";
 		context.fillRect(this.margin, 0, this.width, height);
 		const rowHeight = height / this.rows;
 		const size = Math.max(1, rowHeight - (rowHeight > 6 ? 2 : 0));
@@ -151,7 +151,7 @@ export class Overview {
 		context.drawImage(this.picture, 0, 0);
 		context.setTransform(ratio, 0, 0, ratio, 0, 0);
 		const box = this.getBox();
-		context.fillStyle = "rgba(255, 255, 255, 0.2)";
+		context.fillStyle = "rgba(255, 255, 255, 0.16)";
 		context.fillRect(box.start, 0, box.end - box.start, height);
 		context.fillStyle = "#ff9a3c";
 		context.fillRect(Math.round(this.margin + playhead * this.scale), 0, 1, height);

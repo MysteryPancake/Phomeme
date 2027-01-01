@@ -1,6 +1,7 @@
 // The window for adding presets. Ticking one adds everything in it, and opening it allows picking particular recordings.
 // Names come from other sites, so they're only ever added as text
 
+import { addCloseButton } from "./Page.js";
 import { describeContents, downloadIndex, findIndex, getKey, readPresets } from "./Presets.js";
 
 export class PresetWindow {
@@ -19,7 +20,7 @@ export class PresetWindow {
 		this.opened = new Set(); // Links
 		this.picked = new Map(); // From a preset's link to the keys of the recordings which are ticked
 		this.addButton.addEventListener("click", () => this.finish());
-		dialog.querySelector(".cancel").addEventListener("click", () => dialog.close());
+		addCloseButton(dialog);
 		dialog.querySelector("form").addEventListener("submit", (e) => {
 			e.preventDefault();
 			this.addLink();

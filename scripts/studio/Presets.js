@@ -111,7 +111,8 @@ export function readIndex(text, url) {
 	};
 }
 
-// The kind decides the size limit. The progress is from 0 to 1, if the site says how big the file is
+// The kind decides the size limit. The progress is from 0 to 1, or null if it isn't known.
+// Sites say how big a compressed file is before it's unpacked, which the browser hides, so more than that can arrive
 export async function download(url, kind, onProgress = () => {}) {
 	const limit = LIMITS[kind];
 	const tooBig = () => new Error(`it's over ${limit / MEGABYTE} MB`);
@@ -136,7 +137,7 @@ export async function download(url, kind, onProgress = () => {}) {
 			received += value.length;
 			if (received > limit) throw tooBig();
 			parts.push(value);
-			if (size > 0) onProgress(Math.min(1, received / size));
+			onProgress(received <= size ? received / size : null);
 		}
 		return new Blob(parts);
 	} catch (error) {

@@ -1,4 +1,4 @@
-// Describes what's in the library as rows for the Files panel, see FileList.js. A linked recording is a row which opens to show
+// Describes what's in the library as rows for the Files panel, see FileList.js. A grouped recording is a row which opens to show
 // its files, and so is the folder of a preset
 
 import { getExtension, removeExtension } from "./Clips.js";
@@ -9,8 +9,21 @@ function isPending({ status }) {
 	return ["waiting", "downloading"].includes(status);
 }
 
+// How much of a recording's bar each kind fills. Sizes aren't known until each download starts, so using those would make it jump.
+// Videos aren't downloaded
+const SHARES = { audio: 9, transcript: 1, video: 0 };
+
+// For the bar on rows which are downloading, from 0 to 1, or null if it isn't known. A recording's combines its files
+function getProgress(files) {
+	const pending = files.filter(isPending);
+	if (pending.length > 0 && pending.every(({ progress }) => progress === null)) return null;
+	const total = files.reduce((total, { kind }) => total + SHARES[kind], 0);
+	const left = pending.reduce((left, { kind, progress }) => left + SHARES[kind] * (1 - (progress ?? 1)), 0);
+	return total > 0 ? 1 - left / total : 1;
+}
+
 function describeStatus({ status, progress, kind }) {
-	return { waiting: "Waiting", downloading: `${Math.floor(progress * 100)}%`, missing: "Missing", failed: "Failed" }[status] || describeContents({ [kind]: true });
+	return { waiting: "Waiting", downloading: progress === null ? "Downloading" : `${Math.floor(progress * 100)}%`, missing: "Missing", failed: "Failed" }[status] || describeContents({ [kind]: true });
 }
 
 function getDetails({ kind, problem, status, buffer }) {
@@ -33,18 +46,19 @@ function getProperties(files) {
 function describeFile(file) {
 	return {
 		...getProperties([file]), id: file.id, name: removeExtension(file.name), fileName: file.name, kind: file.kind, files: [file.id], contents: describeStatus(file), details: getDetails(file),
-		isMissing: ["missing", "failed"].includes(file.status), isUnsaved: Boolean(file.isUnsaved)
+		isMissing: ["missing", "failed"].includes(file.status), isUnsaved: Boolean(file.isUnsaved), isDownloading: isPending(file), progress: getProgress([file])
 	};
 }
 
 // A recording is as ready as its lead, and only mentions the files which can be used
-function describeLink({ id, name, isOpen }, files) {
+function describeGroup({ id, name, isOpen }, files) {
 	const [lead] = files;
 	const ready = files.filter((file) => file.status === "ready");
 	return {
 		...getProperties(files), id: id, name: name, kind: lead.kind, files: files.map((file) => file.id), isOpen: isOpen, details: getDetails(lead),
 		contents: lead.status === "ready" ? describeContents(Object.fromEntries(ready.map((file) => [file.kind, true]))) : describeStatus(lead),
-		isMissing: ["missing", "failed"].includes(lead.status), isUnsaved: files.some((file) => file.isUnsaved)
+		isMissing: ["missing", "failed"].includes(lead.status), isUnsaved: files.some((file) => file.isUnsaved),
+		isDownloading: files.some(isPending), progress: getProgress(files)
 	};
 }
 
@@ -55,29 +69,30 @@ function describeLink({ id, name, isOpen }, files) {
 export function getFileRows(library, uses, shown, sort = null) {
 	const countClips = (ids) => new Set(ids.flatMap((id) => [...(uses.get(id) || [])])).size;
 	const isShown = (ids) => shown.length === ids.length && ids.every((id) => shown.includes(id));
-	const describe = function({ link, files }, depth) {
-		if (!link) {
+	const describe = function({ group, files }, depth) {
+		if (!group) {
 			const row = describeFile(files[0]);
 			return [{ ...row, name: files[0].title || row.name, type: "file", depth: depth }];
 		}
-		const row = { ...describeLink(link, files), type: "linked", depth: depth };
-		const inside = files.map((file) => ({ ...describeFile(file), contents: "", type: "layer", depth: depth + 1, parent: link.id }));
+		const row = { ...describeGroup(group, files), type: "fileGroup", depth: depth };
+		const inside = files.map((file) => ({ ...describeFile(file), contents: "", type: "groupFile", depth: depth + 1, parent: group.id }));
 		// While it's closed, it stands in for the files inside it
-		row.isShown = isShown(row.files) || (!link.isOpen && inside.some(({ files }) => isShown(files)));
-		return link.isOpen ? [row, ...inside] : [row];
+		row.isShown = isShown(row.files) || (!group.isOpen && inside.some(({ files }) => isShown(files)));
+		return group.isOpen ? [row, ...inside] : [row];
 	};
 	const finish = (row) => ({ isShown: isShown(row.files), ...row, clips: countClips(row.files) });
 	const recordings = library.getRecordings();
 	const createGroup = (recording, depth) => ({ order: recording.files[0].order, rows: describe(recording, depth).map(finish) });
 	const folders = library.folders.map((folder) => {
 		const inside = recordings.filter(({ files }) => files[0].folder === folder.id);
-		if (inside.length === 0) return null; // Everything in it was deleted, or linked to something outside
+		if (inside.length === 0) return null; // Everything in it was deleted, or grouped with something outside
 		const files = inside.flatMap(({ files }) => files);
 		const waiting = inside.filter(({ files }) => files.some(isPending)).length;
 		const contents = describeContents(Object.fromEntries(files.filter((file) => file.status === "ready").map((file) => [file.kind, true])));
 		const row = {
 			id: folder.id, type: "folder", name: folder.name, isOpen: folder.isOpen, isMissing: false, isUnsaved: false, isShown: false, files: files.map((file) => file.id),
-			size: getProperties(files).size, contents: waiting > 0 ? `${inside.length - waiting} of ${inside.length}` : contents || "Failed"
+			size: getProperties(files).size, contents: waiting > 0 ? `${inside.length - waiting} of ${inside.length}` : contents || "Failed",
+			isDownloading: waiting > 0, progress: inside.reduce((total, { files }) => total + (getProgress(files) ?? 1), 0) / inside.length
 		};
 		return { order: folder.order, rows: [finish(row), ...(folder.isOpen ? sortGroups(inside.map((recording) => createGroup(recording, 1)), sort).flatMap(({ rows }) => rows) : [])] };
 	}).filter(Boolean);

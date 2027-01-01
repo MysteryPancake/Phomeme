@@ -1,9 +1,10 @@
+import { mouseMatches } from "./MouseBindings.js";
 // The list of everything which is loaded: sessions, the audio and transcripts they can all use, and folders of them from presets.
-// Files which are linked are one row, which opens to show them.
+// Files which are grouped are one row, which opens to show them.
 // Dragging reorders them unless they're sorted by a column, and everything except sessions and folders can also be dragged to the timeline
 
 import { getCellText } from "./FileColumns.js";
-import { getPicture } from "./Page.js";
+import { createNameBox, getPicture, isTyping } from "./Page.js";
 
 const DRAG_START = 3; // Pixels before a click becomes a drag
 const NAME_WIDTH = 120; // The narrowest it can be, in pixels
@@ -13,11 +14,11 @@ const ROW_PADDING = 24;
 export class FileList {
 	// The header is where the names of the columns go, which are from FileColumns.js.
 	// "getEntries" returns { id, name, fileName, type, contents, details, isMissing, isUnsaved, isShown, isOpen, depth, kind } for each row,
-	// and whatever else the columns show.
-	// IDs are text. The type is "session", "file", "linked" for files which are linked, "layer" for a file inside one, or "folder".
+	// and whatever else the columns show. Rows with "isDownloading" have a bar for their "progress", from 0 to 1, or null if it isn't known.
+	// IDs are text. The type is "session", "file", "fileGroup" for files which are grouped, "groupFile" for a file inside one, or "folder".
 	// The kind is "audio", "transcript" or "video", for the picture. Only rows which can open have "isOpen", and the depth is how many
 	// rows it's inside. The details are for the tooltip, and so is the file name, which has its extension.
-	// The actions are { open(ids), toggle(id), startDrag(ids), endDrag(), move(ids, index) }. The index is which row they go before
+	// The actions are { open(ids), toggle(id), rename(id, name), startDrag(ids), endDrag(), move(ids, index) }. The index is which row they go before
 	constructor(list, header, columns, getEntries, actions) {
 		this.list = list;
 		this.header = header;
@@ -30,6 +31,7 @@ export class FileList {
 		this.press = null;
 		this.dragged = null; // IDs, while they're being dragged
 		this.dropIndex = null;
+		this.isRenaming = false;
 		this.lastId = null; // The last one pressed, or reached with the keyboard
 		this.box = document.createElement("li");
 		this.box.className = "box";
@@ -86,17 +88,20 @@ export class FileList {
 	}
 
 	update() {
-		if (this.dragged) return; // Sorting could rebuild the list, which would interrupt dragging. It updates afterwards
+		if (this.dragged || this.isRenaming) return; // Sorting could rebuild the list, which would interrupt these. It updates afterwards
 		this.entries = this.getEntries();
 		const [, ...cells] = this.columns.shown;
 		this.rebuild();
 		this.items.forEach((item, i) => {
-			const { name, fileName, contents, details, isUnsaved, isShown, isMissing, isOpen } = this.entries[i];
+			const { name, fileName, contents, details, isUnsaved, isShown, isMissing, isOpen, isDownloading = false, progress } = this.entries[i];
 			if (isOpen !== undefined) item.setAttribute("aria-expanded", isOpen);
 			item.classList.toggle("missing", isMissing);
 			item.classList.toggle("unsaved", isUnsaved);
 			item.classList.toggle("shown", isShown);
 			item.classList.toggle("open", Boolean(isOpen));
+			item.classList.toggle("downloading", isDownloading);
+			item.classList.toggle("unknown", isDownloading && progress === null);
+			item.style.setProperty("--progress", isDownloading ? progress ?? 1 : 0);
 			item.title = [fileName || name, contents, details].filter(Boolean).join("\n");
 			cells.forEach((column, j) => {
 				item.children[j + 1].textContent = getCellText(column, this.entries[i]);
@@ -140,6 +145,25 @@ export class FileList {
 		this.select([...this.selection].filter((id) => this.entries.some((entry) => entry.id === id)));
 	}
 
+	// Puts a text box where a row's name is
+	rename(id) {
+		const item = this.items.find((item) => item.dataset.id === id);
+		const name = item.querySelector(".name");
+		const input = createNameBox(name.textContent, "Name", (text) => {
+			this.isRenaming = false;
+			input.remove();
+			name.hidden = false;
+			if (text) this.actions.rename(id, text);
+			this.update();
+		});
+		this.isRenaming = true;
+		item.draggable = false; // Or dragging across the text would drag the row
+		name.hidden = true;
+		name.after(input);
+		input.focus();
+		input.select();
+	}
+
 	select(ids) {
 		this.selection = new Set(ids);
 		for (const item of this.items) {
@@ -152,15 +176,15 @@ export class FileList {
 	}
 
 	// Follows the usual rules: Ctrl adds or removes one, Shift selects everything between
-	selectWith(id, e) {
-		if (e.shiftKey && this.anchor !== null) {
+	selectWith(id, extend, toggle) {
+		if (extend && this.anchor !== null) {
 			const ids = this.entries.map((entry) => entry.id);
 			const ends = [Math.max(0, ids.indexOf(this.anchor)), ids.indexOf(id)].sort((a, b) => a - b);
-			this.select([...(e.ctrlKey || e.metaKey ? this.selection : []), ...ids.slice(ends[0], ends[1] + 1)]);
+			this.select([...(toggle ? this.selection : []), ...ids.slice(ends[0], ends[1] + 1)]);
 			return;
 		}
 		this.anchor = id;
-		if (e.ctrlKey || e.metaKey) {
+		if (toggle) {
 			const isSelected = this.selection.has(id);
 			this.select(isSelected ? [...this.selection].filter((other) => other !== id) : [...this.selection, id]);
 		} else {
@@ -171,19 +195,21 @@ export class FileList {
 	addMouse() {
 		const list = this.list;
 		list.addEventListener("pointerdown", (e) => {
-			if (e.button !== 0) return;
+			if (e.button !== 0 || isTyping(e.target)) return;
 			const id = this.getId(e.target);
 			const wasSelected = this.selection.has(id);
 			// Like File Explorer: names and selected files can be dragged, anywhere else begins a box
 			const canDrag = id !== null && (wasSelected || Boolean(e.target.closest(".label")));
 			if (id !== null) e.target.closest("li").draggable = canDrag;
-			const isAdding = e.shiftKey || e.ctrlKey || e.metaKey;
+			const extend = mouseMatches("extendFiles", e);
+			const toggle = mouseMatches("toggleFile", e);
+			const isAdding = extend || toggle;
 			this.isArrow = Boolean(e.target.closest(".arrow"));
-			this.press = { id: id, wasSelected: wasSelected, canBox: !canDrag, moved: false, x: e.clientX, y: e.clientY, startY: this.toListY(e.clientY), startX: this.toListX(e.clientX), kept: isAdding ? [...this.selection] : [] };
+			this.press = { id: id, extend, toggle, wasSelected: wasSelected, canBox: !canDrag, moved: false, x: e.clientX, y: e.clientY, startY: this.toListY(e.clientY), startX: this.toListX(e.clientX), kept: isAdding ? [...this.selection] : [] };
 			if (id === null) {
 				if (!isAdding) this.select([]);
-			} else if (!wasSelected || e.shiftKey) {
-				this.selectWith(id, e);
+			} else if (!wasSelected || extend) {
+				this.selectWith(id, extend, toggle);
 			}
 			if (!canDrag) list.setPointerCapture(e.pointerId);
 		});
@@ -204,14 +230,15 @@ export class FileList {
 			const press = this.press;
 			this.finish();
 			// Pressing a selected file might have been the start of dragging them all, so this waits until now
-			if (press && press.wasSelected && !press.moved && !e.shiftKey) this.selectWith(press.id, e);
+			if (press && press.wasSelected && !press.moved && !press.extend) this.selectWith(press.id, press.extend, press.toggle);
 			// Folders and arrows open with one click, unless it was for selecting several things. The rest of a
 			// recording only selects it, and double clicking opens it in a tab
-			if (press && (this.isFolder(press.id) || this.isArrow) && !press.moved && !e.shiftKey && !e.ctrlKey && !e.metaKey) this.actions.toggle(press.id);
+			if (press && (this.isFolder(press.id) || this.isArrow) && !press.moved && !press.extend && !press.toggle) this.actions.toggle(press.id);
 		});
 		list.addEventListener("pointercancel", () => this.finish());
 		// Capturing the pointer makes this event come from the list, so it uses where it was pressed instead
-		list.addEventListener("dblclick", () => {
+		list.addEventListener("dblclick", (e) => {
+			if (isTyping(e.target)) return;
 			if (this.lastId !== null && !this.isFolder(this.lastId) && !this.isArrow) this.actions.open([this.lastId]);
 		});
 		list.addEventListener("dragstart", (e) => {
@@ -320,6 +347,7 @@ export class FileList {
 
 	addKeyboard() {
 		this.list.addEventListener("keydown", (e) => {
+			if (isTyping(e.target)) return;
 			const ids = this.entries.map((entry) => entry.id);
 			if (ids.length === 0) return;
 			if (e.key === "Enter") {
@@ -328,7 +356,7 @@ export class FileList {
 				const from = ids.indexOf(this.lastId);
 				const index = { ArrowUp: from - 1, ArrowDown: from + 1, Home: 0, End: ids.length - 1 }[e.key];
 				const id = ids[Math.max(0, Math.min(ids.length - 1, index))];
-				this.selectWith(id, { shiftKey: e.shiftKey });
+				this.selectWith(id, e.shiftKey, false);
 				this.lastId = id;
 				document.getElementById(`file-${id}`).scrollIntoView({ block: "nearest" });
 				this.list.setAttribute("aria-activedescendant", `file-${id}`);

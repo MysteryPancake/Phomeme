@@ -1,11 +1,21 @@
 // Which keys do what. Keys are written like "Ctrl+Shift+Z", with Command counting as Ctrl on a Mac
 
-import { COMMANDS, getCommand } from "./Commands.js";
+import { COMMANDS } from "./Commands.js";
+import { MOUSE, isMouseKey } from "./MouseBindings.js";
+
+const items = [...COMMANDS, ...MOUSE];
+const byId = new Map(items.map((item) => [item.id, item]));
+
+function scope(id) {
+	const item = byId.get(id);
+	return item.gesture ? item.scope || id : "keyboard";
+}
 
 const NAMES = { " ": "Space", ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
-const NOT_KEYS = ["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock", "NumLock", "ScrollLock", "Dead", "Process", "Unidentified"];
+const MODIFIERS = ["Control", "Shift", "Alt", "Meta"];
+const NOT_KEYS = ["AltGraph", "Dead", "Process", "Unidentified"];
 
-// Turns a keyboard event into text, or null if only something like Ctrl is held
+// Turns a keyboard event into the same shortcut for both Preferences and the editor.
 export function readKeys(e) {
 	if (!e.key || NOT_KEYS.includes(e.key)) return null;
 	const key = NAMES[e.key] || (e.key.length === 1 ? e.key.toUpperCase() : e.key);
@@ -14,10 +24,40 @@ export function readKeys(e) {
 	// On some keyboards symbols need AltGr, which looks like Ctrl and Alt together
 	const isAltGr = isSymbol && e.getModifierState && e.getModifierState("AltGraph");
 	const parts = [];
-	if ((e.ctrlKey || e.metaKey) && !isAltGr) parts.push("Ctrl");
-	if (e.altKey && !isAltGr) parts.push("Alt");
-	if (e.shiftKey && !isSymbol) parts.push("Shift");
-	return [...parts, key].join("+");
+	if ((e.ctrlKey || e.metaKey || key === "Control" || key === "Meta") && !isAltGr) parts.push("Ctrl");
+	if ((e.altKey || key === "Alt") && !isAltGr) parts.push("Alt");
+	if ((e.shiftKey || key === "Shift") && !isSymbol) parts.push("Shift");
+	if (!MODIFIERS.includes(key)) parts.push(key);
+	return parts.join("+");
+}
+
+// Wait for release when the keys could also be part of a mouse gesture.
+export function listenForKeys(onKey, onHold, capture = false) {
+	let pending = null;
+	let pointerDown = false;
+	const cancel = () => pending = null;
+	for (const type of ["blur", "pointerdown", "pointerup", "pointercancel"]) {
+		window.addEventListener(type, () => {
+			pointerDown = type === "pointerdown";
+			cancel();
+		}, true);
+	}
+	window.addEventListener("wheel", cancel, { capture: true, passive: true });
+	// Even keys consumed by a focused control count as part of a combination.
+	window.addEventListener("keydown", (e) => { if (!e.repeat) cancel(); }, true);
+	window.addEventListener("keydown", (e) => {
+		const keys = readKeys(e);
+		if (MODIFIERS.includes(e.key) || (!capture && isMouseKey(keys))) {
+			if (!e.repeat && onHold(e, keys) && !pointerDown) pending = keys;
+		} else {
+			onKey(e, keys);
+		}
+	}, capture);
+	window.addEventListener("keyup", (e) => {
+		const keys = pending;
+		cancel();
+		if (keys) onKey(e, keys);
+	}, capture);
 }
 
 export class Shortcuts {
@@ -29,7 +69,7 @@ export class Shortcuts {
 		this.listeners = [];
 		try {
 			const saved = JSON.parse(storage.getItem(storageKey)) || {};
-			for (const { id } of COMMANDS) {
+			for (const { id } of items) {
 				if (Array.isArray(saved[id]) && saved[id].every((keys) => typeof keys === "string")) this.changed[id] = saved[id];
 			}
 		} catch (error) {
@@ -42,13 +82,13 @@ export class Shortcuts {
 	}
 
 	getDefault(id) {
-		return getCommand(id).keys;
+		return byId.get(id).keys;
 	}
 
 	get(id) {
 		if (this.changed[id]) return this.changed[id];
 		// A default gives way if the user chose it for something else
-		const taken = Object.values(this.changed).flat();
+		const taken = Object.keys(this.changed).filter((other) => scope(id) === scope(other)).flatMap((other) => this.changed[other]);
 		return this.getDefault(id).filter((keys) => !taken.includes(keys));
 	}
 
@@ -61,23 +101,20 @@ export class Shortcuts {
 		return JSON.stringify(this.get(id)) !== JSON.stringify(this.getDefault(id));
 	}
 
-	get isAnyChanged() {
-		return COMMANDS.some(({ id }) => this.isChanged(id));
-	}
-
 	// Which command some keys belong to
-	find(keys) {
-		const command = COMMANDS.find(({ id }) => this.get(id).includes(keys));
+	find(keys, target = null) {
+		const group = target ? scope(target) : "keyboard";
+		const command = items.find(({ id }) => scope(id) === group && this.get(id).includes(keys));
 		return command ? command.id : null;
 	}
 
 	takeFromOthers(id, list) {
 		for (const other of Object.keys(this.changed)) {
-			if (other !== id) this.changed[other] = this.changed[other].filter((keys) => !list.includes(keys));
+			if (other !== id && scope(other) === scope(id)) this.changed[other] = this.changed[other].filter((keys) => !list.includes(keys));
 		}
 	}
 
-	// Keys only ever do one thing, so this takes them from whatever had them before
+	// Keys only ever do one thing in each context, so this takes them from whatever had them before
 	set(id, list) {
 		this.takeFromOthers(id, list);
 		this.changed[id] = [...new Set(list)];
@@ -90,8 +127,8 @@ export class Shortcuts {
 		this.finishChange();
 	}
 
-	resetAll() {
-		this.changed = {};
+	resetAll(group = items) {
+		for (const { id } of group) delete this.changed[id];
 		this.finishChange();
 	}
 

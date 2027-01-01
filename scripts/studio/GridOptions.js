@@ -1,10 +1,15 @@
 // The tempo and time signature, and the options for the grid and snapping. See Grid.js for the grid itself
 
+import { setTempo } from "./Clips.js";
 import { BEAT_UNITS, FASTEST, findSnapSize, formatTempo, MOST_BEATS, parseSignature, parseTempo, SLOWEST, SNAPS } from "./Grid.js";
 import { toggleMenu } from "./Menu.js";
 import { addNumberEditing } from "./NumberEditing.js";
 import { getElement } from "./Page.js";
+import { DEFAULT_SIGNATURE, DEFAULT_TEMPO } from "./Project.js";
+import { TempoTapper } from "./TempoTapper.js";
 
+const PRESET_TEMPOS = [80, 90, 100, 110, 120, 130, 140, 150, 160];
+const PRESET_SIGNATURES = [[2, 4], [3, 4], [4, 4], [5, 4], [6, 4], [7, 4], null, [6, 8], [7, 8], [9, 8], [12, 8]];
 const GRID_KEY = "phomeme-grid"; // Where the browser remembers these options
 
 export class GridOptions {
@@ -25,6 +30,13 @@ export class GridOptions {
 		}
 		this.showSnap();
 		this.addTempo();
+		this.tapper = new TempoTapper(getElement("tempoTapper"), {
+			onTap: (count) => {
+				this.studio.metronome.playTap(count % this.project.state.beats === 0);
+				this.studio.playback.measurePreview();
+			},
+			onApply: (bpm) => this.changeTempo(bpm)
+		});
 		getElement("snapSize").addEventListener("click", () => toggleMenu(getElement("snapSize"), this.getSnapMenu()));
 	}
 
@@ -74,9 +86,55 @@ export class GridOptions {
 	}
 
 	// Whoever changes the tempo will want to see it
+	showBeats() {
+		if (!this.view.showsBeats) this.toggleBeats();
+	}
+
+	changeTempo(bpm) {
+		// The tapper stays open, so a recording could have started or been opened since
+		if (getElement("tempo").disabled) {
+			this.studio.setStatus("The tempo can't be changed here or while recording", true);
+			return;
+		}
+		this.studio.setStatus("Ready");
+		this.showBeats();
+		this.project.change((state) => setTempo(state, bpm));
+	}
+
+	getTempoMenu() {
+		const { bpm } = this.project.state;
+		return [
+			{ label: "Tap tempo...", action: () => this.tapper.open(getElement("tempo")) },
+			{ label: `Reset to ${DEFAULT_TEMPO} BPM`, disabled: bpm === DEFAULT_TEMPO, action: () => this.changeTempo(DEFAULT_TEMPO) },
+			null,
+			...PRESET_TEMPOS.map((preset) => ({ label: formatTempo(preset), checked: bpm === preset, action: () => this.changeTempo(preset) }))
+		];
+	}
+
+	getSignatureMenu() {
+		const { state } = this.project;
+		const isCurrent = ({ beats, beatUnit }) => state.beats === beats && state.beatUnit === beatUnit;
+		const change = (signature) => {
+			this.studio.setStatus("Ready");
+			this.showBeats();
+			this.project.change((state) => Object.assign(state, signature));
+		};
+		return [
+			{ label: `Reset to ${DEFAULT_SIGNATURE.beats}/${DEFAULT_SIGNATURE.beatUnit}`, disabled: isCurrent(DEFAULT_SIGNATURE), action: () => change(DEFAULT_SIGNATURE) },
+			null,
+			...PRESET_SIGNATURES.map((preset) => {
+				if (!preset) return null;
+				const [beats, beatUnit] = preset;
+				return { label: `${beats}/${beatUnit}`, checked: isCurrent({ beats, beatUnit }), action: () => change({ beats, beatUnit }) };
+			})
+		];
+	}
+
 	addTempo() {
-		const showBeats = () => {
-			if (!this.view.showsBeats) this.toggleBeats();
+		// The time signature only changes the grid, but clips follow the tempo
+		const apply = (state, { bpm = state.bpm, ...signature }) => {
+			if (bpm !== state.bpm) setTempo(state, bpm);
+			Object.assign(state, signature);
 		};
 		const add = (id, scale, message, parse, drag) => {
 			let before = null;
@@ -84,8 +142,8 @@ export class GridOptions {
 				const values = parse(text);
 				if (values) {
 					this.studio.setStatus("Ready");
-					showBeats();
-					this.project.change((state) => Object.assign(state, values));
+					this.showBeats();
+					this.project.change((state) => apply(state, values));
 				} else {
 					this.studio.setStatus(message, true);
 				}
@@ -96,10 +154,10 @@ export class GridOptions {
 				isWhole: id !== "tempo",
 				start: () => {
 					before = this.project.state;
-					showBeats();
+					this.showBeats();
 					this.project.begin();
 				},
-				move: (amount, isFine) => this.project.update((state) => Object.assign(state, drag(before, amount, isFine))),
+				move: (amount, isFine) => this.project.update((state) => apply(state, drag(before, amount, isFine))),
 				end: () => this.project.commit(),
 				cancel: () => this.project.cancel()
 			});

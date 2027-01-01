@@ -2,7 +2,7 @@
 // else in a folder inside it. See Presets.js for reading them
 
 import { getExtension, removeExtension } from "./Clips.js";
-import { KINDS } from "./Layers.js";
+import { KINDS } from "./Recordings.js";
 import { checkLink, describeContents, isLink, LIMITS, MEGABYTE } from "./Presets.js";
 import { createTranscript } from "./Transcripts.js";
 import { isVideo } from "./Video.js";
@@ -23,12 +23,12 @@ function canWrite(file) {
 	return file.status === "ready" && (file.kind === "transcript" || Boolean(file.blob) || isOnline(file));
 }
 
-// Takes a recording from the library, as { link, files }. Returns { name, files, contents, problem }, where the files are only
+// Takes a recording from the library, as { group, files }. Returns { name, files, contents, problem }, where the files are only
 // those which can be exported. The problem is why it can't be, or null
-export function describeRecording({ link, files }) {
+export function describeRecording({ group, files }) {
 	const [lead] = files;
 	const usable = files.filter(canWrite);
-	const name = link ? link.name : lead.title || removeExtension(lead.name);
+	const name = group ? group.name : lead.title || removeExtension(lead.name);
 	let problem = null;
 	if (files.some((file) => ["waiting", "downloading"].includes(file.status))) problem = "Still downloading";
 	else if (lead.kind === "audio" && !usable.includes(lead)) problem = "Missing";

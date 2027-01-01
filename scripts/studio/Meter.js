@@ -67,7 +67,7 @@ export class Meter {
 		const toX = (decibels) => length * Math.max(0, Math.min(1, (decibels - LOWEST) / (HIGHEST - LOWEST)));
 		for (let i = 0; i < 2; i++) {
 			const y = i * (barHeight + 1);
-			context.fillStyle = "#0f1113";
+			context.fillStyle = "#050709";
 			context.fillRect(0, y, length, barHeight);
 			COLORS.forEach(([from, color], j) => {
 				const end = Math.min(toX(this.bars[i]), j + 1 < COLORS.length ? toX(COLORS[j + 1][0]) : length);
@@ -75,7 +75,7 @@ export class Meter {
 				if (end > toX(from)) context.fillRect(toX(from), y, end - toX(from), barHeight);
 			});
 			if (this.peaks[i] > LOWEST) {
-				context.fillStyle = this.peaks[i] > 0 ? TOO_LOUD : "#dde2e5";
+				context.fillStyle = this.peaks[i] > 0 ? TOO_LOUD : "#f4f6f8";
 				context.fillRect(Math.min(length - 2, Math.round(toX(this.peaks[i])) - 1), y, 2, barHeight);
 			}
 		}
@@ -88,15 +88,15 @@ export class Meter {
 		context.textAlign = "center";
 		const step = length < 160 ? 24 : 12;
 		for (let decibels = 0; decibels > LOWEST; decibels -= 6) {
-			context.fillStyle = "rgba(221, 226, 229, 0.3)";
+			context.fillStyle = "rgba(244, 246, 248, 0.3)";
 			context.fillRect(Math.round(toX(decibels)), 2 * barHeight + 2, 1, 3);
-			context.fillStyle = "rgba(221, 226, 229, 0.7)";
+			context.fillStyle = "rgba(244, 246, 248, 0.7)";
 			if (decibels % step === 0) context.fillText(decibels, toX(decibels), height);
 		}
 		if (!hasNumber) return;
 		context.font = `12px ${font}`;
 		context.textAlign = "right";
-		context.fillStyle = loudest > 0 ? TOO_LOUD_TEXT : "#dde2e5";
+		context.fillStyle = loudest > 0 ? TOO_LOUD_TEXT : "#f4f6f8";
 		context.fillText(formatPeak(loudest), width, 2 * barHeight - 2);
 	}
 }

@@ -1,7 +1,6 @@
 // Plays the project
 
-import { combineMix, SILENT } from "./Clips.js";
-import { getSound } from "./Layers.js";
+import { SILENT } from "./Clips.js";
 
 const LOOK_AHEAD = 3; // Seconds of looping to schedule in advance. Browsers slow timers to one a second in hidden tabs
 const SHORTEST_LOOP = 0.01; // Seconds
@@ -60,8 +59,8 @@ function setClip(nodes, clip) {
 }
 
 // Everything about the clips which can't be changed without starting them again
-function getTiming(clips) {
-	return JSON.stringify(clips.map((clip) => [clip.id, clip.group, clip.track, clip.start, clip.offset, clip.duration, clip.reversed, clip.layers]));
+function getTiming(state) {
+	return JSON.stringify(state.clips.map((clip) => [clip.id, clip.track, clip.group, clip.kind, clip.offset, clip.start, clip.duration, clip.reversed]));
 }
 
 // Browsers can't play backwards, so reversed clips need a reversed copy of the whole recording.
@@ -103,23 +102,23 @@ export function scheduleClips(context, state, library, from, when, until = Infin
 	// Times which are already whole samples can be off by a tiny amount, which shouldn't round up to the next one
 	const whenSample = Math.ceil(when * rate - 0.001);
 	const untilSample = Math.round(until * rate);
-	const addPart = function(clip, part) {
-		const { buffer } = library.get(audioOf.get(part.group));
+	const scheduleClip = function(clip, audio) {
+		const { buffer } = library.get(audio);
 		if (!buffer) return null; // The file is missing
-		const start = Math.round(part.start * rate);
-		const end = Math.min(untilSample, Math.round((part.start + part.duration) * rate));
+		const start = Math.round(clip.start * rate);
+		const end = Math.min(untilSample, Math.round((clip.start + clip.duration) * rate));
 		// Rounding the difference means both halves of a split clip round the same way, so they join perfectly.
 		// Reversed clips count from the end of the recording instead, and theirs is the sum which splitting doesn't change
-		const position = part.reversed ? start + Math.round(buffer.duration * rate) - Math.round((part.offset + part.start + part.duration) * rate) :
-			Math.max(0, start + Math.round((part.offset - part.start) * rate));
+		const position = clip.reversed ? start + Math.round(buffer.duration * rate) - Math.round((clip.offset + clip.start + clip.duration) * rate) :
+			Math.max(0, start + Math.round((clip.offset - clip.start) * rate));
 		// A located file can be shorter than the original, so a reversed clip might begin before there's any sound
 		const skip = Math.max(0, fromSample - start, -position);
 		if (start + skip >= end) return null;
 		const source = context.createBufferSource();
-		source.buffer = part.reversed ? getReversed(buffer) : buffer;
+		source.buffer = clip.reversed ? getReversed(buffer) : buffer;
 		const nodes = { gain: context.createGain(), panner: null, output: tracks.get(clip.track).input };
 		source.connect(nodes.gain).connect(nodes.output);
-		setClip(nodes, combineMix(clip, part));
+		setClip(nodes, clip);
 		// Dividing isn't exact, and playing even slightly too long adds a whole sample, which doubles up where clips touch.
 		// Asking for a quarter of a sample less still plays every sample
 		source.start((whenSample + start + skip - fromSample) / rate, (position + skip) / rate, (end - start - skip - 0.25) / rate);
@@ -127,7 +126,9 @@ export function scheduleClips(context, state, library, from, when, until = Infin
 		return nodes;
 	};
 	for (const clip of state.clips) {
-		clips.set(clip.id, getSound(state, clip).map((part) => ({ part: part, nodes: addPart(clip, part) })));
+		if (clip.kind && clip.kind !== "audio") continue;
+		const audio = audioOf.get(clip.group);
+		if (audio) clips.set(clip.id, scheduleClip(clip, audio));
 	}
 	return { sources: sources, clips: clips, startTime: whenSample / rate };
 }
@@ -164,7 +165,7 @@ export class Engine {
 			if (part.repeats) part.end = Math.max(part.end, part.start + Math.round(SHORTEST_LOOP * rate) / rate);
 			if (from < part.start || from >= part.end) from = part.start;
 		}
-		this.playing = { from: from, part: part, state: state, timing: getTiming(state.clips), tracks: createTracks(this.context, state, this.output), passes: [] };
+		this.playing = { from: from, part: part, state: state, bpm: state.bpm, timing: getTiming(state), tracks: createTracks(this.context, state, this.output), passes: [] };
 		this.silenceRecordingTrack();
 		this.measureTracks();
 		// Start slightly late, so there's time to schedule everything
@@ -264,7 +265,13 @@ export class Engine {
 		this.playing = null;
 	}
 
+	// On the same beat as what's heard, even if the tempo is being changed and hasn't been let go of yet
 	get position() {
+		return this.playedPosition * this.playing.bpm / this.project.state.bpm;
+	}
+
+	// In the times from when it started playing
+	get playedPosition() {
 		const { from, part, startTime } = this.playing;
 		const position = from + Math.max(0, this.context.currentTime - startTime);
 		if (!part || position < part.end) return position;
@@ -274,14 +281,14 @@ export class Engine {
 	// If the part has played, and won't repeat
 	get isFinished() {
 		const { part } = this.playing;
-		return Boolean(part) && !part.repeats && this.position >= part.end;
+		return Boolean(part) && !part.repeats && this.playedPosition >= part.end;
 	}
 
 	// Edits can be heard while playing. Volumes and panning change straight away, but moving clips waits until they've been dropped
 	update() {
 		if (!this.playing) return;
 		const state = this.project.state;
-		const needsRestart = getTiming(state.clips) !== this.playing.timing || state.tracks.some((track) => !this.playing.tracks.has(track.id));
+		const needsRestart = state.bpm !== this.playing.bpm || getTiming(state) !== this.playing.timing || state.tracks.some((track) => !this.playing.tracks.has(track.id));
 		if (needsRestart && !this.project.isChanging && this.recordingTrack === null) {
 			this.play(this.position);
 			return;
@@ -295,9 +302,8 @@ export class Engine {
 		this.silenceRecordingTrack();
 		for (const clip of state.clips) {
 			for (const pass of this.playing.passes) {
-				for (const { part, nodes } of pass.clips.get(clip.id) || []) {
-					if (nodes) setClip(nodes, combineMix(clip, part));
-				}
+				const nodes = pass.clips.get(clip.id);
+				if (nodes) setClip(nodes, clip);
 			}
 		}
 	}
