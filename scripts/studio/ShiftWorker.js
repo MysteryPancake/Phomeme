@@ -1,8 +1,26 @@
 // Runs the PSOLA library for VoiceWorker.js, away from the page so nothing freezes
 import { Kind } from "../psola/PitchMarks.js";
 import { VoiceRegions } from "../psola/VoiceRegions.js";
+import { createShift } from "./Notes.js";
 
 const voices = new Map(); // By the source numbers from VoiceWorker.js
+const MOST_KEPT = 128 * 1024 * 1024; // Bytes of sound to remember, for only making what changed
+const kept = new Map(); // The last result of each part, by everything but its pitch. Those used longest ago are first
+
+function getSize({ channels }) {
+	return channels.reduce((total, samples) => total + samples.byteLength, 0);
+}
+
+function keep(key, result) {
+	kept.delete(key);
+	kept.set(key, result);
+	let total = [...kept.values()].reduce((total, result) => total + getSize(result), 0);
+	for (const [other, result] of kept) {
+		if (total <= MOST_KEPT) break;
+		total -= getSize(result);
+		kept.delete(other);
+	}
+}
 
 onmessage = function({ data }) {
 	const { id, type, source, whole, sampleRate, channels, first, settings, isReversed } = data;
@@ -13,7 +31,16 @@ onmessage = function({ data }) {
 			postMessage({ id: id, result: voice.findPitch(channels, first, settings) });
 			return;
 		}
-		const { channels: made, grains } = voice.render(channels, first, settings);
+		const { notes, ...others } = settings;
+		if (notes) {
+			const getShift = createShift(notes);
+			others.pitch = (position, original) => settings.pitch * getShift(position / sampleRate, original * sampleRate);
+		}
+		const { pitch, ...same } = others;
+		const key = JSON.stringify([source, same]);
+		const { channels: made, grains } = voice.render(channels, first, others, kept.get(key));
+		// These are sent to the page and might be turned around, so this needs its own
+		keep(key, { channels: made.map((samples) => samples.slice()), grains: grains });
 		const voiced = grains.filter(({ kind }) => kind === Kind.VOICED);
 		let marks = voiced.map(({ output }) => output);
 		// How far each window goes to the left and right. Two peaks can be blended, so this is whichever is louder

@@ -47,13 +47,20 @@ export class MissingSearch {
 			} else {
 				[blob] = await pickFiles("locatedFile");
 			}
-			this.studio.setStatus(`Reading ${blob.name}...`);
+			this.studio.setStatus(`Reading ${blob.name}...`, false, true);
 			const contents = await this.studio.files.read(file.kind, blob);
 			if (contents.duration < file.duration && !isSameLength(contents.duration, file.duration)) {
+				this.studio.setStatus(`Read ${blob.name}`);
 				const answer = await this.studio.ask(`${blob.name} is shorter than ${file.name} was, so some clips could end ${file.kind === "audio" ? "in silence" : "with no picture"}. Use it anyway?`, [["Use it", "use"]]);
-				if (answer !== "use") return;
+				if (answer !== "use") {
+					this.studio.setStatus(`${blob.name} wasn't used`);
+					return;
+				}
 			}
-			if (!this.getFiles().includes(file)) return; // It was deleted or found while this was waiting
+			if (!this.getFiles().includes(file)) { // It was deleted or found while this was waiting
+				this.studio.setStatus(`${file.name} isn't missing any more`);
+				return;
+			}
 			this.studio.files.fill(file, blob.name, blob, contents);
 			await this.find([{ path: blob.name, getFile: async () => blob }]); // A video and its sound can be the same file
 			this.lastLocated = handle;
@@ -73,12 +80,12 @@ export class MissingSearch {
 			if (window.showDirectoryPicker) {
 				const folder = await window.showDirectoryPicker(this.lastLocated ? { startIn: this.lastLocated } : {});
 				await this.folders.add(folder);
-				this.studio.setStatus("Looking for missing files...");
+				this.studio.setStatus("Looking for missing files...", false, true);
 				files = await readFolder(folder);
 			} else {
 				files = (await pickFiles("folderFiles")).map((file) => ({ path: file.webkitRelativePath, getFile: async () => file }));
 				this.folders.addFiles(files);
-				this.studio.setStatus("Looking for missing files...");
+				this.studio.setStatus("Looking for missing files...", false, true);
 			}
 			const before = this.getFiles().length;
 			const different = await this.find(files);
@@ -106,7 +113,7 @@ export class MissingSearch {
 				// It fails if the click was too long ago, after looking in a big folder. The button stays, to carry on from there
 				const permission = await folder.requestPermission({ mode: "read" }).catch(() => "prompt");
 				if (permission !== "granted") break;
-				this.studio.setStatus(`Looking in ${folder.name}...`);
+				this.studio.setStatus(`Looking in ${folder.name}...`, false, true);
 				await this.find(await readFolder(folder));
 			}
 			await this.updateLocked();

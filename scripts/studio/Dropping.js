@@ -1,6 +1,7 @@
-import { mouseMatches } from "./MouseBindings.js";
-// Dragging files onto the page, from the Files panel or anywhere else
+// Dragging things onto the page: files from the Files panel or anywhere else, and alternatives from the Sentence panel
 
+import { getLength, getPieces } from "./ClipStrip.js";
+import { mouseMatches } from "./MouseBindings.js";
 import { getElement } from "./Page.js";
 import { isTranscript } from "./Transcripts.js";
 
@@ -12,19 +13,36 @@ export class Dropping {
 		const lanes = getElement("lanesWindow");
 		window.addEventListener("dragover", (e) => {
 			const hasFiles = e.dataTransfer.types.includes("Files");
-			if (!hasFiles && this.studio.files.dragged.length === 0) return;
+			const { dragged } = this.studio.mixing.panel;
+			if (!hasFiles && !dragged && this.studio.files.dragged.length === 0) return;
+			const isOnTimeline = lanes.contains(e.target) && !this.studio.tabs.isFile;
+			if (dragged) {
+				e.preventDefault();
+				e.dataTransfer.dropEffect = isOnTimeline ? "copy" : "none";
+				this.setPreview(isOnTimeline ? [{ ...this.getPlace(e), duration: getLength(getPieces(this.library, dragged.option.runs)) }] : []);
+				return;
+			}
 			if (!e.defaultPrevented) e.dataTransfer.dropEffect = "copy"; // The Files panel has already chosen when reordering
 			e.preventDefault();
 			// The length of a file isn't known until it's imported
 			const durations = hasFiles ? [2 * this.view.zoom] : this.studio.files.dragged.map(({ file }) => this.library.getSource(file).duration || 2 * this.view.zoom);
 			const place = this.getPlace(e);
-			this.setPreview(lanes.contains(e.target) && !this.studio.tabs.isFile ? durations.map((duration, i) => ({ row: place.row + i, start: place.start, duration: duration })) : []);
+			this.setPreview(isOnTimeline ? durations.map((duration, i) => ({ row: place.row + i, start: place.start, duration: duration })) : []);
 		});
 		window.addEventListener("dragleave", (e) => {
 			if (!e.relatedTarget) this.setPreview([]);
 		});
 		window.addEventListener("drop", async (e) => {
 			const files = [...e.dataTransfer.files];
+			const { dragged } = this.studio.mixing.panel;
+			if (dragged) {
+				e.preventDefault();
+				this.setPreview([]);
+				if (!lanes.contains(e.target) || this.studio.tabs.isFile) return;
+				const { row, start } = this.getPlace(e);
+				this.studio.mixing.placeAlternative(dragged.target, dragged.option, row, start);
+				return;
+			}
 			if (files.length === 0 && this.studio.files.dragged.length === 0) return;
 			e.preventDefault();
 			this.setPreview([]);

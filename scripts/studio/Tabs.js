@@ -7,7 +7,7 @@ import { createState, isUnsaved, Project } from "./Project.js";
 import { ProjectTabs } from "./ProjectTabs.js";
 import { createFileTab, createNewProject, createTab, DEFAULT_NAME } from "./Tab.js";
 
-const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "selectTool", "slipTool", "rippleTool"]; // Disabled for recordings
+const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "selectTool", "slipTool", "rippleTool", "driftTool"]; // Disabled for recordings
 
 export class Tabs {
 	constructor(studio, first) {
@@ -93,6 +93,7 @@ export class Tabs {
 		this.view.isSingle = this.isFile;
 		this.engine.metronome = this.isFile ? null : this.studio.metronome;
 		this.studio.trackList.show();
+		this.studio.pianoRoll.layOut();
 		this.studio.playback.cursor = tab.cursor;
 		this.view.setState(tab.view);
 		this.studio.setArea("clips"); // Otherwise pressing Delete could delete a track nobody clicked
@@ -109,6 +110,7 @@ export class Tabs {
 		if (isTyping(document.activeElement)) document.activeElement.blur();
 		this.input.cancel();
 		this.studio.headers.cancel();
+		this.studio.pianoRoll.editing.cancel();
 		this.studio.files.list.cancel();
 		this.project.commit();
 	}

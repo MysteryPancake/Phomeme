@@ -61,7 +61,7 @@ export class PresetWindow {
 	}
 
 	async show() {
-		this.message.textContent = "";
+		this.message.textContent = this.isChecking ? "Checking..." : "";
 		this.link.value = "";
 		this.updateLink();
 		this.picked.clear();
@@ -89,6 +89,7 @@ export class PresetWindow {
 	}
 
 	updateLink() {
+		this.message.classList.toggle("busy", this.isChecking);
 		this.linkButton.disabled = this.isChecking || this.link.value.trim() === "";
 	}
 
@@ -216,6 +217,7 @@ export class PresetWindow {
 		const isOpen = this.opened.has(url);
 		const detail = !index ? "Loading..." : typeof index === "string" ? "Unavailable" : `${recordings.length} recording${recordings.length === 1 ? "" : "s"}`;
 		const { row, box } = this.buildRow(url, name, detail, (isTicked) => this.pickAll(url, isTicked));
+		row.querySelector(".detail").classList.toggle("busy", !index);
 		box.checked = recordings.length > 0 && picked.size === recordings.length;
 		box.indeterminate = picked.size > 0 && !box.checked;
 		box.disabled = recordings.length === 0;

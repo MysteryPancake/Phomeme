@@ -70,3 +70,36 @@ export function fillSlider(slider) {
 	slider.style.setProperty("--to", `${ends[1]}%`);
 	slider.parentElement.classList.toggle("changed", slider.value !== slider.defaultValue);
 }
+
+// For the line above something which shares its height with what's above it. Escape puts it back, and double clicking resets it.
+// Shares are fractions of the total, and heights are in pixels
+export function addSplitDragging(edge, { getHeight, getTotal, getShare, change, save, reset }) {
+	let drag = null;
+	edge.addEventListener("pointerdown", (e) => {
+		if (e.button !== 0) return;
+		edge.setPointerCapture(e.pointerId);
+		drag = { y: e.clientY, height: getHeight(), before: getShare() };
+	});
+	edge.addEventListener("pointermove", (e) => {
+		if (drag) change((drag.height + drag.y - e.clientY) / getTotal());
+	});
+	edge.addEventListener("pointerup", () => {
+		if (drag) save();
+		drag = null;
+	});
+	const cancel = () => {
+		if (drag) change(drag.before);
+		drag = null;
+	};
+	edge.addEventListener("pointercancel", cancel);
+	window.addEventListener("keydown", (e) => {
+		if (!drag || e.key !== "Escape") return;
+		e.preventDefault();
+		e.stopPropagation();
+		cancel();
+	}, true);
+	edge.addEventListener("dblclick", () => {
+		reset();
+		save();
+	});
+}

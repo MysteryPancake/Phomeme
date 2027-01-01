@@ -1,7 +1,7 @@
 // The window for typing a sentence, which Tab opens. Enter adds it at the playhead. It lists different ways to say it, and is also where
 // the text or the pack of an existing sentence is changed, or of any clip with a transcript. The result plays while it's typed if Preview is on
 
-import { AlternativeList, LISTEN_DELAY } from "./AlternativeList.js";
+import { AlternativeList, getSoundKey, LISTEN_DELAY } from "./AlternativeList.js";
 import { addCloseButton, getElement } from "./Page.js";
 import { describeGuesses } from "./Sentences.js";
 
@@ -21,7 +21,8 @@ export class SentenceWindow {
 			onChoose: (index) => {
 				this.choose(index);
 				this.finish();
-			}
+			},
+			getColor: () => mixing.getNewColor()
 		});
 		this.message = this.dialog.querySelector(".message");
 		this.button = this.dialog.querySelector("[type=submit]");
@@ -105,8 +106,11 @@ export class SentenceWindow {
 		this.dialog.showModal();
 		this.input.focus();
 		this.input.select();
-		if (!(await this.mixing.prepare())) this.message.textContent = "The dictionary couldn't be loaded";
-		else if (!selected || this.isChanged) this.search();
+		if (!this.mixing.data) this.showMessage("Loading the dictionary...", true);
+		const isLoaded = await this.mixing.prepare();
+		this.showMessage(isLoaded ? "" : "The dictionary couldn't be loaded");
+		if (!isLoaded) return;
+		if (!selected || this.isChanged) this.search();
 	}
 
 	get isChanged() {
@@ -150,10 +154,15 @@ export class SentenceWindow {
 	showOptions(options, message) {
 		this.options = options;
 		this.searched = "";
-		this.message.textContent = message;
+		this.showMessage(message);
 		this.list.show(options);
 		this.choose(0);
 		this.showButton();
+	}
+
+	showMessage(message, isBusy = false) {
+		this.message.textContent = message;
+		this.message.classList.toggle("busy", isBusy);
 	}
 
 	choose(index) {
@@ -172,20 +181,16 @@ export class SentenceWindow {
 	play(runs, delay) {
 		clearTimeout(this.listenTimer);
 		this.listenTimer = setTimeout(() => {
-			this.heard = this.mixing.canListen ? this.describe(runs) : "";
+			this.heard = this.mixing.canListen ? getSoundKey(runs) : "";
 			this.mixing.listen(runs);
 		}, delay);
-	}
-
-	describe(runs) {
-		return JSON.stringify(runs.map((run) => [run[0].recording.id, run[0].start, run[run.length - 1].end]));
 	}
 
 	// For what's been typed. Adding a space or half of a word doesn't change anything, so what's playing carries on
 	playResult(runs) {
 		this.result = runs;
 		if (runs.length === 0 || !this.previews.checked) this.stop();
-		else if (this.describe(runs) !== this.heard) this.play(runs, PLAY_DELAY);
+		else if (getSoundKey(runs) !== this.heard) this.play(runs, PLAY_DELAY);
 	}
 
 	stop() {

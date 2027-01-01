@@ -13,13 +13,15 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 - Reversing clips, from the Clip panel, the menus or with Shift+R
 - Changing the pitch, length and formants of clips separately, from the Clip panel. Shift+dragging the edge of a clip stretches it, see "Pitch and stretching"
 - A spectrogram below the waveform in single view, with a line for the pitch of the voice. Waveforms have dots on its peaks. How they're found can be changed for any part of a recording
+- A piano roll below the tracks, which shows the notes of every selected track, with the others as ghosts. Dragging notes up or down changes their pitch, the pitch drift tool makes them flatter or wilder, and they can be split and joined, see "Piano roll"
 - Selecting a range of time on one or more tracks, to cut, copy, delete or loop it. The whole project can loop too
 - Selecting the gap between two clips, and closing it
 - Ripple versions of delete, cut, paste, duplicate and trim, which move later clips to fill the space or make room
 - A level meter on each track, and one for everything together. The main one shows everything being played, including the metronome. While recording, the track being recorded on shows the microphone
 - Holding Ctrl for fine changes to any knob or number
+- Changing several clips, words or fades which are different by the same amount, see "Changing several things at once"
 - Renaming words and phonemes in single view, and files, recordings, folders, sessions and tracks
-- Reordering, renaming and resizing tracks. Dragging one below the last adds more tracks above it. Volume, panning, mute and solo
+- Reordering, renaming and resizing tracks, one at a time or all together. Dragging one below the last adds more tracks above it. Volume, panning, mute and solo
 - Selecting, dragging, reordering and deleting several files at once
 - Choosing the columns of the Files panel by right clicking them, sorting by clicking one, and resizing them by dragging their edges
 - Right click menus for clips, tracks, files, the ruler, the overview and panel tabs
@@ -57,6 +59,8 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Mixing.js` | Gives sentences the recordings in Files to choose from, and decides what's done to which sentence |
 | `SentenceWindow.js` | The window for typing a sentence, which Tab opens |
 | `AlternativeList.js` | The list of ways to say something, which that window and the Sentence panel both have |
+| `ClipStrip.js` | Draws one of those ways as its clips |
+| `Snippets.js` | Cuts out the pieces of recordings which those are drawn and played from |
 | `SentencePanel.js` | The Sentence panel, which has the selected words, their settings and the alternatives |
 | `Sentences.js` | Every edit to a sentence, like `Clips.js` is for clips |
 | `GridOptions.js` | The tempo, the time signature, their menus and the snapping options |
@@ -70,7 +74,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `PresetFiles.js` | Adding files from presets, and downloading them again |
 | `MissingSearch.js` | Finding missing files |
 | `Saving.js` | Opening and saving sessions, and saving recordings |
-| `Dropping.js` | Dragging files onto the page |
+| `Dropping.js` | Dragging files and alternatives onto the page |
 | `Menus.js` | What's in every menu |
 | `MouseBindings.js` | Mouse gestures, their default keys and which keys are held |
 | `Project.js` | Holds the session being edited, undo and redo |
@@ -86,9 +90,13 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Shifter.js` | Makes the sound of clips whose pitch, length or formants were changed |
 | `Crossfades.js` | Finds where clips fade, changes the fades, and makes their sound |
 | `PlaybackSettings.js` | The quality of playback, which the browser remembers |
+| `Tunings.js`, `TuningWindow.js` | Which pitches the rows of the piano roll are at, reading Scala files, and the window which chooses one |
 | `PitchLines.js` | The pitch of recordings, for the line on the spectrogram, and the dots on waveforms |
 | `Spectrogram.js`, `SpectrogramWorker.js` | Spectrograms of recordings. The second draws them in a worker, with `scripts/audio/Spectrum.js` |
 | `SpectrogramSplit.js` | How much of single view the spectrogram takes up, and whether it's shown |
+| `Notes.js` | Divides the pitch of a recording into notes, and describes those which were changed |
+| `PianoRoll.js` | The piano roll, with its keys, size and scrolling |
+| `NoteEditing.js` | Selecting notes, moving them up or down, splitting, joining, and the pitch drift tool |
 | `PitchDetection.js` | The pitch detection settings of recordings, and their part of the Clip panel |
 | `VoiceWorker.js`, `ShiftWorker.js` | Runs the PSOLA library in a worker, for the two above. The second is the worker |
 | `Metronome.js` | The metronome and its sounds |
@@ -100,6 +108,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Mp3Worker.js` | Encodes the mix with LAME in a worker, keeping one encoder across blocks |
 | `Grid.js` | Works out the lines on the timeline, and the snap sizes |
 | `TimelineView.js` | Draws the timeline, and converts between pixels, times and tracks |
+| `ClipDrawing.js` | Draws clips. `TimelineView.js` and `ClipStrip.js` extend it |
 | `TimelineInput.js` | Mouse editing |
 | `TrackHeaders.js` | Track names and buttons, and reordering tracks |
 | `Meter.js`, `MeterWorklet.js` | The level meters. The second measures on the browser's audio thread |
@@ -120,7 +129,8 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `WavReader.js` | Reads the chunks in a WAV, and decodes Microsoft ADPCM |
 | `ExportWindow.js` | The window for exporting a preset |
 | `PresetExport.js` | Writes recordings and their index to a folder |
-| `VideoPanel.js` | Chooses the picture at the playhead, and asks for the ones coming up |
+| `VideoPanel.js` | Chooses the pictures at the playhead and arranges them, and asks for the ones coming up |
+| `VideoCell.js` | Shows the picture of one track |
 | `FrameCache.js` | Decodes pictures before they're needed and keeps them in memory |
 | `VideoReader.js` | Finds the pictures in a video with Mediabunny, for `FrameCache.js` |
 | `Video.js` | Recognises videos, and reads how long they are |
@@ -128,10 +138,11 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `HandleHistory.js` | Keeps recent session and folder handles in separate IndexedDB databases |
 | `FileFinder.js`, `MissingFiles.js` | Working out which files are the missing ones, and the window which lists them |
 | `Neighbours.js` | Shared edges of clips which touch, and joining clips |
+| `Spinners.js` | Wheels over the timeline and piano roll where something is loading |
 | `NumberEditing.js` | Text boxes for numbers, which can be dragged and scrolled |
 | `Controls.js`, `Page.js`, `Time.js` | Small shared helpers. The first decides how much Ctrl slows dragging |
 
-`Clips.js`, `ClipTiming.js`, `Sentences.js`, `Recordings.js`, `Boundaries.js`, `Labels.js`, `Project.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js`, `Transcripts.js`, `FileRows.js`, `FileColumns.js` and `Time.js` never touch the page, so they can be tested alone.
+`Clips.js`, `ClipTiming.js`, `Sentences.js`, `Recordings.js`, `Boundaries.js`, `Labels.js`, `Project.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js`, `Transcripts.js`, `FileRows.js`, `FileColumns.js`, `Notes.js` and `Time.js` never touch the page, so they can be tested alone.
 
 ### How they fit together
 `Studio.js` makes one of each part, such as `studio.files` and `studio.fileGroups`. Each part gets the `Studio`, keeps its own state, and reaches the others through it, for example `this.studio.fileGroups.apply()`. `project`, `library`, `view`, `engine` and `input` are used everywhere, so parts keep their own reference to those.
@@ -147,7 +158,7 @@ When adding something, put it in the part which owns the state it changes. `Stud
         nextId, bpm, beats, beatUnit,
         groups: [{ id, name, files: { audio, transcript, video }, duration }],
         tracks: [{ id, name, color, volume, pan, muted, solo, height }],
-        clips: [{ id, group, track, start, offset, duration, volume, pan, reversed, stretch, pitch, formants, blend, window, kind, link, sentence, parts }],
+        clips: [{ id, group, track, start, offset, duration, volume, pan, reversed, stretch, pitch, notes, noteEdges, formants, blend, window, kind, link, sentence, parts }],
         sentences: [{ id, text, sources, settings, nextPart, words }]
     }
 
@@ -157,7 +168,7 @@ When adding something, put it in the part which owns the state it changes. `Stud
 	- `engine.position` is converted to the current tempo, as playback only restarts once the tempo has been let go of. The tempo can't be changed while recording
 - `reversed` is left out unless it's true. A reversed clip plays the same part of its recording backwards, so `offset` is still the earliest time it uses, which is heard at the clip's end. Use `toRecordingTime` and `fromRecordingTime` in `Clips.js` to convert times instead of adding `offset`
 - `stretch` and `pitch` are ratios, and are left out unless they're changed. `duration` is how long the clip is on the timeline, so a stretched clip uses less or more of its recording than that. `getSourceEnd` is where that part ends
-- `height` is in pixels, and is left out until a track is resized by dragging its bottom edge. Rows can all be different, so use `getHeight`, `rowToY` and `yToRow` in `Clips.js` instead of multiplying. Short tracks hide their meter, then their volume and panning, and clips on them hide their labels
+- `height` is in pixels, and is left out until a track is resized by dragging its bottom edge. Rows can all be different, so use `getHeight`, `rowToY` and `yToRow` in `Clips.js` instead of multiplying. Ctrl and scrolling over the track list changes all of them by the same ratio with `scaleHeights`, as the author asked for it to be like the piano keys. It keeps what's under the mouse in place and is one undo, like scrolling a number. Short tracks hide their meter, then their volume and panning, and clips on them hide their labels
 - `color` is an index into `TRACK_COLORS`. The order of `tracks` is the order on screen
 - `sentence` and `parts` are only on clips which belong to a sentence, see "Sentences"
 - A group is a recording the session uses. Its `files` are IDs in the library, and it has whichever kinds are grouped. Audio and transcripts aren't part of the state, so undo doesn't copy them
@@ -168,6 +179,15 @@ Never change `project.state` directly, or undo and redrawing will miss it.
 - For dragging, call `begin()`, then `update((state) => ...)` for each movement, then `commit()` or `cancel()`. Each update starts again from how things were at `begin()`, so give it the total movement, not the difference. The whole drag is one undo
 
 Everything on screen updates through `project.onChange`. The selection, range, gap, view and playhead aren't part of the project, so they aren't saved or undone.
+
+### Changing several things at once
+Dragging, scrolling or using the arrow keys on a control changes everything selected by the same amount if they're different. Typing, resetting, ticking and choosing make them the same. `design.md` has the idea, and anything new which changes several things should follow it.
+- Edits which can do both take either a value or a function from the old value to the new one: `stretchClips`, `shiftPitch` and `shiftFormants` in `Clips.js`, `setSentenceSettings` and `setSentenceFade`, and `changeDetection`
+- Knobs are given a list with the value of each thing, and always call `apply` with a function. `start`, `turnBy` and `finish` in `MixControls.js` are used by every way of turning one
+- Number boxes are blank when the values are different. The `move` action of `addNumberEditing` can return text to show meanwhile, from `formatOffset`
+- Offsets are worked out from how things were when the drag began, so stopping at a limit doesn't lose the differences until it's let go of
+- Changing the whole of a sentence moves its own setting and any words which have their own. Pitch detection does the same for each part of the selected time
+- Dragging a fade's corner or dot changes the same end of every selected clip (`prepareFade` in `TimelineInput.js`). Pressing one which isn't selected selects it first, so it's only that one. Dragging the edge of a clip doesn't do this, as the author decided
 
 ### Timeline links
 
@@ -215,7 +235,7 @@ Clips which change their pitch or length play sound made by the PSOLA library, s
 - Clips which carry straight on from each other with the same settings are made in one piece by `findRuns`. Otherwise splitting a clip would restart its grains, which could be heard as a click
 - Exporting waits for everything it needs, and keeps it until it's done
 - Shift+dragging an edge uses `moveEdge` in `Neighbours.js`, and Shift can be pressed or let go of halfway. The ripple edit tool uses `rippleEdit`, which moves later clips too. The Clip panel uses `stretchClips`, which keeps clips which touch together
-- Waveforms show the sound which was made, from `getWaves` in `TimelineView.js`. Sounds are also made while dragging, as the author asked, like on the PSOLA test page. The worker makes one at a time and skips to the latest change, taking turns if there are several clips, so long clips follow the mouse less often. Until a sound is ready, its clip shows the last one which was finished, stretched to fit. Playback waits until the mouse is let go of. The recording is used if there wasn't one, if it was forgotten, and for any part of the clip which the last sound didn't have. `view.lastSounds` only has keys, so it never keeps sounds in memory. The overview always does, as it's too small to see the difference
+- Waveforms show the sound which was made, from `getWaves` in `ClipDrawing.js`. Sounds are also made while dragging, as the author asked, like on the PSOLA test page. The worker makes one at a time and skips to the latest change, taking turns if there are several clips, so long clips follow the mouse less often. Until a sound is ready, its clip shows the last one which was finished, stretched to fit. Playback waits until the mouse is let go of. The recording is used if there wasn't one, if it was forgotten, and for any part of the clip which the last sound didn't have. `view.lastSounds` only has keys, so it never keeps sounds in memory. The overview always does, as it's too small to see the difference
 - Listening to alternatives for a sentence plays them unchanged
 - Videos play faster or slower to match
 
@@ -248,10 +268,11 @@ Starting or stopping in the middle of a sound pops, so the start and end of ever
 - Starting, stopping or looping playback in the middle of a clip isn't softened, and neither is listening to alternatives
 
 ### Peaks, pitch lines and detection
-- Clips have a dot on each detected peak, like the PSOLA test page, and no line. The author asked for this. They only appear once there's room, see `drawPeaks` in `TimelineView.js`. Clips whose sound was changed show the peaks of their new sound, which the worker sends back with it
-- The line is only on the spectrogram in single view, where `drawPitch` uses the same scale. It's hidden when zoomed out past 0.05 seconds per pixel, as it would scribble over itself. Hiding it also means a long recording isn't searched just by opening it
+- Clips have a dot on each detected peak, like the PSOLA test page, and no line. The author asked for this. They only appear once there's room, see `drawPeaks` in `ClipDrawing.js`. Clips whose sound was changed show the peaks of their new sound, which the worker sends back with it
+- The piano roll has the line through those dots, see "Piano roll". The author wanted them to be the same thing, so anything which moves the dots has to change the line
+- The other line is on the spectrogram in single view, where `drawPitch` uses the same scale. It's the recording's own. It's hidden when zoomed out past 0.05 seconds per pixel, as it would scribble over itself. Hiding it also means a long recording isn't searched just by opening it
 - `view.showsPitch` is View > Pitch or P, which shows both. The browser remembers it
-- `view.showsWindows` is View > PSOLA windows, which draws the window around each peak as a line like a crossfade's, in both views. The author asked for it to be off by default. It works without Pitch, only appears when zoomed in, and the browser remembers it. See `drawWindows` in `TimelineView.js`
+- `view.showsWindows` is View > PSOLA windows, which draws the window around each peak as a line like a crossfade's, in both views. The author asked for it to be off by default. It works without Pitch, only appears when zoomed in, and the browser remembers it. See `drawWindows` in `ClipDrawing.js`
 - Shifted clips show the windows which made their sound. The worker sends how far each one goes along with the peaks, as `reaches`, so they show what pitch and formants do to them. They're one original period on each side, divided by the formants, but never past the next peak. So raising the formants or the pitch makes them narrower, and lowering the pitch moves them apart, with gaps once the peaks are over twice as far apart as a window reaches. Lowering the formants only widens them if the pitch is lower too. Two blended peaks can have slightly different windows, so it's the louder one's. Other clips show what they would use, which is from the peak before to the peak after. Fades move the peaks again, so each keeps the window of the closest peak it could have come from, see `moveReaches` in `Crossfades.js`. Noise and silence have windows too, but they aren't drawn
 - `library.pitchLines` only searches what's on screen, in pieces of up to 5 seconds so the sounds of clips don't wait long. Whatever was already searched grows by at least `GROWTH`, as dragging the edge of a clip or a fade shows a few more milliseconds each time, and searching those by themselves lost most of their peaks. It shares a worker with `library.shifter`, so neither searches what the other already did
 - How the pitch is found belongs to the recording, as `file.detection`. Like transcripts, it's only changed in single view, where it's in the tab's state and its undo, and `PitchDetection.js` shares it with everything else. It applies to the selected time, or all of it. "Pitch detection..." in the Clip panel opens the part which a clip uses
@@ -267,6 +288,69 @@ Starting or stopping in the middle of a sound pops, so the start and end of ever
 - Low notes are measured over 58 ms and high ones down to 7 ms, so low harmonics are smooth and "s" sounds are crisp. `Spectrum.js` blends 4 FFTs to do this, which looks nearly the same as a variable Q transform (1.3 dB apart on average) and is about 10 times faster. The author liked that look best
 - Others which were tried on Rosen: one FFT had chunky low notes and blurry high ones up close. Constant Q smeared low notes in time. A reassigned FFT made thin lines, but turned noise into squiggles. Resonators, from the Resonate algorithm, were fast up close but slow when zoomed out, as they go through every sample
 - It's only for looking at. Peaks are never found with it, see `docs/design.md`
+
+### Piano roll
+Below the tracks, as the author agreed to, instead of being a mode or a window. It shares their ruler, zoom, position and grid, so each note is right below its clip. View > Piano roll or Shift+P hides it, and the author wants it open by default. Drag the line above it to resize it, or double click that to reset. The browser remembers all of this. Recordings have a spectrogram instead.
+
+- It follows what's selected on the tracks, as the author asked. This replaced a button for showing every track:
+  - **Nothing selected** shows every note of the track which was used last
+  - **Clips on several tracks** shows all the notes of those tracks together, in their own colours, with the track used last in front and the others dimmer. Pressing a note brings its track to the front. `editable` lists these tracks, and `findNote` looks at the front one first
+  - **A range of time** shows its tracks the same way, but only the notes it covers. Every other note is a ghost, or hidden if ghosts are off. Each note is shown whole, even if only part is covered. Notes outside it can't be changed or joined to. It has to cover `LEAST_COVERED` of a note, as words end at the closest peak, so selecting one could reach slightly into the next. Clicking the tracks clears it, which shows everything again. Clicking the piano roll doesn't, as the author asked
+- Ghost notes are the notes of every other track, and those outside the selected range, as grey shapes behind the rest, without lines or words. They can't be pressed. `getLayers` lists everything to draw. One button above the track's name turns them on or off, and it's in the View and right click menus. They're on by default. Without room beside the keys, only the menus have it
+- Auto-Fit, which the author asked for, is on by default. It moves up and down and changes the height of the rows, so every note on screen fits, including ghosts if they're on. It never changes the zoom or position sideways. The button is beside Ghost notes, and it's in the View and right click menus. `updateFit` runs on each draw:
+  - It fits again when something else is on screen: after moving sideways, zooming, resizing, changing tracks, turning ghosts on or off, or finding more of the pitch. Scrolling up or down by hand stops it until then
+  - Edits only move it if a note no longer fits, or everything would move after each one. It waits for drags to finish
+  - It shows at least `FIT_SPAN` semitones, and glides there instead of jumping
+- With Auto-Fit off, it scrolls to the notes of the selected track when that changes, unless some can already be seen or one of them was pressed. Its pitch is searched before the others
+- The keys look like FL Studio's, as the author asked. They're flat boxes, as shading them looked too 3D. Each C is darker, and reaches halfway behind the black key above it like the other white keys. They fill the space below the track list, up to `WIDEST_KEYS`, with the track's name beside them. If the track list is hidden they're on top of the notes. C4 is the middle one, the same as the spectrogram, where FL Studio calls it C5
+- It has its own scrolling, as `#pianoRoll`, which is built like `#scroller` so the scrollbars are the same width. The wheel does the same as over the tracks: it zooms, Shift moves sideways and Ctrl moves up and down. Scrolling used to move up and down, with Ctrl changing the height of the rows, but the author preferred them to match. Over the piano keys, scrolling moves up and down, and Ctrl changes the height of the rows
+- `view.onDraw` draws it along with the timeline, before `pitchLines.search`, so the pitch it needs is searched too. It searches `MARGIN` past the edges of the screen, as notes at the edge of what's known can still change
+
+Notes and clips are separate. Clips are pieces of a recording, and notes are the pitch inside one. `findNotes` in `Notes.js` finds them for the whole recording, so trimming a clip only hides them, and nothing is saved until one is moved:
+- They end at silence, at the start and end of each word, and wherever the pitch settles somewhere new. That means staying within `SETTLED_RANGE` for `SETTLED_TIME`, then doing so again at least `SMALLEST_STEP` away. Steady glides never leave, so they're one note
+- Phonemes were tried instead of words, but the notes were tiny, and the author chose words. The transcript is only a starting point, so notes never change it
+- Pieces shorter than `SHORTEST_NOTE` join the note they touch
+- The pitch is the one it's at for half of its time. Counting peaks instead made glides too high, as higher pitches have more of them
+- An octave jump is a gap of two short periods, so the longer period decides if the voice carries on. Otherwise short mistakes in the pitch divided notes
+- Everything else is drawn faintly, level with the closest note, as it has no pitch
+
+Notes are shaped by how loud they are, over `LOUDNESS_WINDOW` so their outline doesn't follow every wave. That uses a square root, or quiet ones would be too thin. The pitch line is hidden past 0.015 seconds per pixel, as it hid the notes of a real voice.
+
+The pitch line is made from the dots on the waveform, in `getHeardPitch` in `ClipDrawing.js`. Both come from `getShownWaves`, and `measurePitch` works out the pitch from how far apart the peaks are. So fades bend the line, as they line up the peaks. Both clips have the same line there, even though their notes stay where they are. Until the sound of a changed clip is made, its dots are out of date, so the line is worked out from the recording and its notes instead, and keeps up while dragging.
+
+`NoteEditing.js` moves notes up and down:
+- Selected notes are a lighter colour, which the author preferred to an outline
+- Click a note or drag a box to select, with the same keys as clips to add or remove. Ctrl+A selects every note if the piano roll was used last, which is the "notes" area in `setArea`. Delete then only affects notes, never a selected clip
+- Delete and ripple delete work like they do for clips, as the author asked. `removeParts` cuts the time of the notes out of their clip, and out of anything linked to it, so trimming can bring them back. Other clips which overlap it are left alone, unless every track ripples. Sounds between selected notes which are beside each other are deleted with them, or every "s" would be left behind, but those before the first and after the last stay
+- Cut, copy and ripple cut also work on notes, as the author asked. They're copied as ordinary clips by `copyParts`, which has the same rules as deleting, so pasting them is the same as pasting clips and they can go in any session. `canCopy` decides between notes and clips
+- A dotted line shows where the user split a note, like between clips which carry on from each other. It's for splits in `noteEdges`, not the edges which were found. `findClipCuts` also finds notes which are cut because their clip was split on the tracks, if both clips still carry on. Those look the same, as the author asked, and J or double clicking the line joins the clips
+- Drag any selected note to move all of them by whole rows. The author wanted this to work like Melodyne, so notes which are slightly off a key stay that way. The key for ignoring snapping, which is Alt like in Melodyne, moves them freely. The magnet button is only for time
+- Double click a selected note to put all of them on their closest keys, or right click for "Snap to keys". The first click leaves only one selected, so `pressed` remembers what was before it. The others are still drawn as selected for `DOUBLE_CLICK_TIME`, or they'd flash, see `narrow`. Double clicks have to change every selected note, which the author noticed they didn't always:
+  - `undoShaking` puts back what moving the mouse by a few pixels during either click did. Going past `MOST_SHAKE` makes it a drag, not a double click
+  - Where two notes meet, it only joins them if there's a dotted line or fewer than two notes were selected, as nothing shows where other edges are
+  - Pressing a note brings its track to the front, and `heldTracks` keeps the tracks of the other selected notes from becoming ghosts
+- The pitch drift tool, V, is beside the other tools. Dragging down brings the pitch closer to the middle of each note, and dragging up takes it further away, by 1% for each pixel. 100% is how it was recorded, 0% is flat and `WIDEST_DRIFT` is the most. Double clicking makes the selected notes flat, or puts them back to 100% if they're all flat already, as the author asked. On the timeline it's the same as the select tool
+- Clicking nothing moves the playhead, like on the timeline, and has the same cursor, as the author asked. It snaps like clicking the front track would. It keeps the time selection, which only the timeline clears. Dragging selects with a box instead, and leaves the playhead where it is. The time selection isn't drawn on the piano roll, as the author asked, but it decides which notes are shown
+- The arrow keys move them by a row, or an octave with Shift. Right clicking has "Reset pitch of note"
+- K splits a note where the mouse is, or at the playhead if the mouse isn't over any, as the author asked. Selected notes come first there. Right clicking has it too. J joins selected notes which are beside each other. If there are none, it joins the note under the mouse, the only selected one or the one at the playhead, in that order, to the one beside it on the closest side. So J straight after K undoes the split. Double clicking the edge between two which touch also joins them, unless several notes are selected and there's no dotted line. These are the same commands as for clips. The mouse decides which they're for if it's over the piano roll or a clip, or else whichever was used last
+- Notes with noise or silence between them can be joined, as it's hard to see that they don't touch. The note then has `gaps`, and splitting it inside one takes it apart again. It can only happen once everything between them has been searched, which is when they have the same `piece`. Notes can't be shorter than `SHORTEST_NOTE`
+- If joined notes were changed differently, the longest one's pitch and drift are used for all of it, like joining clips
+- The selection is a list of times inside notes, as notes have no IDs and are found again whenever more of the pitch is known. It isn't saved or undone
+
+A clip stores what was changed as `notes`, a list of `{ start, end, shift }`, with `{ drift, center }` too if the drift was changed. The center is the pitch of the note in the recording. Times are in the recording, so trimming, stretching, reversing and splitting need nothing special, and the shift is a ratio which multiplies the Pitch knob. Joining clips keeps the part each one had. Sentences drop them if the recording changes:
+- Splits and joins are in `noteEdges`, as `{ cuts, joins }`. Joins are the edges which were taken away. `findNotes` applies both after finding its own, and times within `SAME_EDGE` are the same edge, as it can move slightly when more of the pitch is known. They don't change the sound, or the transcript
+- `createShift` turns the list into a function. It needs the pitch in the recording for the drift. `ShiftWorker.js` gives it to the PSOLA library, which passes it the pitch between each two peaks, and the pitch line uses the same one until the sound is ready, so it doesn't jump once it is
+- Notes which touch glide into each other over `GLIDE`, which is a guess nobody has compared by ear. The notes beside a moved one are stored too, with a shift of 1, as a gap in the list means there's silence and nothing to glide to
+- Only the grains near whatever changed are made again, see "Only making what changed" in `psola.md`. `ShiftWorker.js` remembers the last result of each clip for this, up to `MOST_KEPT`. Moving a note in the 259 second "Babysitter" by Rosen takes about 0.15 seconds, which was 2.2
+- The first change to a clip needs the peaks of all of it, which took several seconds for "Babysitter". So `searchAhead` finds the pitch of every clip which can be changed while the piano roll is open, once everything on screen has been searched. The first change then takes about 0.4 seconds
+
+#### Tunings
+View > Tuning... changes which pitches the rows are at, as described under "Tuning systems" in `design.md`. Each session has its own, as `tuning`, and the standard one isn't stored. Changing it can be undone, and never changes the sound or moves a note, as notes store how far they moved as a ratio. `Tunings.js` explains the format.
+- The window has the scale, the note it starts from and the frequency of A4. Scala files (`.scl`) can be imported there. They belong to the session, so they're only in the list while it uses them
+- `Rows` has the rows. A row is everything closer to its note than to the others, so uneven steps have uneven rows, and their notes aren't always in the middle. Rows have an index which goes on forever, so nothing assumes an octave or 12 steps
+- Moving notes moves each by the same number of rows, which can be different distances. They stay as far off their row as they were, compared to its size, so moving back gives the same pitch. Shift and an arrow key moves by every step of the tuning, which is an octave in most
+- 12 steps within `NAMED_RANGE` of the standard notes have the same names and keys. In others, the status bar says "Step 3 of 19", and the first step has the name of the closest standard note. If they repeat at the octave and have more than 7 steps, those closest to the white keys are white. Otherwise all of them are
+- `rowHeight` is still the height of a semitone. With smaller steps it can be made taller, and notes are drawn smaller to fit
 
 ### Exporting audio
 Choose File > Export audio... in a session. An active time selection is the default. The selection sets the start and end across all tracks. The whole session runs from zero to the last clip's end. Both follow playback volume, pan, mute and solo, without looping or the metronome.
@@ -293,7 +377,12 @@ Importing a video lists two grouped files: the video, and its sound as ordinary 
 
 - Adding a preset skips downloading its videos. The browser can play them from their link, so their status goes straight to "ready". Their length isn't known until `files.prepare` needs it, which is only if they're used without audio
 - A video in the library only has a `blob`, or a link as its `path`. The Video panel opens it only while visible and releases it when hidden. A wheel turns over the picture while it's buffering, once that has taken 0.3 seconds. Playback doesn't wait for it, as the audio engine keeps the time
-- The Video panel previews sessions and recording tabs. It is under the Clip panel by default, and Window > Video opens it if closed. The highest track with video at the playhead wins, respecting mute and solo. On the same track the last clip drawn wins
+- The Video panel previews sessions and recording tabs. It is under the Clip panel by default, and Window > Video opens it if closed. Muted tracks have no picture, and solo hides the others
+- The author asked for it to show everything at once, like a contact sheet. Each track has a cell, which is a `VideoCell` with its own canvas and video element. Where clips overlap on a track only the last one drawn is shown, as it's usually a crossfade. `getGrid` picks the number of columns which makes the pictures biggest. The author also asked for these modes, in `VIDEO_MODES`. They're chosen with buttons in the corner of the panel, which are there while the mouse is over it, by right clicking or in the View menu. The browser remembers it
+  - **Playing videos** only has the tracks with a picture at the playhead, so the grid changes as they start and stop. It's the default
+  - **Every track** keeps a cell for each track with any videos, so nothing moves. Those without a picture have the track's name
+  - **Selected track** only shows that one
+- `lookAhead` sorts the pictures of every track by how soon they're needed, or the first would use all the memory. There's a decoder for each track, up to `MOST_AT_ONCE`. Pictures are smaller when more tracks have videos. That uses how many could play instead of how many are, as changing the size decodes everything again
 - The preview follows the playhead through trims, cuts and loops, forwards or reversed. `lookAhead` lists the pictures for the next 2 seconds, or 0.5 seconds before as well when paused, and `FrameCache.js` decodes them with WebCodecs. They're drawn on a canvas. If one isn't ready the last one stays
 - Pictures are shrunk to about the size of the panel, at most 1280x720, and the ones used longest ago are forgotten past 256 MB. Hiding the panel frees everything
 - Most pictures need others since the last whole one, so `VideoReader.js` finds them in groups, and only the groups which are needed. Each decoder carries on from where it stopped if it can, so long clips aren't decoded from the start of the group every time
@@ -537,13 +626,25 @@ The Sentence panel lists other ways to say everything that's selected, together.
 - The list is made again a moment after the selection or anything in the session changes, including while a setting is dragged. It can't be clicked while it's out of date
 - Nothing is searched while the panel can't be seen. `docking.onRender` is for when it's shown again
 - Searching a big voice can take seconds, so `findAlternatives` is a generator. `mixing.findAlternatives` runs it a few milliseconds at a time, and gives up if something changes. After a second of searching, a few are enough
+- They can also be dragged to the timeline, as the author asked. This adds a separate sentence there, and leaves the original alone. Dropping one below the last track adds a track. It only has the words or phonemes which were selected, with their settings, and sounds as it did in the list, apart from the fades between its clips. `addAlternative` does this. `SentencePanel.drag` stops the list from changing until the drag ends, as the browser never says so if what's dragged was replaced
+
+Each one is drawn as the clips it's made of, here and in the window: words, waveform and phonemes, without the bar for their names. The author asked for this instead of text, and for it to look exactly as it would on the timeline while only showing what's heard.
+
+- `ClipStrip.js` and `TimelineView.js` both extend `ClipDrawing.js`, so changing how the timeline draws clips changes these too. Anything which only the timeline has, such as the bar for names, has a method there which does nothing until `TimelineView.js` replaces it
+- `mixing.listen` plays recordings unchanged, so there are no fades, pitch changes or volumes to draw. If it ever plays those, `ClipStrip.js` has to draw them too
+- Every one is as wide as the list, however long it is. The length and the recordings are in the tooltip
+- The colour is the track's, and the chosen one looks like a selected clip
+- An orange line follows whichever is playing, including when typing or the arrow keys play it. `mixing.playing` says where it is
+- Alternatives can be from dozens of recordings, which would take gigabytes if they all stayed decoded. `Snippets.js` decodes one, keeps the pieces and drops the rest. Only rows on screen are loaded, from the top, and they have a flat line and a spinner until then. Listening uses the same pieces
+
+More about the search:
 
 - `findAlternatives` searches again and again, and each search avoids the sounds which the ones before used. Otherwise they'd all be the same except for one small piece
 - Selections of up to three words can also use phonemes, as there are fewer choices. Similar phonemes are only listed if they're turned on or there's nothing else, so the list matches the settings
 - `getSelection` decides what's selected. Part of a whole word can be, such as one phoneme, which splits the word into phonemes once an alternative is used
 
 ### On the timeline
-- Clips are titled with what they say instead of their file's name, cut off with dots if it's too long. `getTitle` in `TimelineView.js` is for those which were never changed, and the one in `Sentences.js` is for the rest. Clips with no words still show the name
+- Clips are titled with what they say instead of their file's name, cut off with dots if it's too long. `getTitle` in `ClipDrawing.js` is for those which were never changed, and the one in `Sentences.js` is for the rest. Clips with no words still show the name
 - A sentence with several clips has one bar along the top of them all. Pressing it selects every clip, so dragging it moves them all. Labels still drag one clip
 - Double clicking a title changes the text. It opens the recording if there are no words. "Open recording" in the right click menu always does
 - The Sentence panel changes the words which are at least half inside the range. The author doesn't want a list of words there, but asked for a text box at the top with the selected words, which can be edited to replace them. It uses `changeText`, like the window, and plays the result while typing. Leaving it empty changes nothing
@@ -580,7 +681,7 @@ Recording starts at the playhead on the selected track, or on the blank row whic
 - Browsers only allow recording on `https` pages and `localhost`
 
 ## Selecting
-`studio.area` is whatever was last clicked: `"files"`, `"tracks"` or `"clips"`. It decides what Delete and Ctrl+A affect. After a track is deleted it goes back to clips, so pressing Delete twice can't remove two tracks.
+`studio.area` is whatever was last clicked: `"files"`, `"tracks"`, `"clips"` or `"notes"`. It decides what Delete and Ctrl+A affect. After a track is deleted it goes back to clips, so pressing Delete twice can't remove two tracks.
 
 Nothing has a delete button beside it, because those are too easy to click by accident. Use Delete or the right click menu.
 
@@ -592,7 +693,7 @@ A bracket, `[` or `]`, marks each edge which is being moved, or would be from wh
 Clips which touch on the same track share their edge. The author wanted to swap between trimming, changing neighbours and joining without tools, as they dislike joining and splitting all the time in Melodyne. The edits are in `Neighbours.js`.
 - Dragging a shared edge trims both clips, so the outer ends stay still. Shift (`stretchClip`) stretches both. Ctrl (`moveAlone`) only changes the clip which was pressed, which is how to overlap clips that touch. They can be pressed or let go of halfway. Single view uses the same keys for words
 - If the second clip carries straight on in the recording, even with different settings, the line between them is dotted. `carriesOn` works it out, so nothing is saved: moving a clip away separates it, and putting it back brings the dots back. Each piece still moves by its own name
-- J joins the clips on both sides of a dotted line under the mouse, or every selected clip which carries on from another. Double clicking a dotted line also does it. `mergeClips` keeps both ends where they are. One clip can only have one stretch, so different ones are evened out, and everything else comes from the longest clip
+- J joins the clips on both sides of a dotted line under the mouse, every selected clip which carries on from another, or those which meet at the playhead. Double clicking a dotted line also does it. `mergeClips` keeps both ends where they are. One clip can only have one stretch, so different ones are evened out, and everything else comes from the longest clip
 - Shift+dragging the line beside a word inside a clip (`findJunction`) splits out what's on both sides, up to the next word boundaries, and stretches them against each other. It only splits once it's dragged, and it's one undo. Shift+dragging the middle of a word still splits it out. Inside the selected time, only its ends do this
 - Clips which carry on from each other with different stretches always stretch when their edge is dragged, see `mustStretch`. Trimming them would repeat or skip some of the recording
 - If the clip beside has no more recording to reveal, it stays still and only the pressed one is trimmed. Otherwise a clip beside a whole recording could never be made shorter
@@ -650,6 +751,8 @@ Everything which opens should work without the mouse, as the author asked. Enter
 - Panels which aren't modal handle both keys themselves. In the tempo tapper, Enter applies the tempo and any other key taps
 
 ### Greying things out
+K splits the clip under the mouse, as the author asked, along with everything else selected if that clip is. It snaps like the playhead does. If the mouse isn't over a clip, or something is being dragged, it splits at the playhead: the selected clips, or all of them if none are. `splitPlace` in `ClipEditing.js` decides, and right clicking has "Split here".
+
 Anything which would do nothing should be greyed out. `canSplit`, `canTrim` and `canRippleCutRange` in `Clips.js` decide for edits which depend on the playhead or range. Main buttons lose their orange when disabled
 
 ### Tools
@@ -669,7 +772,7 @@ Normal edits never move other clips. The ripple versions have their own commands
 - `rippleEdit` is for the ripple edit tool. Unlike `trimStart`, it can reveal the start of a clip which is already at 0:00
 - `insertTime` makes room for pasting and duplicating. A clip in the way is split, and its second half moves
 - Ripple trimming the start moves the playhead back to where the clip begins, so it stays on the same sound
-- Ripple delete does nothing if files or tracks were clicked last
+- Ripple delete does nothing if files or tracks were clicked last. For notes, see "Piano roll"
 
 ## Commands and shortcuts
 Preferences opens on Audio and keeps the last selected tab while the page is open. Keyboard shortcuts and Mouse shortcuts each have their own scroll position and reset button. Use the left and right arrows on the tabs to switch. The Mouse controls reference expands below the mouse bindings.
@@ -688,15 +791,17 @@ Preferences shows held modifiers while waiting for a shortcut. Release Shift, Ct
 
 Under Mouse shortcuts, click the keys beside a gesture and press the replacement keys. The gesture stays fixed. For example, assign Ctrl+K to splitting out a word and hold both keys as you start dragging it. Right click to remove or reset bindings, or to choose which timeline action uses the wheel alone. That's also the No keys button, which is only there while waiting for keys. The mouse instructions in this document describe the defaults.
 
-Scrolling zooms, Shift and scrolling moves sideways, and Ctrl and scrolling moves through the tracks. The author tried it with Ctrl for zooming, and preferred this. Scrolling over the track list without keys always moves through the tracks, except that knobs and numbers there use the wheel themselves. `turnWheel` in `TimelineInput.js` does this. It leaves plain vertical scrolling to the browser, which is smoother, and does everything else itself, or Ctrl would zoom the whole page. Single view has no tracks to move through, so Ctrl moves sideways there. Trackpads can always move sideways without any keys, and pinching always zooms. Browsers say Ctrl is held while pinching, so `isCtrlHeld` remembers if it really is.
+Scrolling zooms, Shift and scrolling moves sideways, and Ctrl and scrolling moves through the tracks. The piano roll is the same. The author tried it with Ctrl for zooming, and preferred this. Scrolling over the track list without keys always moves through the tracks, except that knobs and numbers there use the wheel themselves. Ctrl there changes the height of the tracks. `turnWheel` in `TimelineInput.js` does this. It leaves plain vertical scrolling to the browser, which is smoother, and does everything else itself, or Ctrl would zoom the whole page. Single view has no tracks to move through, so Ctrl moves sideways there. Trackpads can always move sideways without any keys, and pinching always zooms. Browsers say Ctrl is held while pinching, so `isCtrlHeld` remembers if it really is.
 
 Mouse shortcuts share the keyboard shortcut storage and reset controls. Actions compete for keys within the same context, such as scrolling the timeline. The same keys can be used for other gestures and for keyboard commands. When a command shares its keys with a mouse action, tapping the keys runs the command on release. Using the mouse while holding them cancels the pending command.
 
 Clicking a button, slider or tick box never leaves it focused, or it would take keys such as Space from the shortcuts. `releaseFocusAfterMouse` in `Controls.js` does this for the whole page, so new controls don't need anything. Those reached with Tab keep the focus until the mouse is used, or Escape or Space is pressed. Enter presses them. Space never does unless the user removes its shortcut, so it always plays or stops. Text boxes, the file list, menus and windows keep it as usual.
 
 ## Panels
-To add a panel, put its element in `#parked` in `index.html`, then list it where `Studio.js` creates `Docking`. Its side is where it opens after being closed. Add it to `DEFAULT_LAYOUT` if it should be open at first. If the default changes, use "Reset layout" in a panel tab's right click menu to see it. The Window menu lists it automatically.
+To add a panel, put its element in `#parked` in `index.html`, then list it where `Studio.js` creates `Docking`. Add it to `DEFAULT_LAYOUT` if it should be open at first, which is also where it goes when it's opened again. Its side is where it opens if nothing it's beside there is open. If the default changes, use "Reset layout" in a panel tab's right click menu to see it. The Window menu lists it automatically.
 
+- A tick in the Window menu means the panel is open somewhere, even behind another tab, and unticking it removes it completely. The author asked for this, as it seemed to choose which tab was in front before
+- `findUsualPlace` decides where a panel opens: a tab beside those it shares a group with in the default layout, or above or below its neighbours there. So Sentence goes next to Clip, and Video goes below them, wherever those were moved to
 - Closed panels, and those behind another tab, are moved back to `#parked`. Their elements always exist, so other code can use them without checking
 - The timeline is the main panel. It can be moved but not closed, and takes the leftover space when the window is resized
 
@@ -716,6 +821,16 @@ The view can scroll past the end, like in FL Studio, Premiere Pro and Ableton, a
 - Single view still stops at the end, as recordings have nothing after it
 
 One canvas covers the visible part of the timeline, and only the clips in view are drawn. The playhead is a separate element, so playing only redraws clips when the view scrolls. That's every frame if the playhead is centred. With 2,005 clips on 12 tracks in Chromium on the author's computer, JavaScript took 2.6 ms to draw everything and 5.6 ms per movement while dragging every clip.
+
+### Spinners
+Anything which makes the user wait for an unknown time has a small turning wheel, as the author asked. Anything with a percentage, a count or a bar doesn't need one.
+
+- The style sheet hides each one for its first 0.3 seconds, so quick things don't flicker. Nothing else has to wait or use a timer
+- For text which says what's being waited for, add the `busy` class and the wheel goes after it. `studio.setStatus(text, false, true)` does this for the status bar, until the next status replaces it. So every wait has to end with another status, even if it fails or is cancelled
+- `Spinners.js` is for canvases. The wheels are elements on top, so the canvas isn't drawn again to turn them. Pass `show` everything that's waiting on each draw. Those with the same key as before carry on turning
+- Clips have one on their name while their sound is being made or the peaks for their fades are being found, and in the middle while their recording is decoded. Sentences share one. `TimelineView.isWaiting` decides
+- The corner of the timeline and piano roll has one while the pitch or spectrogram on screen is being found. Searching ahead for clips off screen doesn't count, as that can take minutes
+- A wheel can't appear while the page is frozen, so slow work on the page itself has to be split up or moved to a worker instead
 
 ## Playback
 A clip with no volume changes plays the original samples exactly, and splitting it can't be heard. This only holds because `scheduleClips` rounds to whole samples, and ends each clip a quarter of a sample early: without that, rounding errors occasionally made a clip one sample too long, which doubled up with the next clip. The checks cover this.

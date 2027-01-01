@@ -12,6 +12,7 @@ import { planGrains, SHORTEST_PERIOD } from "./Grains.js";
 import { createInterpolator } from "../audio/Resample.js";
 import { VoiceAudio } from "./VoiceAudio.js";
 
+const SAME = 1e-6; // Samples, for rounding errors
 const TUKEY_FADE = 0.5; // How much of each side fades. 1 is the same as hann, and lower is steeper
 
 // Each maps 0 (edge) to 1 (peak), and adds up to 1 with its own mirror image
@@ -31,7 +32,7 @@ export const windows = {
 export const windowNames = Object.keys(windows);
 
 export const renderDefaults = {
-	pitch: 1, // Ratio, or a function which returns one for a position in the source
+	pitch: 1, // Ratio, or a function which returns one for a position in the source. It also gets the pitch there, in periods per sample
 	stretch: 1, // Ratio of the new length to the old length
 	formants: 1, // Ratio
 	window: "hann",
@@ -109,17 +110,18 @@ function canDrift(grain, part) {
 	return grain.kind === Kind.VOICED && (part.left * grain.speed <= part.before - 1e-3 || part.right * grain.speed <= part.after - 1e-3);
 }
 
-// The levels are a Map which remembers the original level around each peak, as neighbouring grains share them
-function addPart(result, samples, interpolator, grain, part, shape, levels) {
+// The levels are a Map which remembers the original level around each peak, as neighbouring grains share them.
+// Only samples from "low" up to "high" are changed
+function addPart(result, samples, interpolator, grain, part, shape, levels, low, high) {
 	const direction = grain.reversed ? -grain.speed : grain.speed;
 	// Leave out the left edge, as the grain which ends there already covers it
 	const first = Math.floor(grain.output - part.left) + 1;
 	const last = Math.floor(grain.output + part.right);
 	const isDrifting = canDrift(grain, part);
 	// Drift is measured over the whole window, even if some of it is outside the result
-	const from = isDrifting ? first : Math.max(0, first);
-	const to = isDrifting ? last : Math.min(result.length - 1, last);
-	if (to < from) return;
+	const from = isDrifting ? first : Math.max(low, first);
+	const to = isDrifting ? last : Math.min(high - 1, last);
+	if (to < from || first >= high || last < low) return;
 	const volumes = new Float64Array(to - from + 1);
 	const values = new Float64Array(to - from + 1);
 	let total = 0;
@@ -144,39 +146,109 @@ function addPart(result, samples, interpolator, grain, part, shape, levels) {
 		if (!levels.has(key)) levels.set(key, findLevel(samples, part.source, part.before, part.after, shape));
 		drift = total / weights - levels.get(key);
 	}
-	for (let i = Math.max(0, from); i <= Math.min(result.length - 1, to); i++) {
+	for (let i = Math.max(low, from); i <= Math.min(high - 1, to); i++) {
 		result[i] += part.amount * volumes[i - from] * (values[i - from] - drift);
 	}
 }
 
+function isClose(a, b) {
+	return a === b || Math.abs(a - b) < SAME;
+}
+
+function soundsSame(a, b) {
+	return a.kind === b.kind && a.speed === b.speed && a.reversed === b.reversed && Boolean(a.powerLeft) === Boolean(b.powerLeft) && Boolean(a.powerRight) === Boolean(b.powerRight) &&
+		a.parts.length === b.parts.length && a.parts.every((part, i) => ["source", "before", "after", "left", "right", "amount"].every((name) => isClose(part[name], b.parts[i][name])));
+}
+
+// Where two lists of measured grains sound different, as a list of { low, high } in samples. They're sorted and never touch
+function findChanges(before, after, length) {
+	const changes = [];
+	const add = ({ output, parts }) => {
+		const low = Math.max(0, Math.floor(output - Math.max(...parts.map(({ left }) => left))));
+		const high = Math.min(length, Math.floor(output + Math.max(...parts.map(({ right }) => right))) + 1);
+		if (high > low) changes.push({ low: low, high: high });
+	};
+	for (let i = 0, j = 0; i < before.length || j < after.length;) {
+		const [a, b] = [before[i], after[j]];
+		if (a && b && isClose(a.output, b.output)) {
+			if (!soundsSame(a, b)) [a, b].forEach(add);
+			i++;
+			j++;
+		} else if (!b || (a && a.output < b.output)) {
+			add(a);
+			i++;
+		} else {
+			add(b);
+			j++;
+		}
+	}
+	const joined = [];
+	for (const change of changes.sort((a, b) => a.low - b.low)) {
+		const last = joined[joined.length - 1];
+		if (last && change.low <= last.high) last.high = Math.max(last.high, change.high);
+		else joined.push(change);
+	}
+	return joined;
+}
+
+function findFastest(grains) {
+	return grains.reduce((speed, grain) => Math.max(speed, grain.speed), 1);
+}
+
 // Adds grains together. Each is { kind, output, reversed, parts }, see Grains.js. This measures how far they reach too.
-export function renderGrains(source, grains, length, { formants = 1, window, interpolation }) {
+// The last result can be given as "before", which is { channels, grains } with the same length and settings. Whatever sounds the same is copied from it
+export function renderGrains(source, grains, length, { formants = 1, window, interpolation }, before = null) {
 	measureGrains(grains, formants);
 	const shape = windows[window];
 	const normal = createInterpolator(interpolation);
-	const fastest = grains.reduce((speed, grain) => Math.max(speed, grain.speed), 1); // It can be limited, see measureGrains
+	const fastest = findFastest(grains); // It can be limited, see measureGrains
 	const shifted = fastest > 1 ? createInterpolator(interpolation, fastest) : normal;
-	return source.map(function(samples) {
-		const result = new Float32Array(length);
-		const levels = new Map();
-		for (const grain of grains) {
-			for (const part of grain.parts) {
-				addPart(result, samples, grain.kind === Kind.VOICED ? shifted : normal, grain, part, shape, levels);
-			}
+	const canCopy = before && before.channels[0].length === length && findFastest(before.grains) === fastest;
+	const changes = canCopy ? findChanges(before.grains, grains, length) : [{ low: 0, high: length }];
+	// Which grains reach each change, in the same order so rounding is the same too
+	const needed = changes.map(() => []);
+	for (const grain of grains) {
+		const from = grain.output - Math.max(...grain.parts.map(({ left }) => left));
+		const to = grain.output + Math.max(...grain.parts.map(({ right }) => right));
+		let [low, high] = [0, changes.length]; // The first change which ends after this starts
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if (changes[middle].high <= from) low = middle + 1;
+			else high = middle;
 		}
+		for (let i = low; i < changes.length && changes[i].low <= to; i++) needed[i].push(grain);
+	}
+	return source.map(function(samples, channel) {
+		const result = canCopy ? before.channels[channel].slice() : new Float32Array(length);
+		const levels = new Map();
+		changes.forEach(({ low, high }, i) => {
+			if (canCopy) result.fill(0, low, high);
+			for (const grain of needed[i]) {
+				for (const part of grain.parts) {
+					addPart(result, samples, grain.kind === Kind.VOICED ? shifted : normal, grain, part, shape, levels, low, high);
+				}
+			}
+		});
 		return result;
 	});
 }
 
-// Makes the new audio from marks which were already found. The settings are in renderDefaults
-export function renderMarks(source, marks, settings) {
+// Makes the new audio from marks which were already found. The settings are in renderDefaults.
+// If only the pitch changed since the last result, giving that as "before" is much faster, see renderGrains
+export function renderMarks(source, marks, settings, before = null) {
 	const options = Object.assign({}, renderDefaults, settings);
 	const total = source[0].length;
 	const start = Math.max(0, Math.round(options.start));
 	const end = Math.min(total, Math.round(options.end === undefined ? total : options.end));
 	if (end <= start) return { channels: source.map(() => new Float32Array(0)), grains: [] };
 	const grains = planGrains(marks, start, end, options);
-	const channels = renderGrains(source, grains, Math.round((end - start) * options.stretch), options);
+	if (!before && options.stretch === 1 && options.formants === 1 && options.pitch !== 1) {
+		// Without any changes the grains add up to the original, so whatever keeps its pitch can be copied from that
+		const original = planGrains(marks, start, end, { ...options, pitch: 1 });
+		measureGrains(original, 1);
+		before = { channels: source.map((samples) => samples.subarray(start, end)), grains: original };
+	}
+	const channels = renderGrains(source, grains, Math.round((end - start) * options.stretch), options, before);
 	return { channels: channels, grains: grains };
 }
 

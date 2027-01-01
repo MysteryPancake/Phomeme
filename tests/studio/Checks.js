@@ -4,16 +4,20 @@ import { getBoundaries, snapSlip } from "../../scripts/studio/Boundaries.js";
 import { setSoundOption, shiftFormants, fromRecordingTime, getSourceEnd, shiftPitch, stretchClips, stretchEdge } from "../../scripts/studio/Clips.js";
 import { findRuns, Shifter } from "../../scripts/studio/Shifter.js";
 import { areSameDetection, changeDetection, isDetection, PitchDetection } from "../../scripts/studio/PitchDetection.js";
-import { Crossfades, findEdges, findFades, getClipSound, getGains, getNaturalMiddle, moveFade, resetFade, setFadeMiddle } from "../../scripts/studio/Crossfades.js";
+import { Crossfades, findEdges, findFades, getClipSound, getCorners, getGains, getNaturalMiddle, moveFade, moveFadeMiddles, moveFades, resetFade, setFadeMiddle } from "../../scripts/studio/Crossfades.js";
 import { PlaybackSettings } from "../../scripts/studio/PlaybackSettings.js";
 import { drawSpectrum, Fourier, getScaleLines, LOWEST, HIGHEST, toFrequency, toHeight } from "../../scripts/audio/Spectrum.js";
 import { getMoments } from "../../scripts/studio/Spectrogram.js";
+import { NoteEditing } from "../../scripts/studio/NoteEditing.js";
+import { applyChanges, areEdges, changeEdges, createShift, findNotes, findUnpitched, planChanges, toFrequency as toNoteFrequency, toNumber } from "../../scripts/studio/Notes.js";
+import { PianoRoll } from "../../scripts/studio/PianoRoll.js";
+import { getNoteName, isBlackKey, isSameScale, isTuning, parseScala, Rows, simplify, STANDARD, TUNINGS } from "../../scripts/studio/Tunings.js";
 import { findReach, PitchLines } from "../../scripts/studio/PitchLines.js";
 import { VoiceWorker } from "../../scripts/studio/VoiceWorker.js";
 import { detectionDefaults } from "../../scripts/psola/Detection.js";
 import { formatPitch, formatStretch, parsePitch, parseStretch, ShiftControls } from "../../scripts/studio/MixControls.js";
 import { createVowel } from "../psola/Checks.js";
-import { addClip, addGroup, addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, findSnap, moveClips, moveTrack, copyClips, linkClips, LOUDEST, unlinkClips, trimLinked, removeClips, detachRange, pasteClips, pasteOnRow, placeSources, removeGroup, reverseClips, setTempo, rippleCutRange, rippleEdit, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, slipClips, splitClips, trimEnd, trimStart, closeGap, cutRange, findGap, getRangeClips, rowToY, setHeight, toRecordingTime, yToRow } from "../../scripts/studio/Clips.js";
+import { addClip, addGroup, addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, findSnap, moveClips, moveTrack, copyClips, linkClips, LOUDEST, unlinkClips, trimLinked, removeClips, detachRange, pasteClips, pasteOnRow, placeSources, removeGroup, reverseClips, setTempo, rippleCutRange, rippleEdit, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, slipClips, splitClips, trimEnd, trimStart, closeGap, cutRange, findGap, getHeight, getRangeClips, getScaleLimits, rowToY, scaleHeights, setHeight, toRecordingTime, yToRow } from "../../scripts/studio/Clips.js";
 import { COMMANDS, isAvailable } from "../../scripts/studio/Commands.js";
 import { gainFromDecibels, Engine, MASTER, scheduleClips } from "../../scripts/studio/Engine.js";
 import { findSnapSize, formatBeats, getBand, getBar, getBeat, getTicks, parseSignature, parseTempo, snapToGrid, SNAPS } from "../../scripts/studio/Grid.js";
@@ -33,6 +37,7 @@ import { createSession, createState, isUnsaved, Project } from "../../scripts/st
 import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
 import { readKeys, Shortcuts } from "../../scripts/studio/Shortcuts.js";
 import { MOUSE, watchMouseKeys, mouseMatches } from "../../scripts/studio/MouseBindings.js";
+import { addNumberEditing, formatOffset } from "../../scripts/studio/NumberEditing.js";
 import { formatTime, parseTime } from "../../scripts/studio/Time.js";
 import { formatPeak, toDecibels } from "../../scripts/studio/Meter.js";
 import { createSound, getBeats, Metronome, SOUNDS } from "../../scripts/studio/Metronome.js";
@@ -41,19 +46,22 @@ import { RecordingSettings } from "../../scripts/studio/RecordingSettings.js";
 import { createTranscript, findFirstLabel, findRecording, readEmbedded, readTranscript } from "../../scripts/studio/Transcripts.js";
 import { FrameCache } from "../../scripts/studio/FrameCache.js";
 import { isVideo, readVideo } from "../../scripts/studio/Video.js";
-import { getPicture, getPictures, isBuffering, VideoPanel } from "../../scripts/studio/VideoPanel.js";
+import { isBuffering } from "../../scripts/studio/VideoCell.js";
+import { getGrid, getPicture, getPictures, getVideoTracks, VideoPanel } from "../../scripts/studio/VideoPanel.js";
 import { VideoReader } from "../../scripts/studio/VideoReader.js";
 import { TimelineInput } from "../../scripts/studio/TimelineInput.js";
 import { ClipEditing } from "../../scripts/studio/ClipEditing.js";
 import { Downloads } from "../../scripts/studio/Downloads.js";
 import { PresetFiles } from "../../scripts/studio/PresetFiles.js";
 import { createFileTab } from "../../scripts/studio/Tab.js";
+import { Docking } from "../../scripts/studio/Docking.js";
+import { Spinners } from "../../scripts/studio/Spinners.js";
 import { Tabs } from "../../scripts/studio/Tabs.js";
 import { addTap, getTappedTempo, TempoTapper } from "../../scripts/studio/TempoTapper.js";
 import { followTiming } from "../../scripts/studio/ClipTiming.js";
 import { Timing } from "../../scripts/studio/Timing.js";
 import { TimelineView } from "../../scripts/studio/TimelineView.js";
-import { carriesOn, findContinued, findJoinable, mergeClips, moveEdge, splitJunction } from "../../scripts/studio/Neighbours.js";
+import { carriesOn, findContinued, findJoinable, findJoinableAt, mergeClips, moveEdge, splitJunction } from "../../scripts/studio/Neighbours.js";
 import { createInterpolator } from "../../scripts/audio/Resample.js";
 import { planAudio, renderAudio } from "../../scripts/studio/AudioExport.js";
 import { createWav } from "../../scripts/studio/Wav.js";
@@ -141,11 +149,11 @@ function checkStretching() {
 	check("Linked clips stretch together", isClose(other.duration, 5) && isClose(other.stretch, 0.5));
 
 	const controls = new ShiftControls({}, () => {});
-	controls.show(2, 1.5, 0.5);
+	controls.show([2], [1.5], [0.5]);
 	check("Pitch shows semitones and stretch shows a percentage", controls.pitch.number.value === "+12 st" && controls.stretch.number.value === "150%" && controls.formants.number.value === "-12 st");
 	shiftPitch(state, idsOf(state.clips), 2 ** 5);
 	shiftFormants(state, idsOf(state.clips), 2 ** -5);
-	controls.show(state.clips[0].pitch, 1, state.clips[0].formants);
+	controls.show([state.clips[0].pitch], [1], [state.clips[0].formants]);
 	check("Pitch and formants stop at four octaves", controls.pitch.number.value === "+48 st" && controls.formants.number.value === "-48 st" && controls.pitch.limit(100) === 48 && controls.formants.limit(-100) === -48);
 	check("Reads typed pitches and stretches", parsePitch("-3.5 st") === -3.5 && parsePitch(formatPitch(7)) === 7 && parsePitch("up") === null && parseStretch("80%") === -20 && parseStretch(formatStretch(5)) === 5 && parseStretch("-5") === null);
 }
@@ -303,6 +311,552 @@ function checkSpectrogram() {
 	check("Only single view has a spectrogram, and it can be hidden", Object.assign(view, { isSingle: false }).spectrogramHeight === 0 && Object.assign(view, { isSingle: true, showsSpectrogram: false }).spectrogramHeight === 0);
 }
 
+// The peaks of a voice whose pitch is a function of the time, in note numbers. It's silent where that's null
+function createLine(seconds, getNumber) {
+	const line = { times: [], pitches: [] };
+	for (let time = 0; time < seconds;) {
+		const number = getNumber(time);
+		const pitch = number === null ? 100 : toNoteFrequency(number);
+		if (number !== null) {
+			line.times.push(time);
+			line.pitches.push(pitch);
+		}
+		time += 1 / pitch;
+	}
+	return line;
+}
+
+function checkPianoRoll() {
+	const find = (seconds, getNumber, boundaries) => {
+		const { times, pitches } = createLine(seconds, getNumber);
+		return findNotes(times, pitches, boundaries);
+	};
+	const describe = (notes) => notes.map(({ start, end, pitch }) => `${start.toFixed(2)}-${end.toFixed(2)} ${toNumber(pitch).toFixed(1)}`).join(", ");
+	const isNear = (a, b) => Math.abs(a - b) < 0.02;
+	const steady = find(1, () => 50);
+	check("A steady voice is one note", steady.length === 1 && isNear(toNumber(steady[0].pitch), 50) && isNear(steady[0].end, 1), describe(steady));
+	const steps = find(1, (time) => time < 0.5 ? 50 : 54);
+	check("Notes divide where the pitch settles somewhere new", steps.length === 2 && isNear(steps[0].end, 0.5) && steps[0].end === steps[1].start && isNear(toNumber(steps[1].pitch), 54), describe(steps));
+	const back = find(1.2, (time) => time < 0.4 || time >= 0.8 ? 50 : 54);
+	check("Notes divide again when it goes back", back.length === 3, describe(back));
+	const glide = find(1, (time) => time < 0.4 ? 50 : time > 0.6 ? 57 : 50 + 35 * (time - 0.4));
+	check("A glide between two notes is shared halfway", glide.length === 2 && isNear(glide[0].end, 0.5), describe(glide));
+	const slide = find(0.4, (time) => 50 + 30 * time);
+	check("A glide which never settles is one note", slide.length === 1 && Math.abs(toNumber(slide[0].pitch) - 56) < 0.6, describe(slide));
+	const vibrato = find(1, (time) => 50 + 0.45 * Math.sin(time * 2 * Math.PI * 6));
+	check("Vibrato is one note", vibrato.length === 1, describe(vibrato));
+	const wrong = find(1, (time) => time > 0.5 && time < 0.52 ? 62 : 50);
+	check("A short mistake in the pitch doesn't divide a note", wrong.length === 1 && isNear(toNumber(wrong[0].pitch), 50), describe(wrong));
+	const apart = find(1, (time) => time > 0.4 && time < 0.6 ? null : 50);
+	check("Silence divides notes", apart.length === 2 && apart[1].start - apart[0].end > 0.15, describe(apart));
+	const words = find(1, () => 50, [0, 0.3, 0.31, 0.7, 0.99, 1]);
+	check("Words divide notes, unless that would leave tiny ones", words.length === 3 && isNear(words[0].end, 0.3) && isNear(words[1].end, 0.7) && isNear(words[2].end, 1), describe(words));
+	const divide = (edges) => findNotes(...Object.values(createLine(1, (time) => time < 0.5 ? 50 : 54)), [], edges).map(({ start, end }) => `${start.toFixed(1)}-${end.toFixed(1)}`).join();
+	const cut = changeEdges(undefined, 0.3, true);
+	check("Notes can be split", divide(cut) === "0.0-0.3,0.3-0.5,0.5-1.0", divide(cut));
+	check("Splitting never leaves tiny notes", divide(changeEdges(undefined, 0.01, true)) === "0.0-0.5,0.5-1.0");
+	const joined = changeEdges(cut, 0.5, false);
+	check("Notes can be joined, even where the pitch moves", divide(joined) === "0.0-0.3,0.3-1.0", divide(joined));
+	check("Joining a split or splitting a join leaves nothing to store", changeEdges(cut, 0.305, false) === undefined && JSON.stringify(changeEdges(joined, 0.495, true)) === JSON.stringify(cut) && areEdges(joined) && !areEdges({ cuts: [], joins: [] }) && !areEdges({ cuts: [NaN], joins: [] }));
+	const [loud, high] = [createLine(0.5, () => 50), createLine(0.5, () => 54)];
+	const separate = [[...loud.times, ...high.times.map((time) => time + 0.7)], [...loud.pitches, ...high.pitches]];
+	const across = findNotes(...separate, [], changeEdges(undefined, 0.6, false));
+	check("Notes can be joined across a gap", findNotes(...separate).length === 2 && across.length === 1 && across[0].gaps.length === 1 && across[0].end > 1.1);
+	check("Splitting in the gap takes them apart", changeEdges(changeEdges(undefined, 0.6, false), 0.6, true) === undefined);
+	check("Silence has no notes", findNotes([], [], [1]).length === 0 && findUnpitched([], 0, 1).length === 0);
+	const unpitched = findUnpitched(apart, 0, 1.2);
+	check("Sounds without a pitch are beside the closest note", unpitched.length >= 3 && unpitched.every(({ start, end }) => end > start) && isNear(unpitched[unpitched.length - 1].end, 1.2), describe(unpitched));
+
+	check("Keys have the same names as the spectrogram", getNoteName(60) === "C4" && getNoteName(69) === "A4" && getScaleLines("cents", 0.05).every(({ frequency, label }) => getNoteName(Math.round(toNumber(frequency))) === label));
+	check("There are 5 black keys in each octave", Array.from({ length: 12 }, (_, i) => 60 + i).filter(isBlackKey).map(getNoteName).join() === "C#4,D#4,F#4,G#4,A#4");
+
+	// Every clip has its own pitch, and can be trimmed, stretched or reversed
+	const project = { state: { tracks: [{ id: 1 }, { id: 2 }], clips: [] } };
+	const view = Object.assign(Object.create(TimelineView.prototype), {
+		project, scroll: 0, zoom: 0.01, lanes: { clientWidth: 400 }, activeTrack: 1, blankRow: null, selection: new Set(), range: null, isRangeSelected: false, gap: null, getFiles: () => ({ audio: "a" }), isClipMissing: () => false
+	});
+	const file = {};
+	const pieces = [{ start: 0, end: 1, ...createLine(1, (time) => time < 0.5 ? 50 : 54) }];
+	const roll = Object.assign(Object.create(PianoRoll.prototype), { view, editing: { heldTracks: [] }, known: new WeakMap(), rowHeight: 16, pianoRoll: { scrollTop: 1000, clientHeight: 300 }, studio: { library: { get: () => file, pitchLines: { getLine: () => ({ pieces }) } } } });
+	const show = (clip) => {
+		project.state.clips = [{ track: 1, start: 1, offset: 0, duration: 1, ...clip }];
+		return roll.getShown().flatMap(({ notes }) => notes.map(({ from, to, pitch }) => `${Math.round(from)}-${Math.round(to)} ${toNumber(pitch).toFixed(0)}`)).join();
+	};
+	const shown = [{}, { pitch: 2 }, { duration: 2, stretch: 2 }, { reversed: true }, { offset: 0.6, duration: 0.4 }, { track: 2 }].map(show);
+	const wanted = ["100-150 50,150-200 54", "100-150 62,150-200 66", "100-200 50,200-300 54", "150-200 50,100-150 54", "90-140 54", ""];
+	// The last peak is slightly before the end
+	const isSame = (a, b) => a.split(/[-, ]/).every((value, i) => Math.abs(value - b.split(/[-, ]/)[i]) <= 2);
+	check("Notes follow their clip, and only the selected track has them", shown.every((text, i) => text.length === 0 ? wanted[i] === "" : isSame(text, wanted[i])), shown.join(" | "));
+	project.state.clips = [{ id: 1, track: 1, start: 1, offset: 0, duration: 1 }, { id: 2, track: 2, start: 1, offset: 0, duration: 1, pitch: 2 }];
+	const press = (selected, track, number) => {
+		Object.assign(view, { activeTrack: track, selection: new Set(selected) });
+		const found = roll.findNote(120, roll.toY(number));
+		return found ? found.clip.id : "none";
+	};
+	const pressed = [[], [1, 2]].map((selected) => [press(selected, 1, 50), press(selected, 1, 62), press(selected, 2, 62), press(selected, 1, 56)].join());
+	check("Notes of other tracks can only be pressed if clips on both are selected", pressed.join(" | ") === "1,none,2,none | 1,2,2,none", pressed.join(" | "));
+	project.state.clips[1].pitch = 1;
+	check("Where notes overlap, the selected track is in front", press([1, 2], 1, 50) === 1 && press([1, 2], 2, 50) === 2);
+	// What's shown for a range, or with nothing selected
+	const list = (range, showsGhosts = true) => {
+		Object.assign(view, { activeTrack: 1, selection: new Set(), range: range, isRangeSelected: range !== null });
+		Object.assign(roll, { showsGhosts });
+		const notes = roll.editable.map((track) => `${track.id}: ${roll.getShown(track).flatMap(({ notes }) => notes.map(({ from, to }) => `${Math.round(from / 10)}-${Math.round(to / 10)}`)).join()}`).join("; ");
+		return `${notes} / ${roll.ghosts.map(({ id }) => id).join()}`;
+	};
+	const unselected = [list(null), list(null, false)].join(" | ");
+	check("Ghost notes can be turned off", unselected === "1: 10-15,15-20 / 2 | 1: 10-15,15-20 / ", unselected);
+	const ranges = [{ top: 0, bottom: 1, start: 1.1, end: 1.3 }, { top: 0, bottom: 1, start: 1.4, end: 1.6 }, { top: 0, bottom: 0, start: 1.6, end: 1.7 }, { top: 0, bottom: 4, start: 3, end: 4 }].map((range) => list(range)).join(" | ");
+	check("A range shows whole notes it covers on all of its tracks, and the other tracks are ghosts", ranges === "1: 10-15; 2: 10-15 /  | 1: 10-15,15-20; 2: 10-15,15-20 /  | 1: 15-20 / 2 | 1: ; 2:  / ", ranges);
+	const slight = list({ top: 0, bottom: 0, start: 1, end: 1.505 });
+	const tiny = list({ top: 0, bottom: 0, start: 1.6, end: 1.601 });
+	check("Reaching slightly into the next note doesn't count, but tiny ranges do", slight === "1: 10-15 / 2" && tiny === "1: 15-20 / 2", `${slight} | ${tiny}`);
+	const layer = (range, showsGhosts) => {
+		list(range, showsGhosts);
+		return roll.getLayers().map(({ track, items, isGhost }) => `${isGhost ? "ghost " : ""}${track.id}: ${items.flatMap(({ notes }) => notes.map(({ from, to }) => `${Math.round(from / 10)}-${Math.round(to / 10)}`)).join()}`).join("; ");
+	};
+	const early = { top: 0, bottom: 0, start: 1.1, end: 1.3 };
+	const layered = [layer(early, true), layer(early, false), layer(null, true)].join(" | ");
+	check("Notes outside a range are ghosts, unless those are turned off", layered === "1: 10-15; ghost 1: 15-20; ghost 2: 10-15,15-20 | 1: 10-15 | 1: 10-15,15-20; ghost 2: 10-15,15-20", layered);
+	project.state.clips[0].offset = 0.3;
+	project.state.clips[0].duration = 0.5;
+	const trimmed = [list({ top: 0, bottom: 0, start: 0.8, end: 0.95 }), list({ top: 0, bottom: 0, start: 1, end: 1.1 })].join(" | ");
+	check("Ranges only count the part of a note which wasn't trimmed off", trimmed === "1:  / 2 | 1: 7-12 / 2", trimmed);
+	const all = roll.getAllNotes(project.state.tracks[0]).length;
+	list(null);
+	check("Hidden notes can't be changed", all === 1 && roll.getAllNotes(project.state.tracks[0]).length === 2, all);
+	const tiers = [{ labels: [{ label: "ball", start: 0, end: 1 }] }, { labels: [{ label: "b", start: 0, end: 0.2 }, { label: "ao", start: 0.2, end: 1 }] }];
+	const spoken = Object.assign(Object.create(PianoRoll.prototype), { view: { getFiles: () => ({ transcript: "t" }) }, studio: { library: { get: () => ({ tiers }) } } });
+	check("Notes are cut at words, not phonemes", spoken.getLabels({}) === tiers[0].labels);
+	// Auto-Fit, with a screen 400 pixels tall
+	const fitRoll = Object.assign(Object.create(PianoRoll.prototype), {
+		view: { project: { state: {}, isChanging: false }, scroll: 0, zoom: 1, width: 400, queueDraw() {} }, studio: { tabs: { current: 1 } }, editing: { drag: null },
+		rowHeight: 16, fitsNotes: true, fitted: null, fitGlide: null, pianoRoll: { scrollTop: 1000, clientHeight: 400 }, pianoRows: { style: {} }
+	});
+	Object.defineProperty(fitRoll, "editable", { value: [{ id: 1 }] });
+	const fit = (numbers, now) => {
+		fitRoll.updateFit([{ notes: numbers.map((number) => ({ pitch: 440 * Math.pow(2, (number - 69) / 12) })) }], now);
+		return [0, 400].map((y) => fitRoll.toNumber(y).toFixed(1)).join();
+	};
+	const fitted = [fit([50, 65], 0), fit([60], 0)];
+	check("Auto-Fit shows every note, even if more are found", fitted[0] === "67.5,47.5" && fitted[1] === "67.5,47.5" && fit([60], 1e5) === "66.0,54.0", fitted.join(" | "));
+	fitRoll.pianoRoll.scrollTop += 50;
+	const byHand = fit([60], 2e5);
+	check("Moving up or down by hand stays until something else is on screen", byHand !== "66.0,54.0" && fit([60], 3e5) === byHand, byHand);
+	fitRoll.view.scroll = 1;
+	fit([60], 4e5);
+	const halfway = fit([60], 4e5 + 50);
+	check("It glides back after moving sideways", halfway !== byHand && halfway !== "66.0,54.0" && fit([60], 5e5) === "66.0,54.0", halfway);
+	fitRoll.view.project.state = {};
+	const edited = fit([62], 6e5);
+	fitRoll.view.project = { state: {}, isChanging: true };
+	const dragged = fit([80], 7e5);
+	fitRoll.view.project.isChanging = false;
+	fit([80], 8e5);
+	check("Edits only move it once a note no longer fits, after dragging", edited === "66.0,54.0" && dragged === edited && fit([80], 9e5) === "86.0,74.0", `${edited} | ${dragged}`);
+	fitRoll.view.scroll = 2;
+	fit([12, 143], 10e5);
+	check("It can't make the rows too small, and nothing moves without notes", fit([12, 143], 11e5) === fit([], 12e5) && isClose(fitRoll.rowHeight, 6), fitRoll.rowHeight);
+
+	check("Heights on the piano roll convert both ways", [12, 60.5, 143].every((number) => isClose(roll.toNumber(roll.toY(number)), number)));
+	const rows = roll.getRows();
+	check("Rows have no gaps between them", rows.length > 18 && rows.every(({ y, height }, i) => i === 0 || y === rows[i - 1].y + rows[i - 1].height));
+}
+
+async function checkTunings() {
+	const standard = new Rows();
+	const numbers = Array.from({ length: 132 }, (_, i) => i + 12);
+	check("The standard tuning has a row for each semitone", numbers.every((number) => standard.getNumber(number - 60) === number && standard.find(number) === number - 60 && standard.getName(number - 60) === getNoteName(number) && standard.isBlack(number - 60) === isBlackKey(number)));
+	check("Pitches between rows belong to the closest", standard.find(60.49) === 0 && standard.find(60.51) === 1 && standard.find(59.51) === 0 && standard.describe(60.3) === "C4 +30 cents");
+	check("Every tuning in the list can be saved", TUNINGS.every((tuning) => isTuning(JSON.parse(JSON.stringify(tuning)))) && new Set(TUNINGS.map(({ name }) => name)).size === TUNINGS.length);
+	const wrong = TUNINGS.filter((tuning) => {
+		const rows = new Rows({ ...tuning, root: 7, a4: 432 });
+		return !Array.from({ length: 300 }, (_, i) => i - 150).every((index) => {
+			const [below, above] = rows.getEdges(index);
+			const middle = rows.getNumber(index);
+			const inside = [below + 1e-6, middle, above - 1e-6];
+			return inside.every((number) => rows.find(number) === index) && [-40, -1, 1, 13].every((size) => inside.every((number) => isClose(rows.move(rows.move(number, size), -size), number)) && isClose(rows.move(middle, size), rows.getNumber(index + size)));
+		});
+	}).map(({ name }) => name);
+	check("Rows meet, and moving up then down gives the same pitch in every tuning", wrong.length === 0, wrong.join());
+	const find = (name) => TUNINGS.find((tuning) => tuning.name.startsWith(name));
+	const getRatio = (tuning, step) => Math.pow(2, tuning.steps[step] / 1200);
+	check("Just and Pythagorean fifths are 3:2, and meantone thirds are 5:4", isClose(getRatio(find("Just"), 7), 1.5) && isClose(getRatio(find("Pythagorean"), 7), 1.5) && isClose(getRatio(find("Quarter-comma"), 4), 1.25));
+	check("Tunings with the usual 12 notes keep their names from any first note", ["Just", "Pythagorean", "Quarter-comma"].every((name) => {
+		const rows = new Rows({ ...find(name), root: 2 });
+		return rows.isNamed && rows.getName(0) === "D4" && rows.getName(-2) === "C4" && rows.isMarked(-2) && rows.isBlack(1);
+	}));
+	const keys = [19, 24, 31, 53].map((count) => new Rows(TUNINGS.find(({ steps }) => steps.length === count))).map((rows) => Array.from({ length: rows.count }, (_, i) => rows.isBlack(i)).filter((isBlack) => !isBlack).length);
+	check("Other octaves still have 7 white keys", keys.join() === "7,7,7,7", keys.join());
+	const bohlen = new Rows(find("Bohlen"));
+	check("Tunings don't have to repeat at the octave", isClose(bohlen.getNumber(13) - bohlen.getNumber(0), 12 * Math.log2(3)) && bohlen.describe(bohlen.getNumber(14)) === "Step 2 of 13");
+	check("A4 moves every row", isClose(new Rows({ ...STANDARD, a4: 432 }).getNumber(9), toNumber(432)));
+
+	const scala = parseScala("! test.scl\r\n!\r\nA scale\r\n 4\r\n!\r\n 3/2 fifth\r\n 203.91\r\n 5/4\r\n 2/1\r\n");
+	check("Scala files can have ratios, cents, comments and any order", scala.name === "A scale" && scala.repeat === 1200 && scala.steps.map(Math.round).join() === "0,204,386,702" && isTuning(scala));
+	check("A Scala file without a description is named after the file", parseScala("\n1\n2", "File").name === "File");
+	const fails = (text) => {
+		try {
+			parseScala(text);
+			return false;
+		} catch (error) {
+			return true;
+		}
+	};
+	check("Damaged Scala files aren't imported", ["", "Name", "Name\n2\n3/2", "Name\n1\nx", "Name\n1\n1/0", "Name\n1\n1/1", "Name\n0", "{\n\"a\": 1\n}"].every(fails));
+	check("Nothing is stored for the standard tuning", simplify({ ...STANDARD, root: 5 }) === undefined && simplify({ ...STANDARD, a4: 432 }).a4 === 432 && simplify({ ...find("Just"), root: 5 }).root === 5 && !isSameScale(STANDARD, find("Just")));
+	const library = { get: () => null };
+	const read = (tuning) => readProjectFile(createProjectFile({ ...createState(), tuning: tuning }, library)).then(({ state }) => state.tuning, () => "damaged");
+	check("Sessions keep their tuning", JSON.stringify(await read(scala)) === JSON.stringify(scala) && await read(undefined) === undefined && await read({ ...scala, steps: [0, 5, 3] }) === "damaged" && await read({ ...scala, a4: 0 }) === "damaged");
+}
+
+function checkMovingNotes() {
+	const show = (changes) => (changes || []).map(({ start, end, shift }) => `${start}-${end} ${shift}`).join();
+	const notes = [[0, 1], [1, 2], [2.5, 3], [3, 4]].map(([start, end]) => ({ start, end }));
+	const move = (changes, shifts) => applyChanges(changes, planChanges(notes, changes, new Map(shifts.map(([i, shift]) => [notes[i], { shift }]))));
+	const first = move(undefined, [[1, 2]]);
+	check("Moving a note also stores the one it touches, to glide to", show(first) === "0-1 1,1-2 2", show(first));
+	const second = move(first, [[3, 0.5]]);
+	check("Notes which were moved earlier stay moved", show(second) === "0-1 1,1-2 2,2.5-3 1,3-4 0.5", show(second));
+	check("Moving notes back leaves nothing to save", move(second, [[1, 1], [3, 1]]) === undefined && show(move(second, [[1, 1]])) === "2.5-3 1,3-4 0.5");
+	check("Notes moved together are stored as one", show(move(undefined, [[0, 2], [1, 2]])) === "0-2 2");
+	const half = applyChanges([{ start: 0, end: 2, shift: 2 }], [{ start: 0.5, end: 1, shift: 3 }]);
+	check("Changing part of a note leaves the rest", show(half) === "0-0.5 2,0.5-1 3,1-2 2", show(half));
+	const getShift = createShift(second);
+	check("Notes glide into those they touch, but not across silence", isClose(getShift(1), Math.SQRT2) && getShift(0.9) === 1 && getShift(1.1) === 2 && getShift(1.999) === 2 && getShift(2.2) === 1 && getShift(5) === 1 && getShift(-1) === 1);
+	check("The last peak of a note moves with it", getShift(2) === 2 && getShift(4) === 0.5);
+	let jump = 0;
+	for (let time = 0; time < 1.9; time += 0.001) jump = Math.max(jump, getShift(time + 0.001) / getShift(time));
+	check("The glide has no sudden jumps", jump < 1.06, jump.toFixed(3));
+
+	const flat = createShift([{ start: 0, end: 1, shift: 2, drift: 0, center: 100 }, { start: 1, end: 2, shift: 1, drift: 2, center: 200 }]);
+	check("Drift goes from flat to exaggerated, around the middle of each note", [90, 100, 130].every((pitch) => isClose(pitch * flat(0.5, pitch), 200)) && isClose(220 * flat(1.5, 220), 242) && isClose(200 * flat(1.5, 200), 200));
+
+	// Dragging them with the mouse
+	const state = createState();
+	addTrack(state);
+	const clip = addClip(state, addGroup(state, "Voice", { audio: "a" }, 1), state.tracks[0].id, 1);
+	const project = new Project();
+	project.open(state);
+	const view = Object.assign(Object.create(TimelineView.prototype), { project, scroll: 0, zoom: 0.01, lanes: { clientWidth: 400 }, activeTrack: state.tracks[0].id, blankRow: null, selection: new Set(), range: null, isRangeSelected: false, gap: null, getFiles: () => ({ audio: "a" }), isClipMissing: () => false, queueDraw() {} });
+	const pieces = [{ start: 0, end: 1, ...createLine(1, (time) => time < 0.5 ? 50.3 : 54) }];
+	const studio = { project, view, tabs: { current: 1 }, input: { snapTime: (time) => time }, activeRow: 0, playback: { seek(time) { studio.sought = time; } }, area: "clips", setArea(area) { this.area = area; }, activateTrack() {}, setStatus() {}, clearRange() { this.cleared = (this.cleared || 0) + 1; }, library: { get: () => ({}), pitchLines: { getLine: () => ({ pieces }) } } };
+	const pianoNotes = Object.assign(document.createElement("canvas"), { setPointerCapture() {} });
+	const pianoRoll = Object.assign(document.createElement("div"), {});
+	const roll = Object.assign(Object.create(PianoRoll.prototype), { studio, view, showsGhosts: true, known: new WeakMap(), rowHeight: 16, pianoRoll, pianoNotes });
+	const editing = new NoteEditing(roll);
+	roll.editing = editing;
+	editing.scrollNearEdges = () => {};
+	const at = (x, number, keys) => ({ button: 0, pointerId: 1, clientX: x, clientY: roll.toY(number), ...keys });
+	const drag = (from, to, keys) => {
+		editing.press(at(...from, keys));
+		editing.move(at(...to, keys));
+	};
+	const pitches = () => roll.getAllNotes(state.tracks[0]).map(({ note }) => toNumber(note.pitch).toFixed(1)).join();
+	drag([120, 50.3], [120, 52.4]);
+	check("Dragging a note moves it by whole semitones", pitches() === "52.3,54.0" && project.isChanging, pitches());
+	editing.cancel();
+	check("Cancelling puts notes back", pitches() === "50.3,54.0" && project.undoStack.length === 0 && !project.state.clips[0].notes);
+	drag([120, 50.3], [120, 52.4], { altKey: true });
+	editing.release();
+	check("Holding Alt ignores the keys, and a drag is one undo", pitches() === "52.4,54.0" && project.undoStack.length === 1, pitches());
+	project.undo();
+	check("Moving notes can be undone", pitches() === "50.3,54.0", pitches());
+	drag([101, 57], [199, 48]);
+	editing.release();
+	const boxed = editing.selected.length;
+	drag([120, 50.3], [120, 51.9]);
+	editing.release();
+	check("Notes selected with a box move together, and stay as far apart", boxed === 2 && pitches() === "52.3,56.0", `${boxed}: ${pitches()}`);
+	const doubleClick = (x, number) => {
+		for (let i = 0; i < 2; i++) {
+			editing.press(at(x, number));
+			editing.release();
+		}
+		editing.doubleClick(at(x, number));
+	};
+	project.change((state) => shiftPitch(state, idsOf(state.clips), Math.pow(2, 0.3 / 12)));
+	const before = pitches();
+	doubleClick(120, 52.6);
+	check("Double clicking snaps every selected note to its closest key", before === "52.6,56.3" && pitches() === "53.0,56.0" && editing.selected.length === 2, `${before} to ${pitches()}`);
+	project.undo();
+	check("Snapping is one undo", pitches() === before, pitches());
+	const countLit = () => roll.getAllNotes(state.tracks[0]).filter(({ clip, note }) => editing.looksSelected(clip, note)).length;
+	const lit = [];
+	for (let i = 0; i < 2; i++) {
+		editing.press(at(120, 52.6));
+		lit.push(countLit());
+		editing.release();
+		lit.push(countLit());
+	}
+	const narrowed = editing.selected.length;
+	editing.doubleClick(at(120, 52.6));
+	lit.push(countLit());
+	check("Every note looks selected throughout a double click", lit.join() === "2,2,2,2,2" && narrowed === 1 && editing.selected.length === 2, `${lit.join()}, ${narrowed}`);
+	project.undo();
+	editing.press(at(120, 52.6));
+	editing.release();
+	editing.stopLingering();
+	check("After a single click only that note does", countLit() === 1, countLit());
+	editing.clear();
+	doubleClick(170, 56.3);
+	check("Double clicking a note which wasn't selected only snaps that one", pitches() === "52.6,56.0" && editing.selected.length === 1, pitches());
+	project.undo();
+	project.undo();
+	const cleared = (x, number, keys, moveTo) => {
+		const before = [editing.selection, studio.cleared || 0];
+		editing.press(at(x, number, keys));
+		if (moveTo) editing.move(at(...moveTo, keys));
+		editing.release();
+		editing.selection = before[0];
+		return (studio.cleared || 0) > before[1];
+	};
+	const clears = [cleared(350, 60), cleared(120, 52), cleared(350, 60, { ctrlKey: true }), cleared(350, 60, {}, [380, 70])].join();
+	check("Nothing pressed on the piano roll clears the time selection", clears === "false,false,false,false", clears);
+	const seek = (x, number, moveTo) => {
+		studio.sought = null;
+		cleared(x, number, {}, moveTo);
+		return studio.sought;
+	};
+	const sought = [seek(350, 60), seek(120, 52), seek(350, 60, [380, 70])];
+	check("Clicking nothing moves the playhead, but clicking a note or dragging a box doesn't", isClose(sought[0], 3.5) && sought[1] === null && sought[2] === null, sought.join());
+	editing.press(at(120, 52));
+	editing.release();
+	const single = editing.selected.length;
+	editing.press(at(170, 55.7, { ctrlKey: true }));
+	editing.release();
+	const both = editing.selected.length;
+	editing.press(at(170, 55.7, { ctrlKey: true }));
+	editing.release();
+	check("Clicking selects one note, and Ctrl adds or removes others", [single, both, editing.selected.length].join() === "1,2,1", [single, both, editing.selected.length].join());
+	editing.step(12);
+	check("The arrow keys move the selected notes", pitches() === "64.3,56.0", pitches());
+	studio.area = "clips";
+	editing.step(12);
+	check("They only work if notes were used last", pitches() === "64.3,56.0");
+	studio.area = "notes";
+	for (let i = 0; i < 20; i++) editing.step(12);
+	check("Notes can't leave the piano roll", toNumber(roll.getAllNotes(state.tracks[0])[0].note.pitch) <= 143.001, pitches());
+	editing.reset();
+	check("Resetting notes goes back to the recording", pitches() === "50.3,56.0", pitches());
+	// Other tunings have rows of different sizes. Changing it doesn't move any notes
+	const just = TUNINGS.find(({ name }) => name === "Just intonation");
+	const untuned = project.state;
+	project.change((state) => state.tuning = just);
+	const isNear = (a, b, most) => Math.abs(a - b) < most;
+	const getNumbers = () => roll.getAllNotes(state.tracks[0]).map(({ note }) => toNumber(note.pitch));
+	check("Changing the tuning leaves notes where they are", pitches() === "50.3,56.0", pitches());
+	editing.selectAll();
+	editing.snap();
+	const snapped = getNumbers();
+	check("Notes snap to the rows of the tuning", isNear(snapped[0], 50.039, 0.001) && isNear(snapped[1], 56.137, 0.001), snapped.join());
+	studio.area = "notes";
+	editing.step(1);
+	const stepped = getNumbers();
+	check("Each note moves to the next row, however far it is", isNear(stepped[0], 51.156, 0.001) && isNear(stepped[1], 56.844, 0.001), stepped.join());
+	editing.step(-1);
+	editing.stepOctave(1);
+	check("Octaves move by every step of the tuning", getNumbers().every((number, i) => isNear(number, snapped[i] + 12, 0.001)), getNumbers().join());
+	for (let i = 0; i < 20; i++) editing.stepOctave(-1);
+	check("Notes stay on the piano roll in other tunings", getNumbers().every((number) => number >= 11.99), getNumbers().join());
+	const tall = roll.getRows();
+	check("Uneven rows have no gaps between them", tall.every(({ y, height }, i) => i === 0 || y === tall[i - 1].y + tall[i - 1].height));
+	while (project.state !== untuned) project.undo();
+	check("Changing the tuning can be undone", !project.state.tuning && pitches() === "50.3,56.0", pitches());
+	project.change((state) => splitClips(state, idsOf(state.clips), 1.5));
+	editing.select([roll.getAllNotes(state.tracks[0]).at(-1)]);
+	studio.area = "notes";
+	editing.step(1);
+	const [left, right] = project.state.clips;
+	check("Split clips have their own notes", JSON.stringify(left.notes) !== JSON.stringify(right.notes));
+	project.change((state) => mergeClips(state, idsOf(state.clips)));
+	const undone = project.state;
+	project.change((state) => splitClips(state, idsOf(state.clips), 1.25));
+	const findCuts = () => roll.findClipCuts(roll.getShown(state.tracks[0]));
+	const [cutAt] = findCuts();
+	check("Notes show where their clip was split", findCuts().length === 1 && isClose(cutAt.x, 125) && cutAt.notes.length === 2, findCuts().length);
+	editing.hover = { x: 122, y: roll.toY(50.3) };
+	const closeToCut = editing.joinableCuts.length;
+	editing.hover = null;
+	editing.select(cutAt.notes);
+	const bothSides = editing.joinableCuts.length;
+	studio.editing = { join: (ids) => project.change((state) => mergeClips(state, ids)) };
+	Object.defineProperty(studio, "selected", { get: () => project.state.clips, configurable: true });
+	doubleClick(125, 50.3);
+	check("They can be joined from the piano roll, which joins the clips", closeToCut === 1 && bothSides === 1 && project.state.clips.length === 1 && findCuts().length === 0 && editing.selected.length === 1, [closeToCut, bothSides, project.state.clips.length, editing.selected.length].join());
+	project.change((state) => splitClips(state, idsOf(state.clips), 1.25));
+	project.change((state) => state.clips[1].start += 0.1);
+	check("Clips which were moved apart have no line", findCuts().length === 0);
+	while (project.state !== undone) project.undo();
+	check("Joining clips keeps the notes of each", project.state.clips.length === 1 && roll.getAllNotes(state.tracks[0]).length === 2 && pitches() === "50.3,57.0", pitches());
+	const spans = () => roll.getAllNotes(state.tracks[0]).map(({ note }) => `${note.start.toFixed(1)}-${note.end.toFixed(1)}`).join();
+	const original = JSON.stringify(project.state);
+	editing.hover = { x: 125, y: roll.toY(50.3) };
+	editing.split();
+	check("Splitting a note selects the part after the mouse", spans().startsWith("0.0-0.2") && roll.getAllNotes(state.tracks[0]).length === 3 && editing.selected.length === 1 && editing.selected[0].note.index === 1, spans());
+	editing.hover = null;
+	editing.step(2);
+	check("Parts of a note can be moved by themselves", pitches() === "50.3,52.3,57.0", pitches());
+	const getPair = () => editing.joinable.map(({ notes }) => notes.map(({ index }) => index).join()).join(" ");
+	check("One note joins the one before it", getPair() === "0,1", getPair());
+	editing.hover = { x: view.toX(1 + editing.selected[0].note.end) - 1, y: -1000 };
+	check("It joins the other way if the mouse is closer to that", getPair() === "1,2", getPair());
+	editing.clear();
+	check("Joining needs a selected note or the mouse", editing.joinable.length === 0);
+	editing.hover = { x: view.toX(1.05), y: roll.toY(50.3) };
+	check("The note under the mouse can be joined without selecting it", getPair() === "0,1", getPair());
+	editing.hover = null;
+	editing.selectAll();
+	check("Selected notes which touch can be joined", editing.joinable.length === 1 && editing.joinable[0].notes.length === 3);
+	const edge = view.toX(1 + roll.getAllNotes(state.tracks[0])[0].note.end);
+	doubleClick(edge, 51);
+	check("Double clicking the edge between two notes joins them", roll.getAllNotes(state.tracks[0]).length === 2 && editing.selected.length === 1, spans());
+	project.undo();
+	project.undo();
+	project.undo();
+	check("Splitting and joining can be undone", JSON.stringify(project.state) === original);
+	// Deleting them cuts their clip
+	const describe = () => [...project.state.clips].sort((a, b) => a.start - b.start).map((clip) => `${clip.start.toFixed(1)}-${clipEnd(clip).toFixed(1)}`).join();
+	const remove = (indexes, isRipple) => {
+		const notes = roll.getAllNotes(state.tracks[0]);
+		editing.select(indexes.map((i) => notes[i]));
+		editing.delete(isRipple);
+		const result = `${describe()} (${roll.getAllNotes(state.tracks[0]).length})`;
+		project.undo();
+		return result;
+	};
+	const whole = describe();
+	const removed = [remove([0], false), remove([0], true), remove([1], false)].join(" | ");
+	check("Deleting notes cuts them out of their clip, and ripple deleting closes the gap", removed === "1.5-2.0 (1) | 1.0-1.5 (1) | 1.0-1.5 (1)", removed);
+	editing.hover = { x: 125, y: roll.toY(50.3) };
+	editing.split();
+	editing.hover = null;
+	const uncut = JSON.stringify(project.state);
+	studio.area = "notes";
+	studio.editing = Object.assign(Object.create(ClipEditing.prototype), { studio, copied: null });
+	studio.pianoRoll = roll;
+	roll.editing = editing;
+	const pickUp = (indexes, run) => {
+		const notes = roll.getAllNotes(state.tracks[0]);
+		editing.select(indexes.map((i) => notes[i]));
+		run();
+		const { clips, rows } = studio.editing.copied;
+		return `${clips.map((clip) => `${clip.start.toFixed(1)}-${clipEnd(clip).toFixed(1)} from ${clip.offset.toFixed(1)}`).sort().join()} on ${rows.join()}`;
+	};
+	const copied = [pickUp([1], () => studio.editing.copy()), pickUp([0, 2], () => studio.editing.copy())].join(" | ");
+	check("Notes are copied as clips", copied === "1.2-1.5 from 0.2 on 0 | 1.0-1.2 from 0.0,1.5-2.0 from 0.5 on 0,0" && JSON.stringify(project.state) === uncut, copied);
+	const taken = [() => studio.editing.cut(), () => studio.editing.rippleCut()].map((run) => {
+		const result = `${pickUp([1], run)}, leaving ${describe()}`;
+		project.undo();
+		return result;
+	}).join(" | ");
+	check("Cutting notes copies and deletes them", taken === "1.2-1.5 from 0.2 on 0, leaving 1.0-1.2,1.5-2.0 | 1.2-1.5 from 0.2 on 0, leaving 1.0-1.2,1.2-1.7", taken);
+	const lastCopied = studio.editing.copied;
+	editing.clear();
+	studio.editing.cut();
+	check("Nothing is cut without selected notes, even if a clip is selected", studio.editing.copied === lastCopied && JSON.stringify(project.state) === uncut);
+	const inner = [remove([1], false), remove([1], true), remove([0, 2], true)].join(" | ");
+	check("Only the selected notes of a clip are deleted", inner === "1.0-1.2,1.5-2.0 (2) | 1.0-1.2,1.2-1.7 (2) | 1.0-1.3 (1)", inner);
+	project.undo();
+	check("Deleting notes is one undo", describe() === whole && JSON.stringify(project.state) === original);
+	editing.clear();
+	check("Nothing is deleted without selected notes", !editing.canDelete);
+	view.playhead = 1.25;
+	editing.select([roll.getAllNotes(state.tracks[0])[0]]);
+	check("Without the mouse, notes are split at the playhead", editing.cut !== null && isClose(editing.cut.time, 0.25));
+	view.playhead = 0.5;
+	check("The playhead has to be inside a note to split it", editing.cut === null);
+	editing.clear();
+	view.playhead = 1.1;
+	check("Notes at the playhead can be split without selecting them", editing.cut !== null && isClose(editing.cut.time, 0.1));
+	check("They can be joined too", getPair() === "0,1", getPair());
+	editing.split();
+	check("Joining after splitting at the playhead puts the note back", getPair() === "0,1", getPair());
+	project.undo();
+	project.change((state) => { state.clips[0].notes = [{ start: 0, end: 1, shift: 1, drift: 0, center: toNoteFrequency(52) }]; });
+	check("Part of a note which was flat is still level with its line", pitches() === "52.0,52.0", pitches());
+	project.undo();
+	studio.input.chosenTool = "drift";
+	const last = () => roll.getAllNotes(state.tracks[0]).at(-1).note;
+	const number = () => toNumber(last().pitch);
+	const height = number();
+	drag([170, height], [170, height - 2.5]); // 40 pixels
+	check("The drift tool changes the drift of a note, not its pitch", isClose(last().drift, 0.6) && isClose(number(), height) && last().shift !== 1, last().drift);
+	editing.move(at(170, height - 20));
+	check("Notes can't be flatter than flat", last().drift === 0);
+	editing.release();
+	studio.input.chosenTool = "select";
+	editing.step(1);
+	check("Moving a note keeps its drift", last().drift === 0 && isClose(number(), height + 1));
+	editing.step(-1);
+	studio.input.chosenTool = "drift";
+	doubleClick(170, height);
+	const isBack = last().drift === 1;
+	doubleClick(170, height);
+	check("Double clicking with the drift tool puts a flat note back, or makes it flat", isBack && last().drift === 0);
+	doubleClick(170, height);
+	drag([170, height], [170, height - 2.5]);
+	editing.release();
+	const partly = last().drift;
+	doubleClick(170, height);
+	check("A note which was only partly flattened becomes flat", isClose(partly, 0.6) && last().drift === 0, `${partly} to ${last().drift}`);
+	editing.reset();
+	// Several at once
+	const drifts = () => roll.editable.flatMap((track) => roll.getAllNotes(track)).map(({ note }) => note.drift.toFixed(2)).join();
+	const clickTwice = (x, number, shakes) => {
+		for (const shake of shakes) {
+			editing.press(at(x, number));
+			editing.move(at(x, number - shake / roll.rowHeight));
+			editing.release();
+		}
+		editing.doubleClick(at(x, number));
+		return drifts();
+	};
+	const [low] = roll.getAllNotes(state.tracks[0]).map(({ note }) => toNumber(note.pitch));
+	editing.selectAll();
+	const shaken = [[0, 0], [0, 0], [4, 0], [0, 4], [0, 4], [-4, -4], [4, 4]].map((shakes) => clickTwice(120, low, shakes)).join(" | ");
+	check("Double clicking changes every selected note, even if the mouse moves slightly", shaken === ["0.00,0.00", "1.00,1.00", "0.00,0.00", "1.00,1.00", "0.00,0.00", "1.00,1.00", "0.00,0.00"].join(" | "), shaken);
+	const undos = project.undoStack.length;
+	clickTwice(120, low, [4, 4]);
+	check("Moving slightly isn't another undo", project.undoStack.length === undos + 1);
+	const pulled = clickTwice(120, low, [0, 30]);
+	check("A click and then a drag isn't a double click", pulled === "0.70,1.00", pulled);
+	project.undo();
+	const between = view.toX(1 + roll.getAllNotes(state.tracks[0])[0].note.end);
+	editing.selectAll();
+	const atEdge = clickTwice(between - 1, low, [0, 0]);
+	check("Double clicking several selected notes where two meet changes all of them", atEdge === "0.00,0.00", atEdge);
+	clickTwice(between - 1, low, [0, 0]);
+	editing.select([roll.getAllNotes(state.tracks[0])[0]]);
+	const joinedThere = clickTwice(between - 1, low, [0, 0]);
+	check("With only one selected it still joins them", joinedThere === "1.00", joinedThere);
+	project.undo();
+	// The first track is only shown because it's in front, until a note on the second is pressed
+	project.change((state) => { state.clips.push({ ...structuredClone(state.clips[0]), id: 1000, track: addTrack(state).id, start: 2.5 }); });
+	const activate = studio.activateTrack;
+	studio.activateTrack = (id) => { view.activeTrack = id; };
+	view.selection = new Set([1000]);
+	editing.selectAll();
+	const onBoth = [clickTwice(270, low, [0, 0]), clickTwice(270, low, [0, 0])].join(" | ");
+	check("Notes on several tracks all change, whichever is double clicked", onBoth === "0.00,0.00,0.00,0.00 | 1.00,1.00,1.00,1.00" && view.activeTrack === project.state.tracks[1].id, onBoth);
+	editing.press(at(270, low));
+	editing.release();
+	const whileWaiting = roll.editable.length;
+	editing.stopLingering();
+	check("After a single click only its track can be changed", whileWaiting === 2 && roll.editable.length === 1);
+	studio.activateTrack = activate;
+	Object.assign(view, { activeTrack: state.tracks[0].id, selection: new Set() });
+	project.undo();
+	project.undo();
+	project.undo();
+	editing.selectAll();
+	editing.reset();
+	check("Resetting a note also resets its drift", last().drift === 1 && last().shift === 1);
+	studio.input.chosenTool = "select";
+	editing.clear();
+	check("Deselecting leaves nothing to move", !editing.canStep && clip.notes === undefined);
+}
+
 function checkDetection() {
 	const part = changeDetection([], { method: "yin" }, 1, 2, 5);
 	check("Pitch detection can change for part of a recording", part.length === 3 && part[1].start === 1 && part[1].end === 2 && part[1].settings.method === "yin" && part[2].settings.method === "pyin" && part[2].end === 5);
@@ -380,6 +934,7 @@ async function checkCrossfades() {
 	const voices = new VoiceWorker();
 	library.shifter = new Shifter(library, voices);
 	library.crossfades = new Crossfades(library, voices);
+	library.pitchLines = new PitchLines(voices);
 	const { signal } = new AbortController();
 	const play = async (state) => {
 		if (findRuns(state).size > 0) await library.shifter.prepare(state, signal);
@@ -537,6 +1092,50 @@ async function checkCrossfades() {
 	const mixed = together[0][0].wave;
 	const mixStart = Math.round(0.7 * RATE);
 	check("Clips which fade are drawn as one sound, which is what's heard", together.every((list) => list.length === 1 && list[0].wave.buffer === mixed.buffer) && largestDifference(mixed.buffer.getChannelData(0), mix, mixStart) < 1e-5 && mixed.marks.every((mark, i) => i === 0 || mark - mixed.marks[i - 1] > RATE / 200), `${mixed.marks.length} peaks`);
+	// The dots on the waveform and the line on the piano roll
+	const getDots = (clip) => [...new Set(view.getShownWaves(clip, clip.start * 1000, clipEnd(clip) * 1000).flatMap(({ wave, left, right }) => {
+		const times = wave.marks ? wave.marks.map(wave.toTime) : library.pitchLines.find(file, toRecordingTime(clip, left / 1000), toRecordingTime(clip, right / 1000)).flatMap(({ times }) => times).map((time) => fromRecordingTime(clip, time));
+		return times.filter((time) => time >= left / 1000 && time < right / 1000);
+	}))];
+	const getLine = (clip) => view.getHeardPitch(clip, file, 0, 3000, (pitch) => pitch * (clip.pitch ?? 1));
+	const findLines = async () => {
+		library.pitchLines.begin();
+		view.project.state.clips.forEach(getLine);
+		while (library.pitchLines.wanted.length > 0) {
+			library.pitchLines.search();
+			await waitUntil(() => !library.pitchLines.isBusy);
+			library.pitchLines.begin();
+			view.project.state.clips.forEach(getLine);
+		}
+	};
+	const followsDots = (clip) => {
+		const line = getLine(clip);
+		const dots = getDots(clip);
+		const isSame = (a, b) => Math.abs(a - b) < 0.0003;
+		const inside = line.filter(({ time }) => time > clip.start + 0.001 && time < clipEnd(clip) - 0.001);
+		return dots.length > 50 && dots.filter((dot) => line.some(({ time }) => isSame(time, dot))).length >= dots.length - 2 && inside.every(({ time }) => dots.some((dot) => isSame(time, dot)));
+	};
+	await findLines();
+	check("The pitch line goes through the dots, including in fades", joined.clips.every(followsDots));
+	const spacing = getLine(joined.clips[0]).slice(1, -1).map(({ pitch }) => pitch);
+	check("It's the pitch which the dots are apart", spacing.every((pitch) => pitch > 110 && pitch < 185), `${Math.min(...spacing).toFixed(1)} to ${Math.max(...spacing).toFixed(1)} Hz`);
+	const describeLine = () => joined.clips.map((clip) => getLine(clip).map(({ time, pitch }) => `${time.toFixed(5)} ${pitch.toFixed(2)}`).join()).join();
+	const straight = describeLine();
+	const mixedFade = view.edges;
+	const bentFade = { ...before, middle: 0.1 };
+	view.edges = new Map([[joined.clips[0].id, { after: bentFade }], [joined.clips[1].id, { before: bentFade }]]);
+	check("Changing a fade changes the line", describeLine() !== straight && joined.clips.every(followsDots));
+	view.edges = mixedFade;
+	const higher = change(joined, (state, [first]) => shiftPitch(state, idsOf([first]), 1.3));
+	const showClips = (state) => Object.assign(view, { project: { state: state, isChanging: false }, runs: findRuns(state), edges: findEdges(findFades(state)) });
+	showClips(higher);
+	const getEarly = () => getLine(higher.clips[0]).filter(({ time }) => time > 0.05 && time < 0.65).map(({ pitch }) => pitch);
+	const waiting = getEarly();
+	const isMissing = !library.shifter.isReady(higher);
+	await library.shifter.prepare(higher, signal);
+	const finished = getEarly();
+	check("The line already has its new pitch while the sound is being made", isMissing && waiting.length > 20 && finished.length > waiting.length && [...waiting, ...finished].every((pitch) => Math.abs(pitch / 156 - 1) < 0.02) && followsDots(higher.clips[0]), `${Math.min(...waiting, ...finished).toFixed(1)} to ${Math.max(...waiting, ...finished).toFixed(1)} Hz`);
+	showClips(joined);
 	const turnedDown = change(joined, (state, [first, second]) => { first.volume = -6; second.volume = -6; });
 	const quietMix = view.getMixedWave(findFades(turnedDown)[0]);
 	const lowered = gainFromDecibels(-6);
@@ -696,6 +1295,34 @@ async function checkShifting() {
 	Object.assign(view.project, { isChanging: false });
 	view.getWaves(view.project.state.clips[0], 0, 2000);
 	check("It's forgotten once the clip is back to normal", isKept && view.lastSounds.size === 0);
+	const tuned = structuredClone(state);
+	Object.assign(tuned.clips[0], { stretch: undefined, pitch: undefined, duration: 3, notes: [{ start: 0, end: 1, shift: 1 }, { start: 1, end: 2, shift: 1.5 }] });
+	delete tuned.clips[0].stretch;
+	delete tuned.clips[0].pitch;
+	await library.shifter.prepare(tuned, new AbortController().signal);
+	const marks = library.shifter.getMarks(library.shifter.find(findRuns(tuned).get(tuned.clips[0].id)));
+	const measure = (from, to) => {
+		const inside = marks.filter((mark) => mark > from * RATE && mark < to * RATE);
+		return (inside.length - 1) * RATE / (inside.at(-1) - inside[0]);
+	};
+	const heard = [measure(0.2, 0.9), measure(1.1, 1.9), measure(2.1, 2.8)];
+	check("Only the notes which were moved sound different", [150, 225, 150].every((pitch, i) => Math.abs(heard[i] - pitch) < 1), heard.map((pitch) => pitch.toFixed(1)).join());
+	const bend = createVowel(3, (time) => 150 * Math.pow(2, Math.sin(time * 5) / 4));
+	const bent = { name: "Bend", buffer: new AudioBuffer({ length: bend.length, sampleRate: RATE }), blob: {} };
+	bent.buffer.copyToChannel(Float32Array.from(bend), 0);
+	const spread = async (notes) => {
+		const { marks } = await voices.run("render", bent, 0, 3, { stretch: 1, pitch: 1, formants: 1, blend: true, window: "hann", interpolation: "linear", notes: notes });
+		const found = marks.slice(1).map((mark, i) => RATE / (mark - marks[i])).filter((pitch, i) => marks[i] > 0.3 * RATE && marks[i] < 2.7 * RATE);
+		return 12 * Math.log2(found.reduce((a, b) => Math.max(a, b)) / found.reduce((a, b) => Math.min(a, b)));
+	};
+	const spreads = [await spread(), await spread([{ start: 0, end: 3, shift: 1, drift: 0, center: 150 }]), await spread([{ start: 0, end: 3, shift: 1, drift: 2, center: 150 }])];
+	check("Flat notes sound flat, and more drift spreads the pitch further", spreads[0] > 5.5 && spreads[1] < 0.3 && Math.abs(spreads[2] / spreads[0] - 2) < 0.1, spreads.map((value) => `${value.toFixed(2)} st`).join());
+	const saved = async (notes) => {
+		const changed = structuredClone(tuned);
+		changed.clips[0].notes = notes;
+		return readProjectFile(new Blob([JSON.stringify({ format: "phomeme", state: changed, files: { audio1: { kind: "audio", path: "Voice.wav", duration: 3 } } })])).then(({ state }) => state.clips[0].notes.length, () => 0);
+	};
+	check("Sessions keep moved notes, and damaged ones aren't opened", await saved(tuned.clips[0].notes) === 2 && await saved([]) === 0 && await saved([{ start: 2, end: 1, shift: 1 }]) === 0 && await saved([{ start: 0, end: 1, shift: 99 }]) === 0 && await saved([{ start: 0, end: 1, shift: 1, drift: 0, center: 150 }]) === 1 && await saved([{ start: 0, end: 1, shift: 1, drift: 0 }]) === 0);
 	// Sounds are made during a drag, each after the clip has already changed again
 	const dragged = structuredClone(state);
 	const [track] = dragged.tracks;
@@ -900,6 +1527,35 @@ async function checkShifting() {
 	check("Changing the playback quality works while playing", playsWaiting === 1 && engine.plays === 2, `${playsWaiting}, ${engine.plays}`);
 }
 
+function checkSplittingAtMouse() {
+	const { clips } = createExample();
+	const [clip, other] = [clips[0], { ...clips[0], id: 99 }];
+	const view = { playhead: clip.start + 2, selection: new Set(), findClip: (x) => x < 0 ? null : { clip: clip }, toTime: (x) => x, toRow: () => 0 };
+	const input = { hover: null, isDragging: false, snapTime: (time) => Math.round(time) };
+	const studio = { area: "clips", selected: [] };
+	const editing = Object.assign(Object.create(ClipEditing.prototype), { studio, view, input, project: { state: { clips: [clip, other] } } });
+	const describe = () => `${editing.splitPlace.time - clip.start} ${editing.splitPlace.clips.map(({ id }) => id === 99 ? "other" : "clip").join()}`;
+	check("Without the mouse, clips are split at the playhead", describe() === "2 clip,other", describe());
+	input.hover = { x: clip.start + 3.2, y: 0 };
+	check("The clip under the mouse is split there, and it snaps", describe() === "3 clip", describe());
+	studio.selected = [other];
+	view.selection = new Set([99]);
+	check("Selected clips are left alone if the mouse is over another", describe() === "3 clip", describe());
+	studio.selected = [clip, other];
+	view.selection = new Set([clip.id, 99]);
+	check("Everything selected is split if the mouse is over one of them", describe() === "3 clip,other", describe());
+	input.hover = { x: clip.start + 0.3, y: 0 };
+	check("Close to an edge, splitting doesn't snap to it", editing.splitPlace.clips.length === 2 && isClose(editing.splitPlace.time, clip.start + 0.3));
+	const halves = createExample();
+	halves.clips = [halves.clips[0]];
+	const [right] = splitClips(halves, idsOf(halves.clips), halves.clips[0].start + 3);
+	check("Clips which meet at the playhead can be joined", findJoinableAt(halves, right.start).size === 2 && findJoinableAt(halves, right.start + 0.5).size === 0);
+	studio.area = "notes";
+	check("The mouse over a clip splits it even if notes were used last", !editing.splitsNotes);
+	input.isDragging = true;
+	check("Splitting while dragging is at the playhead", describe() === "2 clip,other", describe());
+}
+
 function checkEditing() {
 	let state = createExample();
 	let clip = state.clips[0];
@@ -954,7 +1610,14 @@ function checkEditing() {
 	const smallest = state.tracks[1].height;
 	setHeight(state.tracks[1], 99999);
 	check("Track heights have limits", smallest === 34 && state.tracks[1].height === 800);
-	delete state.tracks[1].height;
+	scaleHeights(state.tracks, 0.5);
+	const scaled = state.tracks.map(getHeight).join();
+	const limits = getScaleLimits(state.tracks);
+	scaleHeights(state.tracks, limits.high);
+	check("Every track can be resized together, until none can go further", scaled === "58,400,58" && state.tracks.every(({ height }) => height === 800), scaled);
+	for (const track of state.tracks) delete track.height;
+	scaleHeights(state.tracks, 1);
+	check("Not resizing them leaves nothing to save", state.tracks.every(({ height }) => height === undefined));
 
 	moveTrack(state, state.tracks[0].id, 4);
 	check("Moving a track past the last one adds more above it", names() === "Track 1,Track 3,Track 4,Track 5,Track 2" && state.clips.length === 1, names());
@@ -1657,8 +2320,8 @@ function checkTyping() {
 
 	const project = new Project();
 	project.change((state) => { addTrack(state); });
-	const mix = new MixControls(project, (state, name, value) => { state.tracks[0][name] = value; });
-	const update = () => mix.show(project.state.tracks[0].volume, project.state.tracks[0].pan);
+	const mix = new MixControls(project, (state, name, edit) => { state.tracks[0][name] = edit(state.tracks[0][name]); });
+	const update = () => mix.show([project.state.tracks[0].volume], [project.state.tracks[0].pan]);
 	project.onChange(update);
 	update();
 	document.body.append(mix.element);
@@ -1697,9 +2360,105 @@ function checkTyping() {
 	check("Scrolling up turns knobs right and down turns them left, without getting stuck at the ends", turned.join() === "10,20,-10,100,90", turned.join());
 	check("Scrolling a knob and its number is one undo", project.undoStack.length === undos + 1);
 	check("Resetting is first in a knob's menu", [mix.volume, mix.pan].map((knob) => knob.getMenuItems()[0].label).join() === "Reset volume,Reset panning");
-	mix.show(null, 0);
+	mix.show([0, 3], [0, 0]);
 	check("Knobs are blank when clips have different values", number.value === "" && mix.volume.element.title === "Volume: Varies");
 	mix.element.remove();
+}
+
+// Controls for several things which are different change them all by the same amount
+function checkSeveral() {
+	const state = createExample();
+	splitClips(state, idsOf([state.clips[0]]), 5);
+	const project = new Project(createSession(state));
+	const get = (name, usual) => project.state.clips.map((clip) => clip[name] ?? usual);
+	const describe = (values) => values.map((value) => Number(value.toFixed(3))).join();
+	project.change((state) => state.clips.forEach((clip, i) => Object.assign(clip, { volume: [-3, -38][i], pitch: [1.5, 2][i], pan: 20 })));
+	const mix = new MixControls(project, (state, name, edit) => { for (const clip of state.clips) clip[name] = edit(clip[name]); });
+	const shift = new ShiftControls(project, (state, name, edit) => ({ pitch: shiftPitch, stretch: stretchClips, formants: shiftFormants })[name](state, idsOf(state.clips), edit));
+	const update = () => {
+		mix.show(get("volume"), get("pan"));
+		shift.show(get("pitch", 1), get("stretch", 1), get("formants", 1));
+	};
+	project.onChange(update);
+	update();
+	document.body.append(mix.element, shift.pitch.element, shift.stretch.element);
+	const point = (target, type, y) => {
+		target.setPointerCapture = () => {};
+		target.dispatchEvent(new PointerEvent(type, { clientY: y, bubbles: true }));
+	};
+	const { volume, pan } = mix;
+	const undos = project.undoStack.length;
+	point(volume.knob, "pointerdown", 0);
+	point(volume.knob, "pointermove", -20);
+	check("Turning a knob moves different values by the same amount, and shows how much", describe(get("volume")) === "2,-33" && volume.number.value === "+5 dB" && !volume.element.classList.contains("mixed"), `${describe(get("volume"))} ${volume.number.value}`);
+	point(volume.knob, "pointermove", 20);
+	const stopped = describe(get("volume"));
+	point(volume.knob, "pointermove", 0);
+	check("Each stops at the end by itself, and turning back brings back the difference", stopped === "-8,-40" && describe(get("volume")) === "-3,-38", stopped);
+	point(volume.knob, "pointermove", 4000);
+	const lowest = describe(get("volume"));
+	point(volume.knob, "pointermove", 3980);
+	check("Going past the end for all of them doesn't count", lowest === "-40,-40" && describe(get("volume")) === "-35,-40", `${lowest} ${describe(get("volume"))}`);
+	point(volume.knob, "pointermove", 3840);
+	point(volume.knob, "pointerup", 3840);
+	check("Letting go is blank again, and is one undo", describe(get("volume")) === "0,-35" && volume.number.value === "" && project.undoStack.length === undos + 1, `${describe(get("volume"))} ${volume.number.value}`);
+	volume.knob.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+	check("Arrow keys do the same", describe(get("volume")) === "0.5,-34.5", describe(get("volume")));
+	volume.number.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true }));
+	window.dispatchEvent(new PointerEvent("pointerdown"));
+	check("So does scrolling", describe(get("volume")) === "1.5,-33.5", describe(get("volume")));
+	point(volume.knob, "pointerdown", 0);
+	point(volume.knob, "pointermove", -20);
+	volume.cancel();
+	check("Cancelling puts them back", describe(get("volume")) === "1.5,-33.5" && volume.number.value === "");
+	volume.number.dispatchEvent(new FocusEvent("focus")); // Browsers don't send these while the page is in the background
+	volume.number.value = "-6";
+	volume.number.blur();
+	volume.number.dispatchEvent(new FocusEvent("blur"));
+	check("Typing makes them the same", describe(get("volume")) === "-6,-6" && volume.number.value === "-6 dB", describe(get("volume")));
+	point(pan.knob, "pointerdown", 0);
+	point(pan.knob, "pointermove", -8);
+	check("Values which are the same still show what they are", pan.number.value === "R30" && describe(get("pan")) === "30,30", pan.number.value);
+	point(pan.knob, "pointerup", -8);
+	const turn = (knob, pixels) => {
+		for (const [type, y] of [["pointerdown", 0], ["pointermove", -pixels], ["pointerup", -pixels]]) point(knob.knob, type, y);
+	};
+	turn(shift.pitch, 120);
+	check("Pitches keep their interval", describe(get("pitch")) === "3,4", describe(get("pitch")));
+	project.change((state) => stretchClips(state, idsOf([state.clips[1]]), 1.5));
+	turn(shift.stretch, 20);
+	const [first, second] = project.state.clips;
+	check("Stretches keep their difference, and clips stay touching", describe(get("stretch")) === "1.1,1.6" && isClose(clipEnd(first), second.start), describe(get("stretch")));
+	for (const element of [mix.element, shift.pitch.element, shift.stretch.element]) element.remove();
+
+	// Boxes without a knob
+	const input = document.createElement("input");
+	document.body.append(input);
+	addNumberEditing(input, () => {}, { getScale: () => 1, step: 1, start() {}, move: (amount) => formatOffset(amount, "%"), end() {}, cancel() {} });
+	point(input, "pointerdown", 0);
+	point(input, "pointermove", -7);
+	check("Blank boxes can show how much they've changed by", input.value === "+7%", input.value);
+	point(input, "pointerup", -7);
+	input.remove();
+
+	const parts = changeDetection(changeDetection([], { minPitch: 100 }, 1, 2, 5), { minPitch: 980 }, 3, 4, 5);
+	const raised = changeDetection(parts, { minPitch: (before) => Math.min(1000, before + 50) }, 1, 5, 5);
+	check("Parts of a recording with different pitch detection keep their differences", raised.map((part) => part.settings.minPitch).join() === [detectionDefaults.minPitch, 150, detectionDefaults.minPitch + 50, 1000, detectionDefaults.minPitch + 50].join(), raised.map((part) => part.settings.minPitch).join());
+
+	const faded = createState();
+	const group = addGroup(faded, "Voice", { audio: "audio1" }, 10);
+	addTrack(faded);
+	for (const start of [0, 20, 40]) addClip(faded, group, faded.tracks[0].id, start);
+	Object.assign(faded.clips[0], { fadeIn: 1, fadeInMiddle: 0.4 });
+	Object.assign(faded.clips[1], { fadeIn: 3, fadeInMiddle: 0.9 });
+	const moveCorners = (clips, seconds) => moveFades(faded, getCorners(faded, idsOf(clips), true), true, seconds);
+	moveCorners(faded.clips.slice(0, 2), 0.5);
+	const lengths = faded.clips.map((clip) => clip.fadeIn).join();
+	moveCorners(faded.clips, -2);
+	check("Fades of several clips move by the same amount", lengths === "1.5,3.5," && faded.clips.map((clip) => clip.fadeIn).join() === ",1.5,", lengths);
+	Object.assign(faded.clips[0], { fadeIn: 1 });
+	moveFadeMiddles(faded, new Map([[faded.clips[0].id, 0.4], [faded.clips[1].id, 0.9]]), true, 0.2);
+	check("So do their middles", describe(faded.clips.slice(0, 2).map((clip) => clip.fadeInMiddle)) === "0.6,1");
 }
 
 async function checkMeasuring() {
@@ -2269,19 +3028,19 @@ function checkShortcuts() {
 		const lanes = { getBoundingClientRect: () => ({ left: 100 }) };
 		const view = { scroller, lanes, overview: {}, scroll: 0, zoom: 1, isSingle: false, setView: (scroll) => calls.push(`across ${scroll}`), scrollByPixels: (pixels) => calls.push(`across ${pixels}`), zoomAt: (x, amount) => calls.push(`zoom ${x} ${amount < 1 ? "in" : "out"}`), ...overrides };
 		const e = { clientX: 150, deltaX: 0, deltaY: 0, ...keys, ...deltas, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-		Object.assign(Object.create(TimelineInput.prototype), { view, drag: null, rulerDrag: null, isCtrlHeld }).turnWheel(e, scroller);
+		Object.assign(Object.create(TimelineInput.prototype), { view, drag: null, rulerDrag: null, isCtrlHeld, actions: { scaleTracks: () => calls.push("heights") } }).turnWheel(e, scroller);
 		if (scroller.scrollTop) calls.push(`down ${scroller.scrollTop}`);
 		return calls.join() || (e.defaultPrevented ? "nothing" : "browser");
 	};
 	const [down, sideways] = [{ deltaY: 100 }, { deltaX: 100 }];
 	check("The wheel zooms, Shift moves sideways and Ctrl moves up and down", wheel({}, down) === "zoom 50 out" && wheel({}, { deltaY: -100 }) === "zoom 50 in" && wheel({ shiftKey: true }, down) === "across 100" && wheel({ shiftKey: true }, sideways) === "across 100" && wheel(ctrl, down) === "down 100");
 	const overList = { clientX: 20 };
-	check("The track list scrolls with or without Ctrl", wheel({}, { ...down, ...overList }) === "browser" && wheel(ctrl, { ...down, ...overList }) === "down 100");
+	check("The track list scrolls, and Ctrl changes the height of tracks", wheel({}, { ...down, ...overList }) === "browser" && wheel(ctrl, { ...down, ...overList }) === "heights");
 	check("Pinching a trackpad zooms, but small scrolls with Ctrl held don't", wheel(ctrl, { deltaY: -5 }, {}, false) === "zoom 50 in" && wheel(ctrl, { deltaY: 5 }) === "down 5");
 	check("Trackpads move sideways without keys, and so does Ctrl in single view", wheel({}, sideways) === "across 100" && wheel(ctrl, down, { isSingle: true }) === "across 100");
 	mouse.set("scrollTracks", [""]);
 	mouse.set("wheelZoom", ["Ctrl"]);
-	check("What the wheel does can be swapped", wheel({}, down) === "browser" && wheel(ctrl, down) === "zoom 50 out" && wheel(ctrl, { ...down, ...overList }) === "zoom 0 out");
+	check("What the wheel does can be swapped", wheel({}, down) === "browser" && wheel(ctrl, down) === "zoom 50 out" && wheel(ctrl, { ...down, ...overList }) === "heights");
 	mouse.resetAll(MOUSE);
 	check("Resetting mouse shortcuts keeps keyboard changes", mouse.getFirst("save") === "F8" && mouse.getFirst("stretchWord") === "Shift");
 	check("Shift stretches words and Ctrl separates labels", mouseMatches("stretchWord", { shiftKey: true }) && !mouseMatches("stretchWord", ctrl) &&
@@ -3376,11 +4135,11 @@ async function checkDecodingAhead() {
 	const library = { get: (id) => files.get(id) };
 	const clip = (track, start, offset, duration, reversed = false, group = "a") => ({ id: `${track} ${start}`, track, start, offset, duration, reversed, group });
 	const state = { tracks: [{ id: 1 }, { id: 2 }], groups: ["a", "b"].map((id) => ({ id: id, files: { video: id } })), clips: [clip(2, 0, 0, 3), clip(1, 1, 3, 1, true, "b")] };
-	const list = (from, to) => getPictures(state, library, from, to).map(({ file, from, to }) => [file.id, ...[from, to].map((time) => Math.round(time * 100) / 100)].join(" ")).join();
-	check("Lists the pictures which are coming up, across cuts and backwards", list(0.5, 2.5) === "a 0.5 1,b 4 3,a 2 2.5", list(0.5, 2.5));
-	check("Lists no pictures where there are none", list(3, 5) === "");
+	const list = (track, from, to) => getPictures(state, library, { id: track }, from, to).map(({ file, from, to }) => [file.id, ...[from, to].map((time) => Math.round(time * 100) / 100)].join(" ")).join();
+	check("Lists the pictures which are coming up, across cuts and backwards", list(1, 0.5, 2.5) === "b 4 3" && list(2, 0.5, 2.5) === "a 0.5 2.5", `${list(1, 0.5, 2.5)} | ${list(2, 0.5, 2.5)}`);
+	check("Lists no pictures where there are none", list(1, 3, 5) === "" && list(2, 3, 5) === "");
 	state.clips = [clip(1, 0, 3, 2)];
-	check("Stops listing pictures where a video ends", getPictures(state, library, 0, 2).length === 1 && getPictures(state, library, 1.5, 2).length === 0);
+	check("Stops listing pictures where a video ends", getPictures(state, library, { id: 1 }, 0, 2).length === 1 && getPictures(state, library, { id: 1 }, 1.5, 2).length === 0);
 
 	if (!canDecode) return;
 	const getShade = (image) => {
@@ -3422,19 +4181,23 @@ async function checkDecodingAhead() {
 
 	const element = document.createElement("div");
 	element.style.cssText = "position: fixed; width: 320px; height: 180px; visibility: hidden";
-	element.innerHTML = `<video></video><canvas hidden></canvas><span></span><i class="loading" hidden></i>`;
 	document.body.append(element);
 	state.clips = [clip(1, 0, 0, 1), clip(1, 1, 3, 1, true, "b"), clip(1, 3, 0, 1, false, "c")];
 	state.groups.push({ id: "c", files: { video: "c" } });
 	files.set("c", { id: "c", kind: "video", status: "ready", blob: new Blob(["no"]), duration: null });
 	const studio = { project: { state: state }, library: library, view: { playhead: 0.35 }, engine: { playing: null } };
 	const panel = new VideoPanel(studio, element);
+	const isShowing = (id, frame) => {
+		const cell = panel.cells.get(id);
+		return Boolean(cell && cell.shown) && Math.round(cell.shown.time / 1e5) === frame && !cell.isWaiting && isFrame(cell.canvas, frame) && !cell.element.hidden && !cell.canvas.hidden && cell.video.hidden;
+	};
 	const show = async (time, frame) => {
 		studio.view.playhead = time;
 		panel.update();
-		await waitUntil(() => panel.shown && Math.round(panel.shown.time / 1e5) === frame && !panel.isWaiting);
-		return isFrame(panel.canvas, frame) && !panel.canvas.hidden && panel.video.hidden;
+		await waitUntil(() => isShowing(1, frame));
+		return isShowing(1, frame);
 	};
+	await waitUntil(() => panel.visible);
 	check("The Video panel shows the exact picture, forwards and backwards", await show(0.35, 3) && await show(1.25, 37) && await show(0.95, 9));
 	studio.engine.playing = { part: { start: 0, end: 0.5, repeats: true } };
 	studio.view.playhead = 0.45;
@@ -3443,14 +4206,44 @@ async function checkDecodingAhead() {
 	studio.engine.playing = null;
 	studio.view.playhead = 2.5;
 	panel.update();
-	check("It shows nothing in a gap", panel.canvas.hidden && panel.video.hidden && element.querySelector("span").textContent === "No video at the playhead");
+	const isMessage = () => [...panel.cells.values()].every((cell) => cell.element.hidden) && panel.message.textContent === "No video at the playhead" && !panel.message.hidden;
+	check("It shows nothing in a gap", isMessage());
 	studio.view.playhead = 3.1;
 	panel.update();
-	await waitUntil(() => !panel.video.hidden);
-	check("It uses the video element for anything it can't read", panel.canvas.hidden && panel.source === files.get("c").blob);
+	const cell = panel.getCell(1);
+	await waitUntil(() => cell.source !== null);
+	check("It uses the video element for anything it can't read", cell.canvas.hidden && cell.source === files.get("c").blob);
+
+	// Several at once
+	state.tracks = [{ id: 1, name: "One" }, { id: 2, name: "Two" }, { id: 3, name: "Three" }];
+	state.clips = [clip(1, 0, 0, 2), clip(2, 1, 3, 1, false, "b")];
+	const getShown = () => [1, 2, 3].filter((id) => panel.cells.has(id) && !panel.cells.get(id).element.hidden).join();
+	studio.view.playhead = 1.25;
+	panel.update();
+	await waitUntil(() => isShowing(1, 12) && isShowing(2, 32));
+	const isBoth = isShowing(1, 12) && isShowing(2, 32) && getShown() === "1,2";
+	studio.view.playhead = 0.55;
+	panel.update();
+	const [alone, width] = [getShown(), panel.cells.get(1).element.style.width];
+	check("Every track with a picture is shown at once, and the rest make room", isBoth && alone === "1" && width === "100%", `${isBoth}, ${alone}, ${width}`);
+	panel.setMode("tracks");
+	check("Every track with videos can keep its place", getShown() === "1,2" && panel.cells.get(2).message.textContent === "Two", getShown());
+	studio.view.activeTrack = 2;
+	panel.setMode("selected");
+	const nothing = isMessage();
+	studio.view.playhead = 1.25;
+	panel.update();
+	check("It can show only the selected track", nothing && getShown() === "2", getShown());
+	panel.setMode("playing");
+	files.get("b").blob = blob.slice(); // Otherwise they're the same video
+	studio.view.playhead = 1;
+	panel.update();
+	const getSoonest = () => new Set(panel.cache.wanted.slice(0, 4).map(({ video }) => video.id)).size;
+	await waitUntil(() => getSoonest() === 2);
+	check("The soonest pictures of every track are decoded first", getSoonest() === 2);
 	element.style.display = "none";
 	await waitUntil(() => panel.cache === null);
-	check("Hiding it frees everything", panel.cache === null && panel.source === null);
+	check("Hiding it frees everything", panel.cache === null && panel.cells.size === 0);
 	element.remove();
 }
 
@@ -3512,26 +4305,30 @@ async function checkVideos() {
 	const buffers = (details) => isBuffering({ readyState: 1, networkState: 2, paused: true, seeking: false, ended: false, error: null, ...details });
 	check("The Video panel knows when it's waiting for the video", buffers({}) && buffers({ networkState: 1, seeking: true }) && buffers({ readyState: 2, networkState: 1, paused: false }));
 	check("The Video panel isn't waiting once there's a picture, or if none is coming", !buffers({ readyState: 2 }) && !buffers({ readyState: 3, paused: false }) && !buffers({ networkState: 1 }) && !buffers({ error: {} }) && !buffers({ readyState: 2, paused: false, ended: true }));
-	const picture = (time) => getPicture(state, library, time);
+	const picture = (time, row = 0) => getPicture(state, library, state.tracks[row], time);
 	const slow = { ...state, clips: [{ ...alone, start: 0, offset: 0, duration: 0.2, stretch: 2 }] };
-	const [slowed] = getPictures(slow, library, 0, 0.1);
+	const [slowed] = getPictures(slow, library, state.tracks[0], 0, 0.1);
 	check("Pictures follow a stretched clip", slowed && slowed.from === 0 && Math.abs(slowed.to - 0.0495) < 1e-9, slowed && slowed.to);
 	const top = state.clips[0];
 	Object.assign(top, { start: 2, offset: 4, duration: 2 });
-	check("The highest video wins and starts at its trim", picture(2).file === video && picture(2).time === 4);
-	check("The lower video shows at the cut", picture(4).time === 4);
+	check("Each track has its own picture, starting at its trim", picture(2).file === video && picture(2).time === 4 && picture(2, 1).time === 2);
+	check("A track has no picture after its clip, but others do", picture(4) === null && picture(4, 1).time === 4);
 	top.reversed = true;
 	check("Reversed video counts back from the trimmed end", picture(2.5).time === 5.5);
 	state.tracks[0].muted = true;
-	check("Muting a track reveals the video below", picture(3).time === 3);
+	check("Muting a track hides its picture", picture(3) === null && picture(3, 1).time === 3);
 	state.tracks[0].muted = false;
 	state.tracks[1].solo = true;
-	check("Solo hides other tracks' pictures", picture(3).time === 3);
+	check("Solo hides other tracks' pictures", picture(3) === null && picture(3, 1).time === 3);
 	state.tracks[1].solo = false;
 	const piece = clip;
 	Object.assign(piece, { start: 1, offset: 2, duration: 5, reversed: true });
-	check("A gap in a video clip has no picture", picture(0.5) === null && picture(6) === null);
-	check("Video clips have their own timing and direction", picture(1.5).time === 6.5 && picture(1.5).reversed);
+	check("A gap in a video clip has no picture", picture(0.5, 1) === null && picture(6, 1) === null);
+	check("Video clips have their own timing and direction", picture(1.5, 1).time === 6.5 && picture(1.5, 1).reversed);
+	const getIds = (mode) => getVideoTracks({ ...state, tracks: [...state.tracks, { id: -1 }] }, mode, state.tracks[1].id).map(({ id }) => state.tracks.findIndex((track) => track.id === id)).join();
+	check("Tracks without videos don't have a place in the Video panel", getIds("tracks") === "0,1" && getIds("playing") === "0,1" && getIds("selected") === "1", getIds("tracks"));
+	const describeGrid = (...options) => getGrid(...options).map(({ left, top, width, height }) => [left, top, width, height].map((value) => Math.round(value * 100)).join(" ")).join();
+	check("Videos are arranged to be as big as they can", describeGrid(1, 320, 180) === "0 0 100 100" && describeGrid(2, 300, 600) === "0 0 100 50,0 50 100 50" && describeGrid(2, 800, 200) === "0 0 50 100,50 0 50 100" && describeGrid(3, 320, 180) === "0 0 50 50,50 0 50 50,25 50 50 50" && getGrid(0, 320, 180).length === 0, describeGrid(3, 320, 180));
 	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state: state }, library: library, zoom: 0.01, recording: null });
 	check("Clips with only a video have an empty row", view.getFiles(alone).video === video.id && view.getName(alone) === "Voice.wav (video)".replace(".wav", ""), view.getName(alone));
 
@@ -3678,6 +4475,98 @@ function checkColumns() {
 	check("Columns describe files", text === "a.wav|WAV|||1:01.500|Stereo|3.0 MB", text);
 }
 
+function checkDocking() {
+	const container = document.createElement("div");
+	const parked = document.createElement("div");
+	container.style.cssText = "display: flex; width: 1000px; height: 600px";
+	parked.hidden = true;
+	document.body.append(container, parked);
+	const names = { files: "left", clip: "right", sentence: "right", video: "right", timeline: undefined };
+	const panels = Object.fromEntries(Object.entries(names).map(([id, side]) => [id, { title: id, element: document.createElement("div"), side }]));
+	const tabs = (size, ...ids) => ({ type: "tabs", panels: ids, active: ids[0], size });
+	const usual = { type: "split", direction: "row", children: [tabs(250, "files"), tabs(undefined, "timeline"), { type: "split", direction: "column", size: 250, children: [tabs(400, "clip", "sentence"), tabs(200, "video")] }] };
+	const key = "phomeme-check-layout";
+	localStorage.removeItem(key);
+	const docking = new Docking(container, parked, panels, "timeline", usual, key);
+	const describe = (node = docking.layout) => node.type === "tabs" ? node.panels.join("+") : `${node.direction}(${node.children.map(describe).join(" ")})`;
+	const whole = describe();
+	const click = (...ids) => {
+		for (const id of ids) docking.getMenuItems().find((item) => item && item.label === id).action();
+		return describe();
+	};
+	const getTicks = () => docking.getMenuItems().filter((item) => item && item.checked).map(({ label }) => label).join();
+	check("Panels behind another tab are still ticked in the Window menu", getTicks() === "files,clip,sentence,video" && !docking.isVisible("sentence"), getTicks());
+	const getHeight = (id) => docking.elements.get(docking.findGroup(id)).offsetHeight;
+	const usualHeight = getHeight("video");
+	const closed = click("sentence");
+	check("Unticking a panel behind another tab closes it", closed === "row(files timeline column(clip video))" && getTicks() === "files,clip,video", closed);
+	check("Ticking it adds its tab back, in front", click("sentence") === whole && docking.isVisible("sentence"), describe());
+	check("Tabs go back in their usual order", click("clip", "clip") === whole, describe());
+	check("Video opens below the clip settings, as tall as usual", click("video", "video") === whole && Math.abs(getHeight("video") - usualHeight) < 5, `${describe()} ${getHeight("video")} ${usualHeight}`);
+	check("It doesn't matter which of them is open", click("clip", "video", "video") === "row(files timeline column(sentence video))" && click("clip") === whole, describe());
+	check("They open above the video if that's all there is", click("clip", "sentence", "sentence") === "row(files timeline column(sentence video))" && click("clip") === whole, describe());
+	const alone = click("clip", "sentence", "video", "video");
+	check("With none of them open, they use the side of the window", alone === "row(files timeline video)" && click("clip", "sentence") === whole, `${alone} ${describe()}`);
+	docking.move("clip", { group: docking.findGroup("files"), index: 1 });
+	check("Panels follow the ones they belong with if those were moved", click("sentence", "sentence") === "row(files+clip+sentence timeline video)", describe());
+	localStorage.removeItem(key);
+	container.remove();
+	parked.remove();
+}
+
+function checkSpinners() {
+	const box = document.createElement("div");
+	const canvas = document.createElement("canvas");
+	box.append(canvas);
+	const spinners = new Spinners(canvas);
+	spinners.show([{ key: "a", x: 10, y: 20 }, { key: "b", x: 30, y: 20, back: "#ffffff" }]);
+	const [a, b] = spinners.element.children;
+	spinners.show([{ key: "b", x: 50, y: 20, back: "#ffffff" }, { key: "c", x: 70, y: 20 }]);
+	check("Spinners keep turning while they move, and go once they're not needed", !a.isConnected && a.parentElement === null && b.parentElement === spinners.element && b.style.left === "50px" && spinners.element.children.length === 2);
+	spinners.show([]);
+	check("There are none once everything is ready", spinners.element.children.length === 0);
+
+	// Two clips of a sentence, one by itself and one on a muted track
+	const state = createState();
+	addTrack(state);
+	addTrack(state);
+	const group = addGroup(state, "Voice", { audio: "audio" }, 10);
+	for (const [i, start] of [0, 1, 3].entries()) addClip(state, group, state.tracks[0].id, start, 1, i);
+	addClip(state, group, state.tracks[1].id, 0, 1, 5);
+	state.tracks[1].muted = true;
+	state.clips.forEach((clip) => clip.duration = 1);
+	state.clips[0].sentence = state.clips[1].sentence = 99;
+	const file = { buffer: null, blob: {}, status: "ready" };
+	const coming = new Set();
+	const library = { get: () => file, isMissing: () => false, shifter: { getKey: (run) => run.key, isComing: (key) => coming.has(key) }, crossfades: { isKnown: (state, fade) => fade.isKnown } };
+	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state }, library: library, recording: null, lanes: { clientWidth: 500 }, scroller: { clientHeight: 300 }, runs: new Map(), edges: new Map(), selection: new Set(), scroll: 0, zoom: 0.01, range: null, isSingle: false });
+	const lanes = new Map(state.tracks.map((track, i) => [track.id, { track: track, y: i * 100, height: 99 }]));
+	const find = () => view.getSpinners(lanes, 300);
+	const decoding = find();
+	check("Clips have a spinner while their recording is decoded, and sentences share one", decoding.length === 3 && decoding[0].x === 190 && decoding[0].back && decoding[1].x === 350 && !decoding[1].back && decoding[1].y > 40, JSON.stringify(decoding));
+	file.status = "failed";
+	check("Recordings which can't be decoded don't have one", find().length === 0);
+	Object.assign(file, { buffer: {}, status: "ready" });
+	check("Clips which are ready don't have one", find().length === 0);
+	const clip = state.clips[2];
+	view.runs.set(clip.id, { key: "stretched" });
+	coming.add("stretched");
+	const stretching = find();
+	coming.clear();
+	check("Clips have one on their name while they're stretched", stretching.length === 1 && stretching[0].x === 390 && stretching[0].y < 17 && Boolean(stretching[0].back) && find().length === 0, JSON.stringify(stretching));
+	view.edges.set(clip.id, { before: { isKnown: true }, after: { isKnown: false } });
+	check("They have one until the peaks for their fades are known", find().length === 1);
+	view.zoom = 0.1;
+	check("Tiny clips have no room for one", find().length === 0);
+
+	const files = new Library(null);
+	const audio = Object.assign(files.add("audio", "a.wav", { duration: 1 }), { isListed: true, decoding: Promise.resolve() });
+	const isDecoding = () => getFileRows(files, new Map(), [])[0].rows[0].isDecoding;
+	const during = isDecoding();
+	audio.decoding = null;
+	check("The Files panel shows what's being decoded", during && !isDecoding());
+}
+
 function checkTimelineLinks() {
 	const state = createExample();
 	const first = state.clips[0];
@@ -3708,6 +4597,7 @@ function checkTimelineLinks() {
 	check("Deleting one linked clip removes the pair", state.clips.length === 4 && state.clips.includes(right[0]));
 }
 
+checkSplittingAtMouse();
 checkEditing();
 checkFileGroups();
 await checkFileHistory();
@@ -3716,6 +4606,8 @@ await checkMoreHistory();
 await checkVideos();
 await checkDecodingAhead();
 checkColumns();
+checkSpinners();
+checkDocking();
 checkTimelineLinks();
 
 checkLabels();
@@ -3728,6 +4620,9 @@ checkStretching();
 checkNeighbours();
 checkDetection();
 checkSpectrogram();
+checkPianoRoll();
+checkMovingNotes();
+await checkTunings();
 await checkShifting();
 await checkCrossfades();
 checkDetaching();
@@ -3749,6 +4644,7 @@ checkShortcuts();
 checkRenaming();
 await checkCommands();
 checkTyping();
+checkSeveral();
 checkUndo();
 checkSessions();
 checkPeaks();

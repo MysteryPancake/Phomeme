@@ -167,7 +167,7 @@ export class Files {
 		const pairs = []; // Audio with the transcript which was inside it
 		// Videos are last, as their sound might be one of the other files
 		for (const blob of [...blobs].sort((a, b) => isVideo(a) - isVideo(b))) {
-			this.studio.setStatus(`Importing ${blob.name}...`);
+			this.studio.setStatus(`Importing ${blob.name}...`, false, true);
 			try {
 				if (isTranscript(blob.name)) added.set(blob, [this.addTranscript(blob.name, await readTranscript(blob.name, blob))]);
 				else added.set(blob, isVideo(blob) ? await this.addVideo(blob.name, blob) : [await this.addAudio(blob.name, blob)]);
@@ -308,12 +308,14 @@ export class Files {
 		if (file.kind !== "audio") return true;
 		this.studio.decoded.touch(file);
 		if (file.buffer) return true;
-		this.studio.setStatus(`Loading ${file.name}...`);
+		this.studio.setStatus(`Loading ${file.name}...`, false, true);
 		const { blob } = file;
 		// Several things can ask for it at once
 		if (!file.decoding) file.decoding = this.library.decode(blob);
+		this.queueUpdate(); // The list shows it's being decoded
 		const buffer = await file.decoding.catch(() => null);
 		file.decoding = null;
+		this.queueUpdate();
 		if (file.buffer) return true;
 		if (!buffer) {
 			Object.assign(file, { status: "failed", problem: PROBLEMS.audio });
@@ -325,6 +327,7 @@ export class Files {
 		if (file.duration !== null && !isSameLength(file.duration, buffer.duration)) {
 			Object.assign(file, { blob: null, status: "missing" });
 			this.studio.update();
+			this.studio.setStatus(`${file.name} isn't the same length as before, so it counts as missing`, true);
 			return true;
 		}
 		this.fill(file, file.path, blob, buffer);
@@ -338,7 +341,7 @@ export class Files {
 	// Those from presets aren't downloaded, so this is when their length is found out
 	async prepareVideo(file) {
 		if (file.duration !== null) return true;
-		this.studio.setStatus(`Loading ${file.name}...`);
+		this.studio.setStatus(`Loading ${file.name}...`, false, true);
 		const contents = await readVideo(file.blob || file.path);
 		if (contents) file.duration = contents.duration;
 		else Object.assign(file, { status: "failed", problem: PROBLEMS.video });

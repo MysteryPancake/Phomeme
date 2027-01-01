@@ -23,6 +23,8 @@ export class Menus {
 			lanes: (e) => this.getLanesMenu(e),
 			ruler: (e) => this.getRulerMenu(e),
 			overview: () => [this.studio.getItem("fit")],
+			pianoRoll: (e) => this.studio.pianoRoll.getMenu(e),
+			videoPanel: () => this.studio.videoPanel.getModeItems(),
 			headers: (e) => this.getTrackMenu(e),
 			corner: () => [this.getTrackListItem()],
 			filesPanel: (e) => this.getFilesMenu(e),
@@ -163,8 +165,13 @@ export class Menus {
 			this.studio.getItem("beats"),
 			this.studio.getItem("pitch"),
 			this.studio.getItem("windows"),
+			this.studio.getItem("pianoRoll"),
+			this.studio.getItem("ghostNotes"),
+			this.studio.getItem("autoFit"),
+			this.studio.getItem("tuning"),
 			this.studio.getItem("spectrogram"),
 			this.studio.spectrogramSplit.getScaleItem(),
+			this.studio.videoPanel.getModeItem(),
 			this.studio.getItem("followPlayhead"),
 			this.studio.playback.getBehaviorItem()
 		];
@@ -230,6 +237,7 @@ export class Menus {
 		if (sentence && this.view.isInBar(e.clientY - box.top)) this.studio.select(this.input.getHitIds(hit));
 		else if (!this.view.selection.has(hit.clip.id)) this.studio.select(new Set([hit.clip.id]));
 		const audio = this.studio.files.getClipAudio(hit.clip);
+		const cut = this.studio.editing.findCut(this.input.getPoint(e));
 		const continued = this.input.findContinuedClips({ x: e.clientX - box.left, y: e.clientY - box.top }); // The mouse won't be there once the menu is used
 		return [
 			...this.getLocateItems(this.view.getFiles(hit.clip)),
@@ -240,7 +248,7 @@ export class Menus {
 			ripplePaste,
 			this.studio.getItem("duplicate"),
 			null,
-			this.studio.getItem("split"),
+			this.studio.getItem("split", { label: "Split here", disabled: cut.clips.length === 0, action: () => this.studio.editing.split(cut) }),
 			this.studio.getItem("join", continued ? { disabled: false, action: () => this.studio.editing.join(continued) } : {}),
 			this.studio.getItem("trimStart"),
 			this.studio.getItem("trimEnd"),

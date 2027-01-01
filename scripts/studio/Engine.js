@@ -67,7 +67,7 @@ function getTiming(state, library) {
 	const found = findFades(state);
 	const pops = library.softensCuts ? [...findPops(state, findEdges(found)).values()].map(({ start, end }) => [start, end]) : null; // Volumes can change these
 	const fades = found.map(({ first, second, start, end, middle }) => [first && first.id, second && second.id, start, end, middle]); // Silencing a clip can change these
-	return JSON.stringify([fades, pops, ...state.clips.map((clip) => [clip.id, clip.track, clip.group, clip.kind, clip.offset, clip.start, clip.duration, clip.reversed, clip.stretch, clip.pitch, clip.formants, clip.blend, clip.window])]);
+	return JSON.stringify([fades, pops, ...state.clips.map((clip) => [clip.id, clip.track, clip.group, clip.kind, clip.offset, clip.start, clip.duration, clip.reversed, clip.stretch, clip.pitch, clip.notes, clip.formants, clip.blend, clip.window])]);
 }
 
 function createTracks(context, state, output = context.destination) {

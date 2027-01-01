@@ -23,6 +23,7 @@ import { Mixing } from "./Mixing.js";
 import { MissingSearch } from "./MissingSearch.js";
 import { addCloseButton, getElement, isTyping } from "./Page.js";
 import { PlaybackSettings } from "./PlaybackSettings.js";
+import { PianoRoll } from "./PianoRoll.js";
 import { PitchDetection } from "./PitchDetection.js";
 import { Playback } from "./Playback.js";
 import { Preferences } from "./Preferences.js";
@@ -31,6 +32,7 @@ import { Project } from "./Project.js";
 import { Recording } from "./Recording.js";
 import { RecordingSettings } from "./RecordingSettings.js";
 import { AudioExportWindow } from "./AudioExportWindow.js";
+import { TuningWindow } from "./TuningWindow.js";
 import { Saving } from "./Saving.js";
 import { listenForKeys, readKeys, Shortcuts } from "./Shortcuts.js";
 import { createNewProject, createTab, DEFAULT_NAME } from "./Tab.js";
@@ -63,13 +65,15 @@ class Studio {
 		this.docking = new Docking(getElement("dock"), getElement("parked"), {
 			files: { title: "Files", element: getElement("filesPanel"), side: "left" },
 			clip: { title: "Clip", element: getElement("clipPanel"), side: "right" },
-			sentence: { title: "Sentence", element: getElement("sentencePanel"), side: "right", beside: "clip" },
+			sentence: { title: "Sentence", element: getElement("sentencePanel"), side: "right" },
 			video: { title: "Video", element: getElement("videoPanel"), side: "right" },
 			timeline: { title: "Timeline", element: getElement("timeline") }
 		}, "timeline", DEFAULT_LAYOUT, "phomeme-layout");
 		this.docking.onReset = () => {
 			this.trackList.reset();
 			this.spectrogramSplit.reset();
+			this.pianoRoll.reset();
+			this.videoPanel.reset();
 		};
 		this.shortcuts = new Shortcuts(window.localStorage, "phomeme-shortcuts");
 		watchMouseKeys(this.shortcuts, readKeys);
@@ -117,12 +121,13 @@ class Studio {
 		this.tabs = new Tabs(this, first);
 		this.trackList = new TrackList(this);
 		this.spectrogramSplit = new SpectrogramSplit(this);
+		this.pianoRoll = new PianoRoll(this);
 		this.playback = new Playback(this);
 		this.recording = new Recording(this);
 		this.editing = new ClipEditing(this);
 		this.pitch = new PitchDetection(this);
 		this.clipPanel = new ClipPanel(this);
-		this.videoPanel = new VideoPanel(this, getElement("videoPanel"));
+		this.videoPanel = new VideoPanel(this, getElement("videoPanel"), { storage: window.localStorage, key: "phomeme-video-mode" });
 		this.grid = new GridOptions(this);
 		this.files = new Files(this);
 		this.decoded = new DecodedAudio(this);
@@ -134,6 +139,7 @@ class Studio {
 		this.saving = new Saving(this);
 		this.mixing = new Mixing(this);
 		this.audioExport = new AudioExportWindow(this);
+		this.tuningWindow = new TuningWindow(this);
 		this.dropping = new Dropping(this);
 		this.menus = new Menus(this);
 
@@ -155,7 +161,8 @@ class Studio {
 			pick: () => {
 				this.select(new Set());
 				this.setArea("tracks");
-			}
+			},
+			layOut: () => this.view.layOutRows()
 		});
 	}
 
@@ -172,6 +179,7 @@ class Studio {
 
 	createInput() {
 		return new TimelineInput(this.view, this.project, {
+			scaleTracks: (e) => this.headers.turnWheel(e),
 			select: (ids) => this.select(ids),
 			openClip: (clip, time) => this.tabs.openClip(clip, time),
 			join: (ids) => this.editing.join(ids),
@@ -190,8 +198,10 @@ class Studio {
 		});
 	}
 
-	setStatus(text, isError = false) {
+	// It's busy if it says what's being waited for, until it says something else
+	setStatus(text, isError = false, isBusy = false) {
 		getElement("status").textContent = text;
+		getElement("status").classList.toggle("busy", isBusy);
 		getElement("status").classList.toggle("error", isError);
 	}
 
@@ -250,7 +260,7 @@ class Studio {
 
 	/* What's selected */
 
-	// What the user last clicked decides what Delete and Select all affect. It's "files", "tracks" or "clips"
+	// What the user last clicked decides what Delete and Select all affect. It's "files", "tracks", "clips" or "notes"
 	setArea(area) {
 		this.area = area;
 		document.body.dataset.area = area;
@@ -297,6 +307,8 @@ class Studio {
 		} else if (this.tabs.isFile) {
 			this.selectRange({ top: 0, bottom: 0, start: 0, end: getEnd(this.project.state) });
 			this.finishRange();
+		} else if (this.area === "notes") {
+			this.pianoRoll.editing.selectAll();
 		} else {
 			this.select(new Set(this.project.state.clips.map((clip) => clip.id)));
 		}
@@ -313,6 +325,7 @@ class Studio {
 		this.view.activeTrack = id;
 		this.view.blankRow = null;
 		this.headers.update(id);
+		this.videoPanel.update();
 		this.view.queueDraw();
 	}
 
@@ -330,6 +343,7 @@ class Studio {
 		} else {
 			this.view.blankRow = row;
 			this.headers.update(null);
+			this.videoPanel.update();
 			this.view.queueDraw();
 		}
 	}
@@ -450,10 +464,11 @@ class Studio {
 			if (document.querySelector("dialog:modal")) return;
 			if (e.key === "Escape") {
 				// Escape cancels dragging first, and otherwise clears the range and gap
+				if (this.pianoRoll.editing.cancel()) return;
 				if (!e.defaultPrevented && !this.input.isDragging && !this.project.isChanging && !this.headers.drag && !this.headers.resizing && !isTyping(e.target)) {
 					this.clearRange();
 					this.view.gap = null;
-					this.view.queueDraw();
+					this.pianoRoll.editing.clear();
 				}
 				this.input.cancel();
 				this.headers.cancel();

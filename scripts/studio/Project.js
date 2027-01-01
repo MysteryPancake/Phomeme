@@ -2,11 +2,13 @@
 // Times are in seconds, volumes are in decibels, and panning is from -100 (left) to 100 (right). The audio itself is in Library.js
 //
 // bpm, beats, beatUnit: the tempo and time signature. Use setTempo in Clips.js to change the tempo, as clips follow it. For 6/8, beats is 6 and beatUnit is 8
+// tuning: which pitches the rows of the piano roll are at, see Tunings.js. Only there if it isn't the standard one
 // groups: { id, name, files, duration }, a recording. The files are { audio, transcript }, with the ID of each it has
 // tracks: { id, name, color, volume, pan, muted, solo, height }, from top to bottom. Those which were never resized have no height
 // clips: { id, group, track, start, offset, duration, volume, pan }, where the offset is how far into the recording it begins.
 // Linked timeline clips share a numeric link ID.
-// Clips can also have "stretch", "pitch", "formants", "blend" and "window", see getSound in Clips.js
+// Clips can also have "stretch", "pitch", "formants", "blend" and "window", see getSound in Clips.js.
+// Clips with notes which were changed also have "notes", and "noteEdges" if they were split or joined. See the end of Notes.js
 // Reversed clips also have "reversed", and play the same part of the recording backwards
 // sentences: see Sentences.js. Clips which belong to one also have its ID, as "sentence", and "parts"
 

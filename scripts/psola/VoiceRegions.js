@@ -17,6 +17,8 @@ const SHORTEST = 0.1;
 // tiny pieces have too little sound to agree on which bump of each period is the peak
 const GROWTH = 0.5;
 
+const MOST_MARKS = 50; // Parts to remember the marks of
+
 // Which samples are needed to render some of a recording, as { first, last }
 export function getNeeded(start, end, length, sampleRate) {
 	const reach = Math.ceil((PADDING + GROWTH + SHORTEST + MARGIN) * sampleRate);
@@ -31,6 +33,7 @@ export class VoiceRegions {
 		this.length = channels[0].length;
 		this.offset = mono.offset;
 		this.measurements = measureVoice(mono.samples, sampleRate);
+		this.marks = new Map(); // Marks by the part they're for and its detection, until anything else is searched
 		this.searches = new Map(); // What was searched with each detection settings, see getSearched
 	}
 
@@ -41,16 +44,22 @@ export class VoiceRegions {
 
 	// The channels only have the samples from getNeeded, beginning at "first". The start and end are whole samples in the recording.
 	// The detection is a list of parts, see cropParts in Detection.js. The other settings are in renderDefaults
-	render(channels, first, { detection = [], ...settings }) {
-		const { start, end } = settings;
+	// A pitch function gets positions in the recording. The last result can be given as "before", see renderMarks in Psola.js
+	render(channels, first, { detection = [], ...settings }, before = null) {
+		const { start, end, pitch = 1 } = settings;
 		const padding = Math.ceil(PADDING * this.sampleRate);
 		const from = Math.max(0, start - padding);
 		const to = Math.min(this.length, end + padding);
-		const mono = prepareMono(channels, this.offset).samples;
-		const chains = this.findChains(mono, first, from, to, detection).map((chain) => chain.map((peak) => peak - from));
 		const crop = (samples) => samples.subarray(from - first, to - first);
-		const marks = createMarks(crop(mono), this.sampleRate, chains, this.measurements.loudness);
-		return renderMarks(channels.map(crop), marks, { ...settings, start: start - from, end: end - from });
+		const key = JSON.stringify([from, to, detection]);
+		if (!this.marks.has(key)) {
+			const mono = prepareMono(channels, this.offset).samples;
+			const chains = this.findChains(mono, first, from, to, detection).map((chain) => chain.map((peak) => peak - from));
+			if (this.marks.size >= MOST_MARKS) this.marks.clear();
+			this.marks.set(key, createMarks(crop(mono), this.sampleRate, chains, this.measurements.loudness));
+		}
+		const marks = this.marks.get(key);
+		return renderMarks(channels.map(crop), marks, { ...settings, pitch: typeof pitch === "function" ? (position, original) => pitch(position + from, original) : pitch, start: start - from, end: end - from }, before);
 	}
 
 	// The pitch at every peak between two samples, as { times, pitches } in seconds and Hz. The channels are the same as for rendering.
@@ -105,6 +114,7 @@ export class VoiceRegions {
 			searched.push({ start: start, end: end, chains: this.detect(mono, first, start, end, settings) });
 		}
 		if (missing.length > 0) {
+			this.marks.clear();
 			searched = join(searched);
 			this.searches.set(JSON.stringify(settings), searched);
 		}

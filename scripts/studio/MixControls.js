@@ -1,8 +1,9 @@
 // The volume and panning controls, shared by tracks and clips. Each is a knob and a number, and its tooltip says which it is.
-// Drag the knob or the number up or down to change it, or scroll over either. Double click the knob to reset it, or click the number to type
+// Drag the knob or the number up or down to change it, or scroll over either. Double click the knob to reset it, or click the number to type.
+// If several things are selected and they're different, turning it changes them all by the same amount. Typing or resetting makes them the same
 import { LONGEST_STRETCH, LOUDEST, SHORTEST_STRETCH, SILENT, WIDEST_SHIFT } from "./Clips.js";
 import { getDragSpeed, isCtrl, isFine } from "./Controls.js";
-import { addNumberEditing } from "./NumberEditing.js";
+import { addNumberEditing, formatOffset } from "./NumberEditing.js";
 
 const RADIUS = 9;
 const SWEEP = 135; // Degrees from the top to the lowest value
@@ -51,13 +52,15 @@ export function findControl(target) {
 }
 
 class Knob {
-	// Options are { label, low, high, perPixel, step, fineStep, wheelStep, format(value), parse(text), apply(state, value) }.
-	// They all start at 0, which points up. parse returns null if it doesn't understand
+	// Options are { label, low, high, perPixel, step, fineStep, wheelStep, unit, format(value), parse(text), apply(state, edit) }.
+	// They all start at 0, which points up. parse returns null if it doesn't understand. "edit" is a function which takes the value something has
+	// now and returns the new one, and apply should use it on everything which is selected
 	constructor(project, options) {
 		this.project = project;
 		Object.assign(this, options);
 		this.value = 0;
 		this.drag = null;
+		this.turning = null; // While it's being changed: { isMixed, at, low, high, offset }. If the values are different, "at" is how far they've all moved
 
 		this.element = document.createElement("div");
 		this.element.className = `control ${this.label.toLowerCase()}`;
@@ -82,7 +85,7 @@ class Knob {
 		controls.set(this.element, this);
 		this.addListeners();
 		this.addTyping();
-		this.show(0);
+		this.show([0]);
 	}
 
 	createPicture() {
@@ -107,27 +110,59 @@ class Knob {
 		this.needle.setAttribute("d", `M${toPoint(degrees, 1)}L${toPoint(degrees, 6)}`);
 	}
 
-	// Null means several things are selected and they're different. Changing it makes them the same
-	show(newValue) {
-		this.isMixed = newValue === null;
-		this.value = this.isMixed ? 0 : newValue;
-		const text = this.isMixed ? "Varies" : this.format(this.value);
+	// Takes the value of everything which is selected. If they're different it's blank, and shows how much they've changed by while it's turned
+	show(values) {
+		this.values = values;
+		this.isMixed = values.some((value) => value !== values[0]);
+		const isOffset = this.turning !== null && this.turning.isMixed;
+		this.value = isOffset ? this.turning.offset : this.isMixed ? 0 : values[0];
+		const text = isOffset ? formatOffset(this.value, this.unit) : this.isMixed ? "Varies" : this.format(this.value);
 		this.draw();
-		if (document.activeElement !== this.number) this.number.value = this.isMixed ? "" : this.format(this.value);
+		if (document.activeElement !== this.number) this.number.value = this.isMixed && !isOffset ? "" : text;
 		this.element.title = `${this.label}: ${text}`;
 		this.element.classList.toggle("changed", this.value !== 0);
-		this.element.classList.toggle("mixed", this.isMixed);
+		this.element.classList.toggle("mixed", this.isMixed && !isOffset);
 		this.knob.setAttribute("aria-valuenow", this.value);
 		this.knob.setAttribute("aria-valuetext", text);
 	}
 
-	limit(value, step = this.fineStep) {
+	limit(value, step = this.fineStep, { low, high } = this) {
 		const rounded = Math.round(value / step) * step;
-		return Math.max(this.low, Math.min(this.high, parseFloat(rounded.toFixed(3))));
+		return Math.max(low, Math.min(high, parseFloat(rounded.toFixed(3))));
 	}
 
+	// Gives everything the same value
 	set(value) {
-		this.project.change((state) => this.apply(state, this.limit(value)));
+		this.project.change((state) => this.apply(state, () => this.limit(value)));
+	}
+
+	/* Turning it. Call start, then turnBy for each movement, then finish */
+
+	start() {
+		this.project.begin(); // This can finish another change, so check the values afterwards
+		const { isMixed, values, low, high } = this;
+		// Different values can move until all of them have reached an end
+		const limits = isMixed ? { low: low - Math.max(...values), high: high - Math.min(...values) } : { low, high };
+		this.turning = { isMixed, ...limits, at: isMixed ? 0 : this.value, offset: 0 };
+	}
+
+	// Going past an end doesn't count, so turning back works straight away
+	turnBy(amount, isFine) {
+		const { turning } = this;
+		turning.at = Math.max(turning.low, Math.min(turning.high, turning.at + amount));
+		const value = this.limit(turning.at, isFine ? this.fineStep : this.step, turning);
+		turning.offset = value;
+		// Each stops at the ends by itself, and always counts from where it began, so turning back brings back their differences.
+		// They aren't rounded to a step, or that would change the differences too
+		const edit = turning.isMixed ? (before) => parseFloat(Math.max(this.low, Math.min(this.high, before + value)).toFixed(6)) : () => value;
+		this.project.update((state) => this.apply(state, edit));
+	}
+
+	finish(isAccepted = true) {
+		this.turning = null;
+		if (isAccepted) this.project.commit();
+		else this.project.cancel();
+		this.show(this.values); // Something else could have finished the change already
 	}
 
 	reset() {
@@ -141,20 +176,12 @@ class Knob {
 		];
 	}
 
-	dragBy(amount, isFine) {
-		const drag = this.drag;
-		if (!drag.moved) this.project.begin();
-		drag.moved = true;
-		drag.value = Math.max(this.low, Math.min(this.high, drag.value + amount));
-		this.project.update((state) => this.apply(state, this.limit(drag.value, isFine ? this.fineStep : this.step)));
-	}
-
 	addListeners() {
 		const element = this.knob;
 		element.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
 			element.setPointerCapture(e.pointerId);
-			this.drag = { y: e.clientY, value: this.value, distance: 0, moved: false };
+			this.drag = { y: e.clientY, distance: 0, moved: false };
 		});
 		element.addEventListener("pointermove", (e) => {
 			const drag = this.drag;
@@ -164,11 +191,14 @@ class Knob {
 			drag.distance += Math.abs(up);
 			drag.y = e.clientY;
 			// Up turns it clockwise
-			if (drag.moved || drag.distance >= 3) this.dragBy(up * this.perPixel * getDragSpeed(e), isFine(e));
+			if (!drag.moved && drag.distance < 3) return;
+			if (!drag.moved) this.start();
+			drag.moved = true;
+			this.turnBy(up * this.perPixel * getDragSpeed(e), isFine(e));
 		});
 		element.addEventListener("pointerup", () => {
-			if (this.drag && this.drag.moved) this.project.commit();
-			this.finishDrag();
+			if (this.drag && this.drag.moved) this.finish();
+			this.drag = null;
 		});
 		element.addEventListener("pointercancel", () => this.cancel());
 		element.addEventListener("dblclick", () => this.reset());
@@ -183,7 +213,9 @@ class Knob {
 			if (e.key === "Enter") {
 				this.number.focus();
 			} else if (moves[e.key] && !this.drag) {
-				this.set(this.value + moves[e.key] * (isCtrl(e) ? this.fineStep : this.step));
+				this.start();
+				this.turnBy(moves[e.key] * (isCtrl(e) ? this.fineStep : this.step), true);
+				this.finish();
 			} else {
 				return;
 			}
@@ -192,64 +224,60 @@ class Knob {
 		});
 	}
 
-	finishDrag() {
+	cancel() {
+		if (this.drag && this.drag.moved) this.finish(false);
 		this.drag = null;
 	}
 
-	cancel() {
-		if (this.drag && this.drag.moved) this.project.cancel();
-		this.finishDrag();
-	}
-
 	addTyping() {
-		let before = 0;
+		let last = 0;
 		addNumberEditing(this.number, (text) => {
 			const value = this.parse(text);
 			if (value !== null) this.set(value);
-			this.show(this.isMixed ? null : this.value); // Tidies what was typed, or puts it back
+			this.show(this.values); // Tidies what was typed, or puts it back
 		}, {
 			getScale: () => this.perPixel,
 			step: this.wheelStep,
 			start: () => {
-				before = this.value;
-				this.project.begin();
+				last = 0;
+				this.start();
 			},
 			move: (amount, isFine) => {
-				const value = Math.max(this.low, Math.min(this.high, before + amount));
-				before = value - amount; // Going past an end doesn't count, so turning back works straight away
-				this.project.update((state) => this.apply(state, this.limit(value, isFine ? this.fineStep : this.step)));
+				this.turnBy(amount - last, isFine);
+				last = amount;
 			},
-			end: () => this.project.commit(),
-			cancel: () => this.project.cancel()
+			end: () => this.finish(),
+			cancel: () => this.finish(false)
 		}, this.knob);
 	}
 }
 
-// Both controls in a row. "change" gets the state, "volume" or "pan", and the new value
+// Both controls in a row. "change" gets the state, "volume" or "pan", and a function which takes the old value and returns the new one
 export class MixControls {
 	constructor(project, change) {
 		this.volume = new Knob(project, {
-			label: "Volume", low: SILENT, high: LOUDEST, perPixel: 0.25, step: 0.5, fineStep: 0.1, wheelStep: 1,
-			format: formatVolume, parse: parseVolume, apply: (state, value) => change(state, "volume", value)
+			label: "Volume", low: SILENT, high: LOUDEST, perPixel: 0.25, step: 0.5, fineStep: 0.1, wheelStep: 1, unit: " dB",
+			format: formatVolume, parse: parseVolume, apply: (state, edit) => change(state, "volume", edit)
 		});
 		this.pan = new Knob(project, {
-			label: "Panning", low: -100, high: 100, perPixel: 1.25, step: 1, fineStep: 1, wheelStep: 10,
-			format: formatPan, parse: parsePan, apply: (state, value) => change(state, "pan", value)
+			label: "Panning", low: -100, high: 100, perPixel: 1.25, step: 1, fineStep: 1, wheelStep: 10, unit: "",
+			format: formatPan, parse: parsePan, apply: (state, edit) => change(state, "pan", edit)
 		});
 		this.element = document.createElement("div");
 		this.element.className = "mixControls";
 		this.element.append(this.volume.element, this.pan.element);
 	}
 
-	show(volume, pan) {
-		this.volume.show(volume);
-		this.pan.show(pan);
+	// Both are lists, with the value of everything which is selected
+	show(volumes, pans) {
+		this.volume.show(volumes);
+		this.pan.show(pans);
 	}
 }
 
 // Pitch is shown in semitones, and stretching as a percentage of the original length. Clips store both as ratios
 function toSemitones(ratio) {
-	return ratio === null ? null : Math.round(Math.log2(ratio) * 1200) / 100;
+	return Math.round(Math.log2(ratio) * 1200) / 100;
 }
 
 export function formatPitch(semitones) {
@@ -271,27 +299,29 @@ export function parseStretch(text) {
 	return /^(\d+\.?\d*|\.\d+)$/.test(clean) ? parseFloat(clean) - 100 : null;
 }
 
-// Only clips have these, and the Clip panel puts them in rows. "change" gets the state, "pitch", "stretch" or "formants", and the new ratio
+// Only clips have these, and the Clip panel puts them in rows. "change" gets the state, "pitch", "stretch" or "formants", and a function
+// which takes the old ratio and returns the new one
 export class ShiftControls {
 	constructor(project, change) {
 		const limit = 12 * Math.log2(WIDEST_SHIFT);
 		const createSemitones = (label, name) => {
 			return new Knob(project, {
-				label: label, low: -limit, high: limit, perPixel: 0.1, step: 1, fineStep: 0.01, wheelStep: 1,
-				format: formatPitch, parse: parsePitch, apply: (state, value) => change(state, name, Math.pow(2, value / 12))
+				label: label, low: -limit, high: limit, perPixel: 0.1, step: 1, fineStep: 0.01, wheelStep: 1, unit: " st",
+				format: formatPitch, parse: parsePitch, apply: (state, edit) => change(state, name, (ratio) => Math.pow(2, edit(Math.log2(ratio) * 12) / 12))
 			});
 		};
 		this.pitch = createSemitones("Pitch", "pitch");
 		this.formants = createSemitones("Formants", "formants");
 		this.stretch = new Knob(project, {
-			label: "Stretch", low: (SHORTEST_STRETCH - 1) * 100, high: (LONGEST_STRETCH - 1) * 100, perPixel: 0.5, step: 1, fineStep: 0.1, wheelStep: 5,
-			format: formatStretch, parse: parseStretch, apply: (state, value) => change(state, "stretch", 1 + value / 100)
+			label: "Stretch", low: (SHORTEST_STRETCH - 1) * 100, high: (LONGEST_STRETCH - 1) * 100, perPixel: 0.5, step: 1, fineStep: 0.1, wheelStep: 5, unit: "%",
+			format: formatStretch, parse: parseStretch, apply: (state, edit) => change(state, "stretch", (ratio) => 1 + edit((ratio - 1) * 100) / 100)
 		});
 	}
 
-	show(pitch, stretch, formants) {
-		this.pitch.show(toSemitones(pitch));
-		this.formants.show(toSemitones(formants));
-		this.stretch.show(stretch === null ? null : Math.round((stretch - 1) * 1000) / 10);
+	// Lists of ratios, one for each clip
+	show(pitches, stretches, formants) {
+		this.pitch.show(pitches.map(toSemitones));
+		this.formants.show(formants.map(toSemitones));
+		this.stretch.show(stretches.map((stretch) => Math.round((stretch - 1) * 1000) / 10));
 	}
 }

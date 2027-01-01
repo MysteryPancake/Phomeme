@@ -5,7 +5,7 @@ import { getFileUses } from "./Recordings.js";
 
 const AT_ONCE = 3; // How many to decode together. The browser does this on other threads
 const LIMIT = 512 * 1024 * 1024; // Bytes. Nothing is forgotten until there's more than this
-const KEEP_TIME = 30000; // Milliseconds since something was last used, so undo and listening to alternatives don't have to wait
+const KEEP_TIME = 30000; // Milliseconds since something was last used, so undo doesn't have to wait
 
 function getSize({ buffer }) {
 	return buffer ? buffer.length * buffer.numberOfChannels * 4 : 0;

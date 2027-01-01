@@ -23,13 +23,13 @@ export function getSourceEnd(clip) {
 
 // If a clip can't play its recording as it is. The other settings from getSound do nothing by themselves
 export function isShifted(clip) {
-	return clip.stretch !== undefined || clip.pitch !== undefined || clip.formants !== undefined;
+	return clip.stretch !== undefined || clip.pitch !== undefined || clip.formants !== undefined || clip.notes !== undefined;
 }
 
 // The PSOLA settings of a clip, see renderDefaults in Psola.js. Clips only have those which were changed.
-// The interpolation isn't here, as it's for everything
-export function getSound({ stretch = 1, pitch = 1, formants = 1, blend = renderDefaults.blend, window = renderDefaults.window }) {
-	return { stretch, pitch, formants, blend, window };
+// The interpolation isn't here, as it's for everything. ShiftWorker.js adds the notes to the pitch
+export function getSound({ stretch = 1, pitch = 1, formants = 1, blend = renderDefaults.blend, window = renderDefaults.window, notes }) {
+	return { stretch, pitch, formants, blend, window, notes };
 }
 
 // Which time in the recording is heard at a time in the project. Reversed clips play the same part of it, backwards
@@ -114,6 +114,20 @@ export function getHeight(track) {
 
 export function setHeight(track, height) {
 	track.height = clamp(Math.round(height), SMALLEST_TRACK, TALLEST_TRACK);
+}
+
+// Makes every track taller or shorter by the same amount, as far as each can go
+export function scaleHeights(tracks, amount) {
+	for (const track of tracks) {
+		const height = getHeight(track);
+		if (Math.round(height * amount) !== height) setHeight(track, height * amount);
+	}
+}
+
+// How much they can be scaled before none of them change any more
+export function getScaleLimits(tracks) {
+	const heights = tracks.map(getHeight);
+	return { low: SMALLEST_TRACK / Math.max(...heights), high: TALLEST_TRACK / Math.min(...heights) };
 }
 
 export function rowToY(tracks, row) {
@@ -355,6 +369,11 @@ function setRatio(clip, name, value) {
 	else clip[name] = value;
 }
 
+// Clips can be given the same value, or a function which takes what each has now and returns the new one. That keeps them different
+function getNew(value, before) {
+	return typeof value === "function" ? value(before) : value;
+}
+
 // The start stays where it is
 export function changeStretch(clip, stretch) {
 	const length = clip.duration / getStretch(clip);
@@ -375,7 +394,7 @@ export function setSource(clip, start, end) {
 	setRatio(clip, "stretch", clip.duration / (end - start));
 }
 
-// Gives clips the same stretch. Those which touch, or are from the same sentence, still follow each other afterwards
+// Gives clips a new stretch. Those which touch, or are from the same sentence, still follow each other afterwards
 export function stretchClips(state, ids, stretch) {
 	ids = linkedIds(state, ids);
 	const last = new Map(); // The clip before on each track, with where it used to end
@@ -385,7 +404,7 @@ export function stretchClips(state, ids, stretch) {
 		const gap = before ? clip.start - before.end : 0;
 		const isFollowing = before && (Math.abs(gap) < 0.0015 || (clip.sentence && clip.sentence === before.clip.sentence));
 		if (isFollowing) clip.start = clipEnd(before.clip) + gap;
-		changeStretch(clip, stretch);
+		changeStretch(clip, getNew(stretch, getStretch(clip)));
 	}
 }
 
@@ -407,14 +426,14 @@ export function stretchEdge(state, held, time, isStart) {
 // The pitch is a ratio, so 2 is an octave up
 export function shiftPitch(state, ids, pitch) {
 	for (const clip of state.clips) {
-		if (ids.has(clip.id)) setRatio(clip, "pitch", clamp(pitch, 1 / WIDEST_SHIFT, WIDEST_SHIFT));
+		if (ids.has(clip.id)) setRatio(clip, "pitch", clamp(getNew(pitch, getSound(clip).pitch), 1 / WIDEST_SHIFT, WIDEST_SHIFT));
 	}
 }
 
 // Moves the resonances of the voice without changing the pitch, so 2 sounds like a throat half as long
 export function shiftFormants(state, ids, formants) {
 	for (const clip of state.clips) {
-		if (ids.has(clip.id)) setRatio(clip, "formants", clamp(formants, 1 / WIDEST_SHIFT, WIDEST_SHIFT));
+		if (ids.has(clip.id)) setRatio(clip, "formants", clamp(getNew(formants, getSound(clip).formants), 1 / WIDEST_SHIFT, WIDEST_SHIFT));
 	}
 }
 
@@ -577,7 +596,7 @@ export function closeGap(state, gap, allTracks = false) {
 }
 
 // Ranges are { top, bottom, start, end }, where the top and bottom are rows. They can include rows with no track yet
-function getRangeTracks(state, { top, bottom }) {
+export function getRangeTracks(state, { top, bottom }) {
 	return state.tracks.slice(top, bottom + 1).map((track) => track.id);
 }
 
@@ -688,6 +707,30 @@ export function rippleRemoveClips(state, ids, allTracks = false) {
 	const removed = state.clips.filter((clip) => ids.has(clip.id)).map((clip) => ({ clip: clip, start: clip.start, end: clipEnd(clip) }));
 	removeClips(state, ids);
 	closeRemoved(state, removed, allTracks);
+}
+
+// Deletes parts of clips, as a list of { id, start, end }, and the same time from any linked to them. Other clips which overlap them are left alone,
+// unless every track ripples. Returns the clips which were cut out
+export function removeParts(state, parts, isRipple = false, allTracks = false) {
+	const removed = [];
+	// The last first, as splitting gives whatever is after it another ID
+	for (const { id, start, end } of [...parts].sort((a, b) => b.start - a.start)) {
+		const clip = findById(state.clips, id);
+		if (!clip) continue;
+		const row = state.tracks.findIndex((track) => track.id === clip.track);
+		const pieces = detachRange(state, new Set([id]), { top: row, bottom: row, start: start, end: end });
+		state.clips = state.clips.filter((other) => !pieces.includes(other));
+		removed.push(...pieces.map((piece) => ({ clip: piece, start: piece.start, end: clipEnd(piece) })));
+	}
+	dropSingleLinks(state.clips);
+	if (isRipple) closeRemoved(state, removed, allTracks);
+	return removed.map(({ clip }) => clip);
+}
+
+// Copies parts of clips, for pasteOnRow. They're cut out of another copy of the project, so it's always what removeParts would take
+export function copyParts(state, parts) {
+	const copy = structuredClone(state);
+	return copyClips(copy, removeParts(copy, parts));
 }
 
 // Even an empty range can be closed, if there's something after it

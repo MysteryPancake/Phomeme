@@ -1,6 +1,6 @@
 // The names, buttons and dials on the left of the tracks
 
-import { findById, getHeight, moveTrack, rowToY, setHeight, TRACK_COLORS, yToRow } from "./Clips.js";
+import { findById, getHeight, getScaleLimits, moveTrack, rowToY, scaleHeights, setHeight, TRACK_COLORS, yToRow } from "./Clips.js";
 import { getDragSpeed } from "./Controls.js";
 import { Meter } from "./Meter.js";
 import { MixControls } from "./MixControls.js";
@@ -9,6 +9,7 @@ const DRAG_START = 4; // Pixels before a click becomes a drag
 const METER_HEIGHT = 104; // Tracks shorter than these hide some of their controls
 const MIX_HEIGHT = 70;
 const NAME_HEIGHT = 24;
+const WHEEL_PAUSE = 500; // Milliseconds before scrolling again is another undo
 
 function createToggle(text, label, onClick) {
 	const button = document.createElement("button");
@@ -20,7 +21,8 @@ function createToggle(text, label, onClick) {
 }
 
 export class TrackHeaders {
-	// The actions are { activate(id), pick(id) }. Picking means the track itself was clicked, not one of its controls
+	// The actions are { activate(id), pick(id), layOut() }. Picking means the track itself was clicked, not one of its controls. Laying out
+	// makes enough room to scroll after their heights change
 	constructor(container, project, actions) {
 		this.container = container;
 		this.project = project;
@@ -28,8 +30,10 @@ export class TrackHeaders {
 		this.headers = new Map(); // Kept between updates, so typing and dragging aren't interrupted
 		this.drag = null;
 		this.resizing = null; // While dragging a track's bottom edge: { id, y, height }
+		this.wheel = null; // While scrolling to resize every track: { before, amount, timer }
 		this.addDragging();
 		this.addResizing();
+		this.addScaling();
 	}
 
 	changeTrack(id, edit) {
@@ -68,7 +72,10 @@ export class TrackHeaders {
 		buttons.className = "group";
 		buttons.append(header.mute, header.solo);
 
-		header.mix = new MixControls(this.project, (state, name, value) => { findById(state.tracks, id)[name] = value; });
+		header.mix = new MixControls(this.project, (state, name, edit) => {
+			const track = findById(state.tracks, id);
+			track[name] = edit(track[name]);
+		});
 		header.element.append(header.name, buttons, header.mix.element, this.createMeter(header), this.createEdge());
 		return header;
 	}
@@ -182,6 +189,59 @@ export class TrackHeaders {
 		}, true);
 	}
 
+	// Scrolling is the same as a drag, which ends after a pause or once anything else is pressed. So it's a single undo
+	addScaling() {
+		// Resizing can put a knob under the mouse, which would use the wheel itself
+		this.container.addEventListener("wheel", (e) => {
+			if (!this.wheel || !(e.ctrlKey || e.metaKey)) return;
+			e.stopPropagation();
+			this.turnWheel(e);
+		}, { capture: true, passive: false });
+		window.addEventListener("pointerdown", () => this.finishWheel(), true);
+		window.addEventListener("keydown", (e) => {
+			if (e.key !== "Control" && e.key !== "Meta") this.finishWheel();
+		}, true);
+	}
+
+	// Something else could have finished it already, by changing the project
+	get isScaling() {
+		return this.wheel !== null && this.project.session.before === this.wheel.before;
+	}
+
+	// Makes every track taller or shorter, and keeps what's under the mouse in place
+	turnWheel(e) {
+		e.preventDefault();
+		if (!this.isScaling) {
+			this.finishWheel();
+			if (this.project.isChanging || e.buttons !== 0 || this.project.state.tracks.length === 0) return;
+			this.wheel = { before: this.project.state, amount: 1, timer: null };
+			this.project.begin();
+		}
+		const { wheel } = this;
+		const { low, high } = getScaleLimits(wheel.before.tracks);
+		wheel.amount = Math.max(low, Math.min(high, wheel.amount * Math.exp(-(e.deltaY || e.deltaX) * 0.002)));
+		clearTimeout(wheel.timer);
+		wheel.timer = setTimeout(() => this.finishWheel(), WHEEL_PAUSE);
+
+		const scroller = this.container.parentElement;
+		const { tracks } = this.project.state;
+		const y = e.clientY - this.container.getBoundingClientRect().top;
+		const row = yToRow(tracks, y);
+		const fraction = (y - rowToY(tracks, row)) / getHeight(tracks[row]);
+		const top = scroller.scrollTop;
+		this.project.update((state) => scaleHeights(state.tracks, wheel.amount));
+		this.actions.layOut();
+		const now = this.project.state.tracks;
+		scroller.scrollTop = top + rowToY(now, row) + fraction * getHeight(now[row]) - y;
+	}
+
+	finishWheel() {
+		if (!this.wheel) return;
+		clearTimeout(this.wheel.timer);
+		if (this.isScaling) this.project.commit();
+		this.wheel = null;
+	}
+
 	moveDragged() {
 		// Uses the heights from before it moved. Otherwise swapping with a taller track could put the mouse over that
 		// track again, and they'd keep swapping back
@@ -209,6 +269,7 @@ export class TrackHeaders {
 	}
 
 	cancel() {
+		this.finishWheel();
 		if (this.resizing || (this.drag && this.drag.moved)) this.project.cancel();
 		this.resizing = null;
 		this.finishDrag();
@@ -238,7 +299,7 @@ export class TrackHeaders {
 				button.classList.toggle("on", isOn);
 				button.setAttribute("aria-pressed", isOn);
 			}
-			header.mix.show(track.volume, track.pan);
+			header.mix.show([track.volume], [track.pan]);
 		});
 		// Lines up the empty rows below the last track
 		this.container.style.backgroundPositionY = `${rowToY(tracks, tracks.length)}px`;

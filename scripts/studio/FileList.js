@@ -16,6 +16,7 @@ export class FileList {
 	// The header is where the names of the columns go, which are from FileColumns.js.
 	// "getEntries" returns { id, name, fileName, type, contents, details, isMissing, isUnsaved, isShown, isOpen, depth, kind } for each row,
 	// and whatever else the columns show. Rows with "isDownloading" have a bar for their "progress", from 0 to 1, or null if it isn't known.
+	// Those with "isDecoding" have a spinner.
 	// IDs are text. The type is "session", "file", "fileGroup" for files which are grouped, "groupFile" for a file inside one, or "folder".
 	// The kind is "audio", "transcript" or "video", for the picture. Only rows which can open have "isOpen", and an arrow instead of a picture, and the depth is how many
 	// rows it's inside. The details are for the tooltip, and so is the file name, which has its extension.
@@ -206,7 +207,7 @@ export class FileList {
 		const [, ...cells] = this.columns.shown;
 		this.rebuild();
 		this.items.forEach((item, i) => {
-			const { name, fileName, contents, details, isUnsaved, isShown, isMissing, isOpen, isDownloading = false, progress } = this.entries[i];
+			const { name, fileName, contents, details, isUnsaved, isShown, isMissing, isOpen, isDownloading = false, progress, isDecoding = false } = this.entries[i];
 			if (isOpen !== undefined) item.setAttribute("aria-expanded", isOpen);
 			item.classList.toggle("missing", isMissing);
 			item.classList.toggle("unsaved", isUnsaved);
@@ -214,6 +215,7 @@ export class FileList {
 			item.classList.toggle("open", Boolean(isOpen));
 			item.classList.toggle("downloading", isDownloading);
 			item.classList.toggle("unknown", isDownloading && progress === null);
+			item.classList.toggle("decoding", isDecoding);
 			item.style.setProperty("--progress", isDownloading ? progress ?? 1 : 0);
 			item.title = [fileName || name, contents, details].filter(Boolean).join("\n");
 			cells.forEach((column, j) => {

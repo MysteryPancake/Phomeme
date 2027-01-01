@@ -35,6 +35,7 @@
 					<button id="selectTool" class="icon" title="Select tool" aria-label="Select tool" aria-pressed="true"><span class="picture select"></span></button>
 					<button id="slipTool" class="icon" title="Slip tool" aria-label="Slip tool" aria-pressed="false"><span class="picture slip"></span></button>
 					<button id="rippleTool" class="icon" title="Ripple edit tool" aria-label="Ripple edit tool" aria-pressed="false"><span class="picture ripple"></span></button>
+					<button id="driftTool" class="icon" title="Pitch drift tool" aria-label="Pitch drift tool" aria-pressed="false"><span class="picture drift"></span></button>
 				</div>
 				<button id="zoomIn" class="icon" title="Zoom in" aria-label="Zoom in"><span class="picture zoom-in"></span></button>
 				<button id="zoomOut" class="icon" title="Zoom out" aria-label="Zoom out"><span class="picture zoom-out"></span></button>
@@ -61,12 +62,7 @@
 				<div id="fileColumns" role="group" aria-label="Columns"></div>
 				<ul id="files" role="listbox" aria-label="Files" aria-multiselectable="true" tabindex="0"></ul>
 			</div>
-			<div id="videoPanel">
-				<video muted playsinline crossorigin="anonymous" aria-label="Video preview"></video>
-				<canvas role="img" aria-label="Video preview" hidden></canvas>
-				<span>No video at the playhead</span>
-				<div class="loading" role="status" aria-label="Loading video" hidden></div>
-			</div>
+			<div id="videoPanel"></div>
 			<div id="clipPanel" class="panel">
 				<div id="clipSettings" class="settings" hidden>
 					<p id="clipTitle"></p>
@@ -137,6 +133,22 @@
 						</div>
 					</div>
 				</div>
+				<div id="pianoEdge" title="Drag to resize, double click to reset" hidden></div>
+				<div id="pianoRoll" hidden>
+					<div id="pianoRows">
+						<div id="pianoWindow">
+							<canvas id="pianoKeys" aria-label="Piano keys"></canvas>
+							<div id="pianoButtons" role="group" aria-label="Piano roll">
+								<button id="ghostNotes" class="icon" title="Show the notes of other tracks, and those outside the selected time, as ghosts" aria-label="Ghost notes" aria-pressed="true"><span class="picture ghost-notes"></span></button>
+								<button id="autoFit" title="Fit the notes on screen by moving up or down and changing the height of the keys" aria-pressed="true">Auto-Fit</button>
+							</div>
+							<div id="pianoLanes">
+								<canvas id="pianoNotes" aria-label="Notes"></canvas>
+								<div id="pianoPlayhead"></div>
+							</div>
+						</div>
+					</div>
+				</div>
 			</div>
 		</div>
 		<dialog id="preferences" aria-label="Preferences">
@@ -167,23 +179,41 @@
 					<details>
 						<summary>Mouse controls</summary>
 						<dl>
-							<dt>Scroll through the tracks</dt><dd>Scroll over the track list, or hold Ctrl and scroll over the timeline</dd>
-							<dt>Zoom or move sideways</dt><dd>Scroll over the timeline to zoom, or hold Shift to move sideways. The keys can be changed above</dd>
+							<dt>Scroll through the tracks</dt><dd>Scroll over the track list, or hold Ctrl and scroll over the tracks</dd>
+							<dt>Change the height of every track</dt><dd>Hold Ctrl and scroll over the track list. Drag the bottom edge of a track to only change that one</dd>
+							<dt>Zoom or move sideways</dt><dd>Scroll over the tracks to zoom, or hold Shift to move sideways. The keys can be changed above</dd>
+							<dt>Move up or down the piano roll</dt><dd>Scroll over the piano keys, or hold Ctrl and scroll over the notes</dd>
+							<dt>Keep the notes on screen in view</dt><dd>Turn on Auto-Fit beside the piano keys. Moving up or down yourself lasts until you zoom or move sideways</dd>
+							<dt>Show the notes which aren't selected</dt><dd>Ghost notes are the grey ones, which can be turned off beside the piano keys. To change the notes of several tracks, select clips on each of them</dd>
+							<dt>Show only some of the notes</dt><dd>Drag over clips to select a range of time on one or more tracks. Every note it touches is shown. Click an empty part of the piano roll to see all of them again</dd>
+							<dt>Move the playhead on the piano roll</dt><dd>Click an empty part of it. Dragging selects notes instead</dd>
+							<dt>Select notes</dt><dd>Click one, or drag a box around several. Hold Ctrl or Shift to add or remove them</dd>
+							<dt>Change the pitch of notes</dt><dd>Drag them up or down, or press Up or Down. They move by whole rows unless Alt is held</dd>
+							<dt>Use another tuning on the piano roll</dt><dd>Choose Tuning in the View menu. Scala files can be imported there</dd>
+							<dt>Split a note</dt><dd>Put the mouse where it should be split and press K, or right click there. If the mouse isn't over a note, it's split at the playhead</dd>
+							<dt>Delete notes</dt><dd>Select them and press Delete, which cuts them out of their clip. Shift+Delete also closes the gap</dd>
+							<dt>Cut, copy and paste notes</dt><dd>Select them and press Ctrl+X or Ctrl+C. Ctrl+V pastes them as clips at the playhead</dd>
+							<dt>Join notes</dt><dd>Put the mouse near the edge of one and press J to join it to the note on that side, or select several and press J. If the mouse isn't over a note, it joins the one at the playhead. Double clicking the edge between two also works, unless several are selected and there's no dotted line. If their clip was split there, this joins the clips</dd>
+							<dt>Make the pitch of notes flatter or wilder</dt><dd>Choose the pitch drift tool and drag them down or up. Double click to make them flat, or to put them back if they already are</dd>
+							<dt>Snap notes to the piano keys</dt><dd>Double click one. If several are selected, all of them snap</dd>
+							<dt>Change the height of the piano keys</dt><dd>Hold Ctrl and scroll over them</dd>
 							<dt>Move a clip</dt><dd>Drag its name, or any word or phoneme’s label</dd>
 							<dt>Move a word or phoneme in single view</dt><dd>Drag its label. Words take their phonemes with them, and phonemes stay inside their word</dd>
 							<dt>Move the edge between two clips which touch</dt><dd>Drag it. Hold Shift to stretch them, or Ctrl to only change one</dd>
 							<dt>Stretch words against each other</dt><dd>Hold Shift and drag the line between them</dd>
-							<dt>Join clips</dt><dd>Double click a dotted line between them</dd>
+							<dt>Join clips</dt><dd>Double click a dotted line between them, or press J with the mouse or playhead there</dd>
 							<dt>Trim a clip and move the ones after it</dt><dd>Drag its edges with the ripple edit tool. Hold Shift to stretch it or a word inside it, or Ctrl to leave the others where they are</dd>
 							<dt>Slip the recording inside a clip</dt><dd>Drag the clip with the slip tool</dd>
 							<dt>Select a range</dt><dd>Drag across empty space or a waveform</dd>
 							<dt>Select a word or phoneme</dt><dd>Double click within it</dd>
+							<dt>Split a clip</dt><dd>Put the mouse where it should be split and press K. If the mouse isn't over a clip, it's split at the playhead</dd>
 							<dt>Split out a word or phoneme</dt><dd>Hold Shift and drag it. Anywhere in a word works, or drag a phoneme by its label</dd>
 							<dt>Split out the selected time</dt><dd>Hold Shift and drag inside it</dd>
 							<dt>Select all of a clip</dt><dd>Double click between words</dd>
 							<dt>Open a recording in single view</dt><dd>Double click it in the Files panel, or right click a clip</dd>
 							<dt>Export audio</dt><dd>Choose File &gt; Export audio... to save the session or a time selection as WAV or MP3</dd>
 							<dt>Preview video</dt><dd>Play or drag the playhead with the Video panel open. If it’s closed, choose Video in the Window menu</dd>
+							<dt>Choose which videos to show</dt><dd>Use the buttons in the corner of the Video panel, or right click it. It can show every video which is playing, every track, or only the selected track</dd>
 							<dt>Open only its audio, transcript or video</dt><dd>Double click that file inside its group in the Files panel. Each has its own tab</dd>
 							<dt>Group audio, a transcript and a video</dt><dd>Select them in the Files panel, then right click and choose Group. Choose Ungroup to separate the files</dd>
 							<dt>Show the files in a group</dt><dd>Click its arrow in the Files panel</dd>
@@ -192,6 +222,7 @@
 							<dt>Change the text of a word or phoneme</dt><dd>Double click its label in single view. This also updates every clip using the transcript</dd>
 							<dt>Move or select a whole sentence</dt><dd>Drag or click its title. Double click it to change its text or pack</dd>
 							<dt>Change words or phonemes in a clip</dt><dd>Select them, then type others in the Sentence panel, or click an alternative</dd>
+							<dt>Add an alternative as another sentence</dt><dd>Drag it from the Sentence panel to a track, or below the last one for a new track</dd>
 							<dt>Select the gap between clips</dt><dd>Double click it</dd>
 							<dt>Clear the range</dt><dd>Click a track, or Escape</dd>
 							<dt>Resize a track</dt><dd>Drag its bottom edge, double click to reset</dd>
@@ -299,6 +330,25 @@
 				</div>
 				<div class="windowEnd">
 					<button type="submit" class="primary">Export...</button>
+				</div>
+			</form>
+		</dialog>
+		<dialog id="tuningWindow" aria-labelledby="tuningTitle">
+			<form class="window">
+				<h2 id="tuningTitle">Tuning</h2>
+				<div class="windowBody">
+					<label for="tuningScale" title="Which pitches the rows of the piano roll are at. Changing it never changes the sound">Scale</label>
+					<select id="tuningScale"></select>
+					<label for="tuningRoot" title="The note which the scale starts from">First note</label>
+					<select id="tuningRoot"></select>
+					<label for="tuningA4" title="The frequency of A4 in standard tuning, in hertz. Everything moves along with it">A4 (Hz)</label>
+					<input type="text" id="tuningA4" class="link" autocomplete="off" spellcheck="false" inputmode="decimal">
+					<p role="status" class="message"></p>
+				</div>
+				<div class="windowEnd">
+					<button type="submit" class="primary">Apply</button>
+					<button type="button" id="importTuning" title="Adds a scale from a .scl file">Import Scala file...</button>
+					<input type="file" id="tuningFile" accept=".scl" tabindex="-1" aria-label="Scala file">
 				</div>
 			</form>
 		</dialog>

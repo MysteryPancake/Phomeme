@@ -7,6 +7,7 @@ const LIMIT = 256 * 1024 * 1024; // Bytes of pictures
 const MOST_WANTED = 0.75; // How much of that can be asked for. The rest is for pictures which decoders give back early
 const GROUP_LIMIT = 64 * 1024 * 1024; // Bytes of groups which haven't been decoded, so those don't have to be read again
 const AT_ONCE = 3; // Groups to decode together
+const MOST_AT_ONCE = 10; // With several videos playing together. Each needs its own decoder, or they'd keep starting their groups again
 const EXTRA = 8; // Decoders keep some pictures until they're given more
 const STALLED = 100; // Milliseconds without a picture, before making it finish the ones it has
 
@@ -121,7 +122,8 @@ export class FrameCache {
 		this.bytes = 0;
 		this.groups = new Map(); // The ones which have been read. The least recently used are first
 		this.waiting = new Set(); // The names of pictures which are being decoded
-		this.workers = Array.from({ length: AT_ONCE }, () => new Worker((video, time, picture) => this.keep(video, time, picture)));
+		this.workers = [];
+		this.setStreams(1);
 		this.wanted = [];
 		this.names = new Set(); // Of everything wanted
 		this.round = 0; // Goes up each time something is wanted
@@ -133,10 +135,18 @@ export class FrameCache {
 		return this.closing.signal.aborted;
 	}
 
+	// How many videos play together
+	setStreams(count) {
+		const wanted = Math.min(MOST_AT_ONCE, AT_ONCE - 1 + count);
+		while (this.workers.length < wanted) this.workers.push(new Worker((video, time, picture) => this.keep(video, time, picture)));
+	}
+
 	// Pictures are never kept bigger than this. Returns whether the old ones were too small, so they have to be decoded again
 	setSize(width, height) {
-		if (width <= this.size.width && height <= this.size.height) return false;
-		this.size = { width: Math.max(width, this.size.width), height: Math.max(height, this.size.height) };
+		const last = this.size;
+		if (width === last.width && height === last.height) return false;
+		this.size = { width, height };
+		if (width <= last.width && height <= last.height) return false;
 		for (const name of [...this.pictures.keys()]) this.forget(name);
 		return true;
 	}

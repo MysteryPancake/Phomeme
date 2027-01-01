@@ -1,9 +1,9 @@
 // The Sentence panel, which has the text and settings of whichever words are selected on the timeline, and a list of other ways to say
 // them. Sentences are made in SentenceWindow.js
 
-import { describeRuns, HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
-import { AlternativeList, LISTEN_DELAY } from "./AlternativeList.js";
-import { addNumberEditing } from "./NumberEditing.js";
+import { HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
+import { AlternativeList, getSoundKey, LISTEN_DELAY } from "./AlternativeList.js";
+import { addNumberEditing, formatOffset } from "./NumberEditing.js";
 import { getElement } from "./Page.js";
 import { getPronunciations, getSettings, isSpoken, LONGEST_FADE, setPronunciation, setSentenceFade, setSentenceSettings, USUAL_SETTINGS } from "./Sentences.js";
 
@@ -82,10 +82,15 @@ export class SentencePanel {
 
 	/* The settings */
 
-	// What a setting is for the selected words, or null if they're different
-	getValue(name) {
+	// What a setting is for each of the selected words
+	getValues(name) {
 		const { sentence, words } = this.mixing.getSelected();
-		const values = sentence.words.filter((word, i) => isSpoken(word) && (!words || words.has(i))).map((word) => getSettings(sentence, word)[name]);
+		return sentence.words.filter((word, i) => isSpoken(word) && (!words || words.has(i))).map((word) => getSettings(sentence, word)[name]);
+	}
+
+	// The same for all of them, or null if they're different
+	getValue(name) {
+		const values = this.getValues(name);
 		return values.every((value) => value === values[0]) ? values[0] : null;
 	}
 
@@ -110,7 +115,7 @@ export class SentencePanel {
 	}
 
 	addSettings() {
-		for (const [name, { scale, highest }] of Object.entries(NUMBERS)) {
+		for (const [name, { scale, unit, highest }] of Object.entries(NUMBERS)) {
 			let drag = null;
 			const limit = (shown) => Math.max(0, Math.min(highest, Math.round(shown))) / scale;
 			addNumberEditing(this.getNumberBox(name), (text) => {
@@ -122,16 +127,22 @@ export class SentencePanel {
 				step: 10,
 				start: () => {
 					const selected = this.mixing.getSelected();
-					drag = selected && this.mixing.data ? { before: (this.getValue(name) ?? this.getDefault(name)) * scale, ids: selected.ids, id: selected.sentence.id, words: selected.words, voices: this.mixing.getVoices(selected.sentence.sources) } : null;
+					// Words which are different all change by the same amount
+					const values = selected ? this.getValues(name).map((value) => value * scale) : [];
+					const isMixed = values.some((value) => value !== values[0]);
+					drag = selected && this.mixing.data ? { values: values, isMixed: isMixed, before: isMixed ? 0 : values[0], ids: selected.ids, id: selected.sentence.id, words: selected.words, voices: this.mixing.getVoices(selected.sentence.sources) } : null;
 					if (!drag) return;
 					this.mixing.hold(selected);
 					this.project.begin();
 				},
 				move: (amount, isFine) => {
-					if (!drag) return;
-					const value = limit(isFine ? drag.before + amount : Math.round((drag.before + amount) / 5) * 5);
+					if (!drag) return undefined;
+					const moved = isFine ? drag.before + amount : Math.round((drag.before + amount) / 5) * 5;
+					const offset = Math.round(Math.max(-Math.max(...drag.values), Math.min(highest - Math.min(...drag.values), moved)));
+					const value = drag.isMixed ? (before) => limit(before * scale + offset) : limit(moved);
 					this.mixing.step((state) => this.mixing.join(state, drag.ids) && this.edit(state, drag.id, drag.words, name, value, drag.voices));
 					this.mixing.showHeld();
+					return drag.isMixed ? formatOffset(offset, unit) : undefined;
 				},
 				end: () => {
 					if (!drag) return;
@@ -172,6 +183,7 @@ export class SentencePanel {
 		this.element = getElement("sentencePanel");
 		this.message = this.element.querySelector(".message");
 		this.target = null; // What the list is for, from getSelected in Mixing.js. Null while it's out of date
+		this.dragged = null; // What's being dragged to the timeline, as { target, option }. Dropping.js decides where it goes
 		this.usable = 0; // How many recordings it could choose from
 		this.search = null; // The latest one, as an object so older ones can tell they aren't
 		this.list = new AlternativeList(this.mixing, getElement("sentenceAlternatives"), {
@@ -183,7 +195,9 @@ export class SentencePanel {
 			onChoose: (index) => {
 				clearTimeout(this.listenTimer);
 				if (this.target) this.mixing.useAlternative(this.target, this.list.options[index]);
-			}
+			},
+			getColor: () => this.mixing.getSelectedColor(),
+			onDrag: (option) => this.drag(option)
 		});
 		// Nothing is searched while the panel is closed or behind another tab, so this is for when it's shown
 		this.studio.docking.onRender = () => {
@@ -191,8 +205,19 @@ export class SentencePanel {
 		};
 	}
 
+	// Returns whether it can be dragged, which it can't while the list is out of date
+	drag(option) {
+		const wasDragged = this.dragged !== null;
+		this.dragged = option && this.target ? { target: this.target, option: option } : null;
+		if (this.dragged) return true;
+		this.studio.dropping.setPreview([]);
+		if (wasDragged) this.updateAlternatives();
+		return false;
+	}
+
 	// Lists them again, after a moment. The old ones stay until then
 	updateAlternatives() {
+		if (this.dragged) return; // The browser wouldn't say when the drag ends if what's being dragged was replaced
 		clearTimeout(this.searchTimer);
 		this.target = null;
 		this.search = null;
@@ -203,7 +228,7 @@ export class SentencePanel {
 		}
 		const search = {};
 		this.search = search;
-		this.list.element.setAttribute("aria-busy", true);
+		this.list.setBusy(true);
 		this.searchTimer = setTimeout(async () => {
 			const selected = this.mixing.getSelected();
 			const options = selected && await this.mixing.findAlternatives(selected, () => this.search !== search);
@@ -225,16 +250,16 @@ export class SentencePanel {
 	}
 
 	showAlternatives(options, message) {
-		const describe = (options) => options.map(({ runs }) => describeRuns(runs)).join("\n");
+		const describe = (options) => options.map(({ runs }) => getSoundKey(runs)).join("\n");
 		// Choosing one usually gives the same list, which shouldn't interrupt whichever is under the mouse
 		if (describe(options) === describe(this.list.options)) {
-			this.list.options = options;
+			this.list.refresh(options);
 		} else {
 			this.list.leave();
 			this.list.show(options);
 		}
 		this.list.mark(options.findIndex(({ isCurrent }) => isCurrent));
-		this.list.element.removeAttribute("aria-busy");
+		this.list.setBusy(false);
 		this.message.textContent = message;
 	}
 

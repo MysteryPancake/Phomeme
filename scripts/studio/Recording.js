@@ -40,6 +40,7 @@ export class Recording {
 		if (this.isOpening) return;
 		if (this.engine.playing) this.studio.playback.pause();
 		this.isOpening = true;
+		getElement("record").classList.add("busy");
 		const tab = this.studio.tabs.current;
 		try {
 			await this.recorder.open(this.studio.recordingSettings.device.id);
@@ -48,6 +49,7 @@ export class Recording {
 			return;
 		} finally {
 			this.isOpening = false;
+			getElement("record").classList.remove("busy");
 		}
 		// The browser might have been asking for permission for a while, so anything could have changed
 		if (this.studio.tabs.current !== tab) {

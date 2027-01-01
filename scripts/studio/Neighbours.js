@@ -2,6 +2,7 @@
 // Like Clips.js, this only edits the project's state
 
 import { changeStretch, clipEnd, dropSingleLinks, findById, getSourceEnd, getSpare, getStretch, linkedIds, LONGEST_STRETCH, MIN_DURATION, setSource, SHORTEST_STRETCH, splitClips, stretchEdge, trimEnd, trimLinked, trimStart } from "./Clips.js";
+import { applyChanges, cropChanges, mergeEdges } from "./Notes.js";
 
 const TOUCHING = 0.001; // Seconds
 const SAME_TIME = 1e-6;
@@ -129,6 +130,20 @@ export function findJoinable(state, ids) {
 	return lists.filter((list) => list.length > 1);
 }
 
+// The IDs of clips which meet at a time and carry on from each other
+export function findJoinableAt(state, time) {
+	const starting = state.clips.filter((clip) => Math.abs(clip.start - time) < TOUCHING);
+	const pairs = starting.map((second) => [state.clips.find((first) => first !== second && carriesOn(first, second)), second]).filter(([first]) => first);
+	return new Set(pairs.flat().map((clip) => clip.id));
+}
+
+// Everything which was changed about the notes of clips which carry on from each other, as { notes, noteEdges }. The outer ones also keep what was trimmed off
+function joinNotes(list) {
+	const ordered = [...list].sort((a, b) => a.offset - b.offset);
+	const parts = ordered.map((clip, i) => ({ clip: clip, edges: clip.noteEdges, start: i === 0 ? -Infinity : clip.offset, end: i === ordered.length - 1 ? Infinity : getSourceEnd(clip) }));
+	return { notes: applyChanges([], parts.flatMap(({ clip, start, end }) => cropChanges(clip.notes, start, end))), noteEdges: mergeEdges(parts) };
+}
+
 // Makes one clip out of each list. Both ends stay where they are. If the clips had different settings, the longest one's are used, and the stretch is
 // evened out. Returns the joined clips
 export function mergeClips(state, ids) {
@@ -140,6 +155,10 @@ export function mergeClips(state, ids) {
 		const isEven = list.every((clip) => getStretch(clip) === getStretch(first));
 		const clip = { ...longest, id: first.id, start: first.start, offset: first.reversed ? last.offset : first.offset, duration: clipEnd(last) - first.start };
 		if (!isEven) setSource(clip, clip.offset, getSourceEnd(first.reversed ? first : last));
+		for (const [name, value] of Object.entries(joinNotes(list))) {
+			if (value) clip[name] = value;
+			else delete clip[name];
+		}
 		const kept = [[first, ["fadeIn", "fadeInMiddle", "lead"]], [last, ["fadeOut", "fadeOutMiddle", "tail"]], [list.find((clip) => clip.link) || first, ["link"]], [owner || first, ["sentence"]]];
 		for (const [from, names] of kept) {
 			for (const name of names) {

@@ -176,6 +176,19 @@ header {
 	color: var(--record);
 }
 
+/* While waiting for the microphone */
+#record.busy {
+	position: relative;
+}
+
+#record.busy::after {
+	height: 24px;
+	inset: 0;
+	margin: auto;
+	position: absolute;
+	width: 24px;
+}
+
 /* Filled in while recording */
 #playback #record[aria-pressed="true"]:not(:disabled) {
 	background-color: var(--record);
@@ -213,6 +226,10 @@ header {
 	width: 16px;
 }
 
+.picture.ghost-notes {
+	mask-image: url("../icons/studio/ghost-notes.svg");
+}
+
 .picture.add {
 	mask-image: url("../icons/studio/add.svg");
 }
@@ -239,6 +256,10 @@ header {
 
 .picture.record {
 	mask-image: url("../icons/studio/record.svg");
+}
+
+.picture.drift {
+	mask-image: url("../icons/studio/drift.svg");
 }
 
 .picture.ripple {
@@ -271,6 +292,18 @@ header {
 
 .picture.transcript {
 	mask-image: url("../icons/studio/transcript.svg");
+}
+
+.picture.video-playing {
+	mask-image: url("../icons/studio/video-playing.svg");
+}
+
+.picture.video-tracks {
+	mask-image: url("../icons/studio/video-tracks.svg");
+}
+
+.picture.video-selected {
+	mask-image: url("../icons/studio/video-selected.svg");
 }
 
 .picture.video {
@@ -536,9 +569,66 @@ header {
 	display: grid;
 	flex: 1;
 	min-height: 0;
+	overflow: hidden;
 	place-items: center;
 	position: relative;
 	text-align: center;
+}
+
+#videoPanel .sheet {
+	inset: 0;
+	position: absolute;
+}
+
+/* One for each track. Its position is set by getGrid in VideoPanel.js */
+#videoPanel .cell {
+	box-sizing: border-box;
+	display: grid;
+	grid-template-columns: 100%;
+	overflow: hidden;
+	place-items: center;
+	position: absolute;
+}
+
+/* Lines between them */
+#videoPanel .cell:not(:only-child) {
+	border: 1px solid var(--sunken);
+}
+
+#videoPanel .cell:has(span:not([hidden])) {
+	background-clip: padding-box;
+	background-color: var(--panel);
+}
+
+#videoPanel .cell span {
+	box-sizing: border-box;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* These cover the corner of the picture, so they're only there when they could be used */
+#videoPanel .videoModes {
+	display: flex;
+	gap: 2px;
+	opacity: 0;
+	position: absolute;
+	right: 8px;
+	top: 8px;
+}
+
+#videoPanel:hover .videoModes, #videoPanel .videoModes:focus-within {
+	opacity: 1;
+}
+
+#videoPanel .videoModes .icon {
+	background-color: var(--raised);
+	height: 24px;
+	width: 24px;
+}
+
+#videoPanel .videoModes .icon:hover {
+	background-color: var(--hover);
 }
 
 #videoPanel video, #videoPanel canvas {
@@ -553,24 +643,70 @@ header {
 	padding: 12px;
 }
 
-#videoPanel .loading {
-	animation: spin 0.9s linear infinite;
-	border: 3px solid rgba(255, 255, 255, 0.3);
-	border-radius: 50%;
-	border-top-color: var(--accent);
+#videoPanel .spinner {
+	border-width: 3px;
 	filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.8));
 	height: 36px;
 	inset: 0;
 	margin: auto;
-	pointer-events: none;
 	position: absolute;
 	width: 36px;
+}
+
+/* Wheels for anything which is loading, when nobody knows how long it will take. They wait before showing, or quick things would make them
+flicker. "busy" adds one after some text, or over a button. Spinners.js puts them over canvases */
+.spinner, .busy::after, .alternatives[aria-busy]::before, #files .decoding .label::after {
+	animation: spin 0.9s linear infinite, appear 0.1s 0.3s backwards;
+	border: 2px solid rgba(255, 255, 255, 0.3);
+	border-radius: 50%;
+	border-top-color: var(--accent);
+	content: "";
+	display: inline-block;
+	flex: none;
+	height: 12px;
+	pointer-events: none;
+	width: 12px;
+}
+
+.busy::after {
+	margin-left: 7px;
+	vertical-align: -2px;
 }
 
 @keyframes spin {
 	to {
 		transform: rotate(1turn);
 	}
+}
+
+@keyframes appear {
+	from {
+		opacity: 0;
+	}
+}
+
+.spinners {
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+	position: absolute;
+}
+
+.spinners .spinner {
+	filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
+	margin: -7px 0 0 -7px;
+	height: 14px;
+	position: absolute;
+	width: 14px;
+}
+
+/* On the names of clips, which it covers the end of */
+.spinners .onLight {
+	background-color: var(--back);
+	border-color: rgba(7, 9, 12, 0.3);
+	border-top-color: #07090c;
+	box-shadow: 0 0 0 1px var(--back);
+	filter: none;
 }
 
 .panel {
@@ -647,27 +783,63 @@ header {
 	min-width: 0;
 }
 
-.alternatives button {
-	background: none;
-	border-radius: 0;
-	height: 28px;
-	justify-content: space-between;
-	padding: 0 8px;
+/* Each is drawn as its clips, by ClipStrip.js */
+.alternatives [role="option"] {
+	cursor: pointer;
+	height: 72px;
+	overflow: hidden;
+	position: relative;
+}
+
+.alternatives [role="option"] + [role="option"] {
+	margin-top: 4px;
+}
+
+.alternatives canvas {
+	display: block;
+	height: 100%;
 	width: 100%;
 }
 
-.alternatives button + button {
-	border-top: 1px solid var(--separator);
-}
-
-.alternatives button:hover, .alternatives button[aria-selected="true"] {
-	background-color: var(--raised);
+.alternatives .playhead {
+	background-color: var(--accent);
+	height: 100%;
+	left: 0;
+	pointer-events: none;
+	position: absolute;
+	top: 0;
+	width: 1px;
 }
 
 /* Only if it takes long enough to notice */
-.alternatives[aria-busy] {
+.alternatives[aria-busy] [role="option"] {
 	opacity: 0.5;
 	transition: opacity 0.1s 0.25s;
+}
+
+/* Over the first one, or the first which can be seen. It takes up no room */
+.alternatives[aria-busy]::before {
+	display: block;
+	height: 28px;
+	margin: 22px auto -50px;
+	position: sticky;
+	top: 22px;
+	width: 28px;
+	z-index: 1;
+}
+
+/* Before there are any to go over */
+.alternatives[aria-busy]:empty {
+	height: 72px;
+}
+
+/* Those which have no waveform yet */
+.alternatives .busy::after {
+	height: 20px;
+	inset: 0;
+	margin: auto;
+	position: absolute;
+	width: 20px;
 }
 
 #sentencePanel .alternatives {
@@ -677,24 +849,6 @@ header {
 
 #sentencePanel .message:empty {
 	display: none;
-}
-
-.alternative {
-	color: var(--dim);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.alternative b {
-	color: var(--text);
-}
-
-.alternatives .length {
-	color: var(--dim);
-	flex: none;
-	font-variant-numeric: tabular-nums;
-	margin-left: 12px;
 }
 
 /* Menus */
@@ -1426,6 +1580,11 @@ dialog::backdrop {
 	font-weight: 400;
 }
 
+/* The list is made again whenever one has loaded, which would start the wait again */
+#addPreset .detail.busy::after {
+	animation-delay: 0s;
+}
+
 #addPreset form {
 	display: flex;
 	gap: 8px;
@@ -1447,24 +1606,24 @@ dialog::backdrop {
 	overflow-wrap: anywhere;
 }
 
-#exportAudio .window {
+#exportAudio .window, #tuningWindow .window {
 	width: min(420px, 92vw);
 }
 
-#exportAudio .windowBody {
+#exportAudio .windowBody, #tuningWindow .windowBody {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
 	align-items: center;
 	gap: 10px 16px;
 }
 
-#exportAudio .message {
+#exportAudio .message, #tuningWindow .message {
 	grid-column: 1 / -1;
 	margin: 4px 0 0;
 	overflow-wrap: anywhere;
 }
 
-#exportAudio select:disabled {
+#exportAudio select:disabled, #tuningWindow select:disabled {
 	opacity: 0.55;
 }
 
@@ -1617,6 +1776,103 @@ dialog::backdrop {
 	background-color: var(--accent);
 }
 
+/* Below the tracks, with its own scrolling. The scrollbar is the same size as theirs, so notes line up with clips */
+#pianoEdge {
+	background-color: var(--separator);
+	cursor: ns-resize;
+	flex: none;
+	height: 1px;
+	position: relative;
+	touch-action: none;
+	z-index: 2;
+}
+
+/* Easier to grab than it looks */
+#pianoEdge::after {
+	content: "";
+	inset: -3px 0;
+	position: absolute;
+}
+
+/* The same as the dividers between panels */
+#pianoEdge:hover::after, #pianoEdge:active::after {
+	background-color: var(--hover);
+}
+
+#pianoRoll {
+	flex: none;
+	overflow-x: hidden;
+	overflow-y: scroll;
+	scrollbar-color: var(--hover) var(--panel);
+	scrollbar-width: thin;
+}
+
+#pianoWindow {
+	display: flex;
+	overflow: hidden;
+	position: sticky;
+	top: 0;
+}
+
+#pianoKeys {
+	flex: none;
+	height: 100%;
+	width: var(--header-width);
+}
+
+/* Without a track list there's no space beside the notes, so they're on top */
+.noHeaders #pianoKeys {
+	left: 0;
+	position: absolute;
+	width: 56px;
+	z-index: 1;
+}
+
+/* Above the name of the track, beside the keys */
+#pianoButtons {
+	display: grid;
+	gap: 2px;
+	grid-template-columns: 24px 50px;
+	left: 12px;
+	position: absolute;
+	top: 8px;
+}
+
+#pianoButtons .icon {
+	background-color: var(--raised);
+	height: 24px;
+	width: 24px;
+}
+
+#pianoButtons .icon:hover {
+	background-color: var(--hover);
+}
+
+#pianoButtons #autoFit {
+	color: var(--dim);
+	font-size: 11px;
+	height: 24px;
+	justify-content: center;
+	padding: 0;
+}
+
+#pianoButtons #autoFit[aria-pressed="true"] {
+	color: var(--accent);
+}
+
+#pianoLanes {
+	flex: 1;
+	overflow: hidden;
+	position: relative;
+}
+
+#pianoNotes {
+	cursor: text;
+	display: block;
+	height: 100%;
+	width: 100%;
+}
+
 /* The hidden list still takes up its height, as that's what makes the tracks scroll */
 .noHeaders #headers {
 	overflow: hidden;
@@ -1673,7 +1929,7 @@ dialog::backdrop {
 	width: 100%;
 }
 
-#playheadLine {
+#playheadLine, #pianoPlayhead {
 	background-color: var(--accent);
 	height: 100%;
 	left: 0;

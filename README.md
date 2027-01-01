@@ -38,6 +38,7 @@ Used by Phomeme:
 - [MPM](http://hdl.handle.net/2027/spo.bbp2372.2005.107) by Philip McLeod and Geoff Wyvill for pitch detection
 - [DIO](https://github.com/mmorise/World) by Masanori Morise, Hideki Kawahara and Haruhiro Katayose for pitch detection
 - [Signal-Matched Power-Complementary Cross-Fading and Dry-Wet Mixing](https://dafx.de/paper-archive/details/gUO-U6xEDk0Z_m4S-PivJQ) by Marco Fink, Martin Holters and Udo Zölzer for the shape of crossfades
+- [Scala](https://www.huygens-fokker.org/scala/) by Manuel Op de Coul for its [file format](https://www.huygens-fokker.org/scala/scl_format.html), which tunings can be imported from
 
 Only used for inspiration:
 - [TD-PSOLA](https://github.com/sannawag/TD-PSOLA) by sannawag for pitch shifting

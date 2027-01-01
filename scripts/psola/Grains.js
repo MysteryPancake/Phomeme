@@ -70,9 +70,10 @@ function shareStretch(sections, stretch) {
 	}
 }
 
-// Repeatable random numbers, so the same settings always sound the same
-function createRandom() {
-	let seed = 1;
+// Repeatable random numbers, so the same settings always sound the same. Each piece of noise has its own, so changing a note never
+// changes the noise after it. Seeds close together would start almost the same, so they're spread out
+function createRandom(mark) {
+	let seed = 1 + (mark * 2654435761 >>> 0) % 2147483646;
 	return function() {
 		seed = seed * 16807 % 2147483647;
 		return seed / 2147483647;
@@ -161,7 +162,7 @@ function createSteps(marks, section, settings) {
 		const before = (from - start) / section.period;
 		const after = (to - start) / section.period;
 		const periods = glide ? glide(after) - glide(before) : after - before;
-		const ratio = !voiced ? 1 : typeof pitch === "function" ? pitch((from + to) / 2) : pitch;
+		const ratio = !voiced ? 1 : typeof pitch === "function" ? pitch((from + to) / 2, periods / (to - from)) : pitch;
 		steps.push({ from: from, to: to, advance: periods * section.stretch * Math.min(ratio, Math.max(1, section.period / SHORTEST_PERIOD)) });
 		from = to;
 	}
@@ -173,7 +174,8 @@ export function planGrains(marks, start, end, settings) {
 	const sections = createSections(marks, start, end);
 	shareStretch(sections, settings.stretch);
 	findRunEdges(sections);
-	const random = createRandom();
+	let random = null;
+	let firstGrain = 0; // Of this kind of sound in a row
 	const grains = [];
 	let output = sections[0].from < start ? sections[0].from - start : 0;
 	let phase = 0; // A grain is placed each time this reaches a whole number
@@ -184,6 +186,10 @@ export function planGrains(marks, start, end, settings) {
 		if (i > 0 && section.kind !== sections[i - 1].kind && phase < next - TINY) {
 			if (next - phase > 0.5 && grains.length > 1) grains.pop();
 			phase = next;
+		}
+		if (i === 0 || section.kind !== sections[i - 1].kind) {
+			random = createRandom(section.mark);
+			firstGrain = grains.length;
 		}
 		for (const step of createSteps(marks, section, settings)) {
 			const length = (step.to - step.from) * section.stretch;
@@ -197,7 +203,7 @@ export function planGrains(marks, start, end, settings) {
 					parts: createParts(marks, section, source, settings.blend)
 				};
 				if ((section.kind === Kind.NOISE || section.kind === Kind.SILENCE) && section.stretch > 1 + TINY) {
-					disguiseRepeat(grain, section, random, grains.length);
+					disguiseRepeat(grain, section, random, grains.length - firstGrain);
 				}
 				grains.push(grain);
 				next++;

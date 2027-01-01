@@ -5,12 +5,15 @@ import { Corpus, PAUSE } from "../mixing/Corpus.js";
 import { Dictionary } from "../mixing/Dictionary.js";
 import { Guesser } from "../mixing/Guesser.js";
 import { Symbols } from "../mixing/Symbols.js";
+import { getSoundKey } from "./AlternativeList.js";
+import { getLength, getPieces } from "./ClipStrip.js";
 import { addTrack, clipEnd, findById, removeExtension, toRecordingTime } from "./Clips.js";
 import { getTranscriptKey } from "./Library.js";
-import { addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getWordStatus, isGuessed, isSpoken, joinClips, resetWords, separateClips, setSentenceText } from "./Sentences.js";
+import { addAlternative, addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getWordStatus, isGuessed, isSpoken, joinClips, resetWords, separateClips, setSentenceText } from "./Sentences.js";
 import { getTiersEnd } from "./Transcripts.js";
 import { SentencePanel } from "./SentencePanel.js";
 import { SentenceWindow } from "./SentenceWindow.js";
+import { Snippets } from "./Snippets.js";
 
 const DATA = new URL("../../data/mixing/", import.meta.url);
 const PREVIEW_FADE = 0.004; // Seconds, so listening to part of a recording doesn't click
@@ -35,7 +38,8 @@ export class Mixing {
 		this.readings = new WeakMap(); // Corpora with one recording each, by its tiers
 		this.selected = null; // The last answer from getSelected, as it's asked for often
 		this.corpora = new Map(); // The last few sets of recordings, as indexing them takes a moment
-		this.preview = null;
+		this.preview = null; // What's being listened to, as { key, sources, start, length }. The start is null until it plays
+		this.snippets = new Snippets(library);
 		this.held = null; // What stays selected while its clips are being replaced, as { id, spoken, places }
 		this.window = new SentenceWindow(this);
 		this.panel = new SentencePanel(this);
@@ -45,7 +49,7 @@ export class Mixing {
 	async prepare(isQuiet = false) {
 		if (this.data) return true;
 		if (!this.loading) {
-			if (!isQuiet) this.studio.setStatus("Loading the dictionary...");
+			if (!isQuiet) this.studio.setStatus("Loading the dictionary...", false, true);
 			this.loading = Promise.all([load("cmudict.dict").then((response) => response.text()), load("spelling.txt").then((response) => response.text()), load("symbols.json").then((response) => response.json())]);
 		}
 		try {
@@ -215,17 +219,28 @@ export class Mixing {
 
 	// Puts a new sentence at the playhead and selects it. The options are for addSentence
 	add(text, options) {
-		const row = this.studio.activeRow;
+		const voices = this.getVoices(options.sources);
+		this.insert(this.studio.activeRow, options.sources, (state, trackId) => addSentence(state, text, trackId, this.view.playhead, voices, options));
+	}
+
+	// Adds an alternative as a sentence of its own, for dropping it on the timeline. The target is what it's for, from getSelected
+	placeAlternative({ sentence }, option, row, start) {
+		const voices = this.getVoices(sentence.sources);
+		this.insert(row, sentence.sources, (state, trackId) => addAlternative(state, sentence, option, trackId, start, voices));
+	}
+
+	// The row can be below the last track. The edit gets the state and the track's ID, and returns the new sentence or null
+	insert(row, sources, edit) {
 		const isFirst = this.project.state.clips.length === 0 && this.view.showsAll;
 		let id = null;
 		const isPossible = this.try((state) => {
 			while (state.tracks.length <= row) addTrack(state);
-			const sentence = addSentence(state, text, state.tracks[row].id, this.view.playhead, this.getVoices(options.sources), options);
+			const sentence = edit(state, state.tracks[row].id);
 			id = sentence && sentence.id;
 			return sentence;
 		});
 		if (!isPossible) {
-			this.studio.setStatus(this.explain(options.sources), true);
+			this.studio.setStatus(this.explain(sources), true);
 			return;
 		}
 		this.studio.activateRow(row);
@@ -451,7 +466,7 @@ export class Mixing {
 		return this.changeSelected({ ...selected, words: words }, (state, id, old, voices) => applyAlternative(state, id, option, voices), places);
 	}
 
-	// What to show for an alternative: { before, pieces, after, names, length }. If it's all from one place, it's shown with the words around
+	// What an alternative says, for its tooltip and screen readers: { before, pieces, after, names, length }. If it's all from one place, it's shown with the words around
 	// it there. Otherwise phonemes have the word they're from
 	describeOption({ runs }) {
 		const names = [...new Set(runs.map(([{ recording }]) => removeExtension(this.library.getLead(recording.id).name)))];
@@ -485,35 +500,76 @@ export class Mixing {
 	async listen(runs) {
 		this.stopListening();
 		if (!this.canListen) return;
-		const request = { sources: [] };
+		const request = { key: getSoundKey(runs), sources: [], start: null, length: 0 };
 		this.preview = request;
-		const files = runs.map(([{ recording }]) => this.library.get(this.library.getGroupFiles(recording.id).audio));
-		for (const file of files) {
-			if (!file || (!file.buffer && !(await this.studio.files.prepare(file))) || !file.buffer || this.preview !== request) return;
+		const pieces = getPieces(this.library, runs);
+		if (pieces.some(({ file }) => !file)) return;
+		const snippets = await Promise.all(pieces.map(({ file, start, end }) => this.snippets.get(file, start, end)));
+		if (this.preview !== request) return;
+		if (snippets.includes(null)) {
+			this.studio.files.prepare(pieces[snippets.indexOf(null)].file); // This says why
+			return;
 		}
 		const { context } = this.studio;
 		context.resume();
 		let now = context.currentTime + 0.01;
-		runs.forEach((run, i) => {
-			const start = run[0].start;
-			const length = run[run.length - 1].end - start;
+		request.start = now;
+		request.length = getLength(pieces);
+		snippets.forEach(({ buffer, first, start, end }) => {
+			const length = end - start;
 			const fade = Math.min(PREVIEW_FADE, length / 4);
 			const source = context.createBufferSource();
 			const gain = context.createGain();
-			source.buffer = files[i].buffer;
+			source.buffer = buffer;
 			source.connect(gain).connect(this.engine.output);
 			gain.gain.setValueAtTime(0, now);
 			gain.gain.linearRampToValueAtTime(1, now + fade);
 			gain.gain.setValueAtTime(1, now + length - fade);
 			gain.gain.linearRampToValueAtTime(0, now + length);
-			source.start(now, start, length);
+			source.start(now, start - first / buffer.sampleRate, length);
 			request.sources.push(source);
 			now += length;
 		});
+		this.lists.forEach((list) => list.followSound());
+	}
+
+	// What can be heard from "listen" now, as { key, progress }, or null. The key is from getSoundKey, and the progress is from 0 to 1
+	get playing() {
+		if (!this.preview || this.preview.start === null) return null;
+		const { key, start, length } = this.preview;
+		const progress = (this.studio.context.currentTime - start) / length;
+		return progress < 1 ? { key: key, progress: Math.max(0, progress) } : null;
 	}
 
 	stopListening() {
 		if (this.preview) this.preview.sources.forEach((source) => source.stop());
 		this.preview = null;
+	}
+
+	/* Drawing alternatives */
+
+	get lists() {
+		return [this.window.list, this.panel.list];
+	}
+
+	// For when something about how clips are drawn changes, which isn't an edit
+	drawAlternatives() {
+		this.lists.forEach((list) => list.draw());
+	}
+
+	// The colour of the track a new sentence would go on, which might not exist yet
+	getNewColor() {
+		const row = this.studio.activeRow;
+		const state = { nextId: 0, tracks: [...this.project.state.tracks] };
+		while (state.tracks.length <= row) addTrack(state);
+		return state.tracks[row].color;
+	}
+
+	// The same for what's selected
+	getSelectedColor() {
+		const selected = this.getSelected();
+		const { clips, tracks } = this.project.state;
+		const clip = selected && clips.find(({ id }) => selected.ids.has(id));
+		return clip ? findById(tracks, clip.track).color : this.getNewColor();
 	}
 }

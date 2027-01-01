@@ -32,10 +32,11 @@ export class ClipPanel {
 				trimLinked(state, clip, clipEnd(clip) + seconds, false);
 			}
 		};
-		for (const [id, edit, dragBy] of [
-			["clipStart", (state, clip, time) => moveClips(state, new Set([clip.id]), time - clip.start, 0), (state, seconds) => moveClips(state, this.view.selection, seconds, 0)],
-			["clipLength", (state, clip, time) => trimLinked(state, clip, clip.start + time, false), trimBy]
+		for (const [id, name, edit, dragBy] of [
+			["clipStart", "start", (state, clip, time) => moveClips(state, new Set([clip.id]), time - clip.start, 0), (state, seconds) => moveClips(state, this.view.selection, seconds, 0)],
+			["clipLength", "duration", (state, clip, time) => trimLinked(state, clip, clip.start + time, false), trimBy]
 		]) {
+			let before = null; // What each clip had before dragging, if they're different
 			addNumberEditing(getElement(id), (text) => {
 				const time = parseTime(text);
 				if (time === null) {
@@ -50,17 +51,28 @@ export class ClipPanel {
 			}, {
 				getScale: () => this.view.zoom,
 				step: TIME_STEP,
-				start: () => this.project.begin(),
-				move: (seconds) => this.project.update((state) => dragBy(state, seconds)),
+				start: () => {
+					this.project.begin();
+					const values = this.mixTargets(this.project.state).map((clip) => [clip.id, clip[name]]);
+					before = values.some(([, value]) => value !== values[0][1]) ? new Map(values) : null;
+				},
+				move: (seconds) => {
+					this.project.update((state) => dragBy(state, seconds));
+					if (!before) return undefined;
+					// Some might not be able to go as far as the rest
+					const changes = this.mixTargets(this.project.state).filter((clip) => before.has(clip.id)).map((clip) => clip[name] - before.get(clip.id));
+					const furthest = changes.reduce((most, change) => Math.abs(change) > Math.abs(most) ? change : most, 0);
+					return `${furthest > 0 ? "+" : ""}${formatTime(furthest)}`;
+				},
 				end: () => this.project.commit(),
 				cancel: () => this.project.cancel()
 			});
 		}
-		this.mix = new MixControls(this.project, (state, name, value) => {
-			for (const clip of this.mixTargets(state)) clip[name] = value;
+		this.mix = new MixControls(this.project, (state, name, edit) => {
+			for (const clip of this.mixTargets(state)) clip[name] = edit(clip[name]);
 		});
-		this.shift = new ShiftControls(this.project, (state, name, value) => {
-			CHANGES[name](state, this.getTargetIds(state), value);
+		this.shift = new ShiftControls(this.project, (state, name, edit) => {
+			CHANGES[name](state, this.getTargetIds(state), edit);
 		});
 		const knobs = [this.mix.volume, this.mix.pan, this.shift.pitch, this.shift.formants, this.shift.stretch];
 		getElement("clipReversed").parentElement.before(...knobs.map(createRow));
@@ -105,7 +117,7 @@ export class ClipPanel {
 		getElement("clipSettings").hidden = clips.length === 0;
 		if (clips.length === 0) return;
 		getElement("clipTitle").textContent = clips.length === 1 ? this.view.getName(clips[0]) : count(clips.length, "clip");
-		// Blank when they're different
+		// Blank when they're different. Dragging changes them all by the same amount, see "Changing several things at once" in docs/design.md
 		const shared = (values) => values.every((value) => value === values[0]) ? values[0] : null;
 		for (const [id, values] of [["clipStart", clips.map((clip) => clip.start)], ["clipLength", clips.map((clip) => clip.duration)]]) {
 			const value = shared(values);
@@ -113,10 +125,10 @@ export class ClipPanel {
 		}
 		getElement("clipReversed").checked = this.studio.editing.isReversed;
 		getElement("clipReversed").indeterminate = !this.studio.editing.isReversed && clips.some((clip) => clip.reversed);
-		this.mix.show(shared(clips.map((clip) => clip.volume)), shared(clips.map((clip) => clip.pan)));
+		this.mix.show(clips.map((clip) => clip.volume), clips.map((clip) => clip.pan));
 		const sounds = clips.map((clip) => getSound(clip));
 		const get = (name) => shared(sounds.map((sound) => sound[name]));
-		this.shift.show(get("pitch"), get("stretch"), get("formants"));
+		this.shift.show(...["pitch", "stretch", "formants"].map((name) => sounds.map((sound) => sound[name])));
 		getElement("clipBlend").checked = get("blend") === true;
 		getElement("clipBlend").indeterminate = get("blend") === null;
 		getElement("clipWindow").firstElementChild.textContent = get("window") === null ? "Varies" : capitalize(get("window"));

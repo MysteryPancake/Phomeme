@@ -41,6 +41,11 @@ Both can also have `detection`, a list of parts like the one above, and each com
 | `Grains.js` | Chooses which grains go where. Touches no audio |
 | `scripts/audio/Resample.js` | The list of interpolation methods, and a low-pass filter |
 
+## Only making what changed
+Adding the grains together takes most of the time. `renderMarks` and `VoiceRegions.render` can be given the last result as `before`, if only the pitch is different. They still plan every grain, but only add those which changed and copy the rest. Without a last result, the original recording is used if the length and formants are the same, as unshifted grains add up to exactly that.
+
+This only works because a change can't reach far. Grains start again on the first mark of each kind of sound, so moving a note changes the rest of that piece of voice at most. The random numbers for stretched noise also start again for each piece of noise. The checks compare it with making everything.
+
 ## Finding the peaks
 Every method finds a pitch for each moment first. The same search then finds the real peaks near that pitch, so every method places peaks equally well. They only differ in which pitch they choose and what they count as voice. The default is pYIN:
 
@@ -67,7 +72,7 @@ Things tried which didn't work, so they aren't tried again:
 - Pitch and formant shifts only affect pitched sounds
 - The library's only limit on them is half the sample rate, though the studio has a lower one. Each period stops being raised once its lowest harmonic would pass that, where there's nothing left to hear. Lowering has no limit
 - A window narrower than the original spacing mostly covers the peak, which leans to one side, so raising the pitch or lowering the formants would add a constant offset. Each grain is moved back to the level its full window would have had, measured at the samples which will be heard, as lowering the formants a lot reads less than one sample of the recording. Nothing else is filtered, and grains with full windows don't change
-- Window shapes have to add up to 1 with their own mirror image, or nothing shifted wouldn't give back the original. Blackman, Gaussian and sine windows don't. Hamming does once it's scaled, but the author had it removed, as it never reaches 0 and so its edges jump. Tukey replaced it, which fades over the middle half of each side. Nobody has listened to it yet
+- Window shapes have to add up to 1 with their own mirror image, or nothing shifted wouldn't give back the original. Blackman, Gaussian and sine windows don't. Hamming does once it's scaled, but the author had it removed, as it never reaches 0 and so its edges jump. Tukey replaced it, which fades over the middle half of each side. The author listened to it with real voices and likes it, so `TUKEY_FADE` is settled
 - Every part stretches by the same ratio, noise and silence included, so each sound lands in the right place
 - Bursts are the exception. They keep their length, and the noise and silence around them make up the difference
 - `blend` mixes the peaks on both sides instead of repeating the nearest one, and glides the pitch between them. It avoids steps in long stretches, and is on by default. Averaging can soften breathy detail, so it can be turned off

@@ -16,7 +16,17 @@ main {
 	background-color: #000;
 	height: 240px;
 	margin-top: 8px;
+	position: relative;
 	width: 426px;
+}
+
+.screen .sheet, .screen .cell {
+	inset: 0;
+	position: absolute;
+}
+
+.screen .videoModes {
+	display: none;
 }
 
 .screen video, .screen canvas {

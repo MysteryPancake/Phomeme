@@ -45,7 +45,7 @@ function getProperties(files) {
 function describeFile(file) {
 	return {
 		...getProperties([file]), id: file.id, name: removeExtension(file.name), fileName: file.name, kind: file.kind, files: [file.id], contents: describeStatus(file), details: getDetails(file),
-		isMissing: ["missing", "failed"].includes(file.status), isUnsaved: Boolean(file.isUnsaved), isDownloading: isPending(file), progress: getProgress([file])
+		isMissing: ["missing", "failed"].includes(file.status), isUnsaved: Boolean(file.isUnsaved), isDownloading: isPending(file), progress: getProgress([file]), isDecoding: Boolean(file.decoding)
 	};
 }
 
@@ -57,7 +57,7 @@ function describeGroup({ id, name, isOpen }, files) {
 		...getProperties(files), id: id, name: name, kind: lead.kind, files: files.map((file) => file.id), isOpen: isOpen, details: getDetails(lead),
 		contents: lead.status === "ready" ? describeContents(Object.fromEntries(ready.map((file) => [file.kind, true]))) : describeStatus(lead),
 		isMissing: ["missing", "failed"].includes(lead.status), isUnsaved: files.some((file) => file.isUnsaved),
-		isDownloading: files.some(isPending), progress: getProgress(files)
+		isDownloading: files.some(isPending), progress: getProgress(files), isDecoding: files.some(({ decoding }) => decoding)
 	};
 }
 
@@ -91,7 +91,7 @@ export function getFileRows(library, uses, shown, sort = null) {
 		const row = {
 			id: folder.id, type: "folder", name: folder.name, isOpen: folder.isOpen, isMissing: false, isUnsaved: false, isShown: false, files: files.map((file) => file.id),
 			size: getProperties(files).size, contents: waiting > 0 ? `${inside.length - waiting} of ${inside.length}` : contents || "Failed",
-			isDownloading: waiting > 0, progress: inside.reduce((total, { files }) => total + (getProgress(files) ?? 1), 0) / inside.length
+			isDownloading: waiting > 0, progress: inside.reduce((total, { files }) => total + (getProgress(files) ?? 1), 0) / inside.length, isDecoding: files.some(({ decoding }) => decoding)
 		};
 		return { order: folder.order, rows: [finish(row), ...(folder.isOpen ? sortGroups(inside.map((recording) => createGroup(recording, 1)), sort).flatMap(({ rows }) => rows) : [])] };
 	}).filter(Boolean);

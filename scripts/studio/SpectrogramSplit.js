@@ -1,6 +1,7 @@
 // How much of single view the spectrogram takes up, below the waveform, and its scale. The browser remembers them
 
 import { scales } from "../audio/Spectrum.js";
+import { addSplitDragging } from "./Controls.js";
 import { getElement } from "./Page.js";
 
 const KEY = "phomeme-spectrogram";
@@ -22,34 +23,13 @@ export class SpectrogramSplit {
 	}
 
 	addResizing() {
-		const edge = getElement("spectrogramEdge");
-		let drag = null;
-		edge.addEventListener("pointerdown", (e) => {
-			if (e.button !== 0) return;
-			edge.setPointerCapture(e.pointerId);
-			drag = { y: e.clientY, height: this.view.spectrogramHeight, before: this.view.spectrogramShare };
-		});
-		edge.addEventListener("pointermove", (e) => {
-			if (drag) this.change((drag.height + drag.y - e.clientY) / this.view.scroller.clientHeight);
-		});
-		edge.addEventListener("pointerup", () => {
-			if (drag) this.save();
-			drag = null;
-		});
-		const cancel = () => {
-			if (drag) this.change(drag.before);
-			drag = null;
-		};
-		edge.addEventListener("pointercancel", cancel);
-		window.addEventListener("keydown", (e) => {
-			if (!drag || e.key !== "Escape") return;
-			e.preventDefault();
-			e.stopPropagation();
-			cancel();
-		}, true);
-		edge.addEventListener("dblclick", () => {
-			this.change(USUAL_SHARE);
-			this.save();
+		addSplitDragging(getElement("spectrogramEdge"), {
+			getHeight: () => this.view.spectrogramHeight,
+			getTotal: () => this.view.scroller.clientHeight,
+			getShare: () => this.view.spectrogramShare,
+			change: (share) => this.change(share),
+			save: () => this.save(),
+			reset: () => this.change(USUAL_SHARE)
 		});
 	}
 

@@ -6,13 +6,17 @@ import { Guesser, readNumber } from "../../scripts/mixing/Guesser.js";
 import { DEFAULTS, findAlternatives, findBest, finish } from "../../scripts/mixing/Search.js";
 import { Symbols } from "../../scripts/mixing/Symbols.js";
 import { addGroup, addTrack, clipEnd, copyClips, cutRange, getSourceEnd, moveClips, pasteClips, pasteOnRow, removeClips, setTempo, splitClips, trimEnd, useGroup } from "../../scripts/studio/Clips.js";
+import { getSoundKey } from "../../scripts/studio/AlternativeList.js";
+import { ClipStrip } from "../../scripts/studio/ClipStrip.js";
+import { Snippets } from "../../scripts/studio/Snippets.js";
+import { createWav } from "../../scripts/studio/Wav.js";
 import { getTranscriptKey, Library } from "../../scripts/studio/Library.js";
 import { Mixing } from "../../scripts/studio/Mixing.js";
 import { createState } from "../../scripts/studio/Project.js";
 import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
 import { followTiming } from "../../scripts/studio/ClipTiming.js";
 import { moveBoundary } from "../../scripts/studio/Labels.js";
-import { addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getTitle, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setPronunciation, setSentenceFade, setSentenceSettings, setSentenceText } from "../../scripts/studio/Sentences.js";
+import { addAlternative, addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getTitle, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setPronunciation, setSentenceFade, setSentenceSettings, setSentenceText } from "../../scripts/studio/Sentences.js";
 import { readTranscript } from "../../scripts/studio/Transcripts.js";
 
 const LENGTH = 0.1; // Seconds for each phoneme
@@ -52,8 +56,56 @@ export async function checkMixing(check) {
 	checkSentences(check, symbols);
 	checkClips(check, symbols);
 	checkSources(check);
+	await checkStrips(check);
 	await checkSaving(check, symbols);
 	await checkFiles(check, symbols);
+}
+
+// Alternatives are drawn and played from pieces of recordings, which don't have to stay decoded
+async function checkStrips(check) {
+	const context = new OfflineAudioContext(1, 1, 44100);
+	const library = new Library(context);
+	// The first second is silent, and the next is loud
+	const samples = Float32Array.from({ length: 88200 }, (_, i) => i < 44100 ? 0 : Math.sin(i / 20) * 0.9);
+	const audio = library.add("audio", "a.wav", { blob: await createWav([samples], 44100, false), duration: 2 });
+	const transcript = library.addTranscript("a.json", [{ name: "words", labels: [{ start: 0, end: 1, label: "quiet" }, { start: 1, end: 2, label: "loud" }] }, { name: "phones", labels: [{ start: 0, end: 1, label: "k" }, { start: 1, end: 2, label: "l" }] }]);
+	library.group([audio, transcript]);
+	let decoded = 0;
+	const decode = library.decode.bind(library);
+	library.decode = (blob) => {
+		decoded++;
+		return decode(blob);
+	};
+	const snippets = new Snippets(library);
+	const [quiet, loud] = await Promise.all([snippets.get(audio, 0.25, 0.5), snippets.get(audio, 1.25, 1.75)]);
+	const isSame = [...loud.buffer.getChannelData(0)].every((value, i) => Math.abs(value - samples[loud.first + i]) < 1e-3);
+	check("Pieces of a recording are cut without keeping all of it", decoded === 1 && audio.buffer === null && isSame && quiet.peaks.high < 1e-3 && loud.first / 44100 <= 1.25 && (loud.first + loud.buffer.length) / 44100 >= 1.75);
+	check("Pieces are remembered", await snippets.get(audio, 0.25, 0.5) === quiet && decoded === 1);
+	const small = new Snippets(library, 1);
+	await small.get(audio, 0.25, 0.5);
+	const last = await small.get(audio, 1.25, 1.75);
+	check("Old pieces are forgotten", small.find(audio, 0.25, 0.5) === null && small.find(audio, 1.25, 1.75) === last);
+	audio.duration = 9;
+	check("A recording with the wrong length isn't used", await new Snippets(library).get(audio, 0, 1) === null);
+	audio.duration = 2;
+
+	const canvas = document.createElement("canvas");
+	canvas.style.cssText = "position: fixed; left: 0; top: 0; width: 300px; height: 72px";
+	document.body.append(canvas);
+	const timeline = { library, showsPitch: false, showsWindows: false };
+	const runs = [[{ recording: { id: transcript.id }, start: 1.25, end: 1.75 }], [{ recording: { id: transcript.id }, start: 0.25, end: 0.5 }]];
+	const strip = new ClipStrip(timeline, new Snippets(library), canvas, runs);
+	check("Only what hasn't been decoded is missing", strip.getMissing().length === 2);
+	for (const piece of strip.pieces) piece.snippet = await strip.snippets.get(piece.file, piece.start, piece.end);
+	strip.draw(0, false);
+	const ratio = canvas.width / 300;
+	const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+	const read = (x, y) => [...pixels.slice((Math.round(y * ratio) * canvas.width + Math.round(x * ratio)) * 4).slice(0, 4)];
+	const isWave = (x, y) => read(x, y)[1] > 170;
+	// The loud one is twice as long, so it's the first two thirds
+	check("Alternatives fill the whole width, in the order they play", strip.getMissing().length === 0 && [2, 100, 198].every((x) => isWave(x, 24)) && [203, 250, 297].every((x) => !isWave(x, 24) && read(x, 24)[3] === 255), [2, 198, 203, 297].map((x) => read(x, 24).join(" ")).join(" / "));
+	canvas.remove();
+	check("The same sounds have the same key", getSoundKey(runs) === getSoundKey([[{ ...runs[0][0], end: 1.5 }, { ...runs[0][0], start: 1.5 }], runs[1]]) && getSoundKey(runs) !== getSoundKey([...runs].reverse()));
 }
 
 function checkSymbols(check, symbols) {
@@ -161,6 +213,17 @@ function checkSentences(check, symbols) {
 	check("Only the chosen words change, and the rest stays joined up", phones === "word,phone,phone,phone,word" && isTidy(state, sentence) && near(getSentenceClips(state, sentence.id)[0].start, 5), phones);
 	setSentenceSettings(state, sentence.id, null, { usesWords: true }, voices);
 	check("Changing the whole sentence replaces settings for its words", sentence.words.every((word) => word.parts[0].type === "word" && !("usesWords" in word.settings)) && sentence.words[1].settings.cuts === 500);
+	const relative = structuredClone(state);
+	const [copy] = relative.sentences;
+	const usualCuts = copy.settings.cuts;
+	const getCuts = () => copy.words.map((word) => word.settings.cuts ?? copy.settings.cuts).join();
+	setSentenceSettings(relative, copy.id, new Set([0, 1]), { cuts: (before) => before + 20 }, voices);
+	const raisedCuts = getCuts();
+	setSentenceSettings(relative, copy.id, null, { cuts: (before) => before - 20 }, voices);
+	check("Words with different settings can change by the same amount", raisedCuts === [usualCuts + 20, 520, 500, 500, usualCuts].join() && getCuts() === [usualCuts, 500, 480, 480, usualCuts - 20].join(), `${raisedCuts} / ${getCuts()}`);
+	setSentenceFade(relative, copy.id, new Set([1]), 0.1);
+	setSentenceFade(relative, copy.id, null, (before) => before + 0.01);
+	check("So can their fades", near(copy.settings.fade, 0.04) && near(copy.words[1].settings.fade, 0.11) && copy.words[0].settings.fade === undefined);
 
 	// Fades don't choose anything again
 	const unfaded = JSON.stringify(state);
@@ -238,6 +301,26 @@ function checkSentences(check, symbols) {
 	check("One phoneme of a whole word has its own alternatives", options.length > 1 && options.every(({ chosen }) => chosen[1].map((piece) => piece.isHeld).join() === "true,false,true"), options.map(describeRuns).join(" / "));
 	applyAlternative(state, sentence.id, options.find((option) => describeRuns(option) === "words1:AO"), voices);
 	check("The rest of its word stays the same", sentence.words[1].parts.map((part) => part.key).join() === "D,AO,G" && near(sentence.words[1].parts[1].end - sentence.words[1].parts[1].start, 0.2) && near(sentence.words[1].parts[0].start, 1.2) && isTidy(state, sentence), describe(state, sentence));
+	// Dropped somewhere else, which leaves the original alone
+	const drop = (selection, option) => {
+		const before = JSON.stringify([state.clips, state.sentences]);
+		const added = addAlternative(state, sentence, option, state.tracks[1].id, 20, voices);
+		const clips = getSentenceClips(state, added.id);
+		const length = option.runs.reduce((total, run) => total + run[run.length - 1].end - run[0].start, 0);
+		return {
+			added, isRight: JSON.stringify([state.clips.filter((clip) => clip.sentence !== added.id), state.sentences.filter((other) => other !== added)]) === before && isTidy(state, added) && near(clips[0].start, 20) &&
+				clips.every((clip) => clip.track === state.tracks[1].id) && near(clipEnd(clips[clips.length - 1]), 20 + length) && clips.length === option.runs.length && clips.every((clip, i) => near(clip.offset, option.runs[i][0].start)) && added.words.flatMap(({ parts }) => parts).every(({ isLocked }) => isLocked)
+		};
+	};
+	({ state, sentence } = create());
+	const some = new Map([[0, new Map([[0, null]])], [1, new Map([[0, null]])]]);
+	const dropped = list(some).map((option) => drop(some, option));
+	check("An alternative can be its own sentence, which sounds the same", dropped.length > 1 && dropped.every(({ isRight, added }) => isRight && added.text === "my dog"), dropped.map(({ isRight, added }) => `${added.text} ${isRight}`).join());
+	const apart = new Map([[0, new Map([[0, null]])], [2, new Map([[0, null]])]]);
+	check("Its words can have others between them", list(apart).every((option) => drop(apart, option).isRight));
+	const middle = getSelection(state, sentence, { start: 5.31, end: 5.39 }, new Set());
+	const phone = drop(middle, list(middle)[0]);
+	check("So can part of a word", phone.isRight && phone.added.text === "AO" && phone.added.words.length === 1 && phone.added.words[0].say.join() === "AO", JSON.stringify(phone.added.words));
 	const typed = getTextAlternatives("bob blah HH", voices, 5);
 	check("Typed text has alternatives before it's added", typed.options.length > 0 && typed.unknown.join() === "blah" && typed.guessed.length === 0);
 	const guess = getTextAlternatives("bob bodge", voices, 5);

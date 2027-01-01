@@ -3,10 +3,10 @@
 //
 // Audio files have them as a list of { start, end, settings } in seconds, see changeParts in Detection.js. It's empty until something is changed
 
-import { changeParts, detectionDefaults, getSharedSettings, methods } from "../psola/Detection.js";
+import { changeParts, cropParts, detectionDefaults, getSharedSettings, methods } from "../psola/Detection.js";
 import { getSourceEnd } from "./Clips.js";
 import { groupByQuality, toggleMenu } from "./Menu.js";
-import { addNumberEditing } from "./NumberEditing.js";
+import { addNumberEditing, formatOffset } from "./NumberEditing.js";
 import { getElement } from "./Page.js";
 
 const SHOWS_KEY = "phomeme-pitch";
@@ -34,10 +34,15 @@ export function isDetection(parts) {
 	return Array.isArray(parts) && parts.every(({ start, end, settings }, i) => Number.isFinite(start) && Number.isFinite(end) && end > start && start === (i === 0 ? 0 : parts[i - 1].end) && areSettings(settings));
 }
 
-// Returns new parts. The start and end are in seconds
+// Returns new parts. The start and end are in seconds. Settings can be functions which take what each part has now and return the new one, which
+// keeps them different
 export function changeDetection(parts, settings, start, end, duration) {
 	const whole = parts.length > 0 ? parts : [{ start: 0, end: duration, settings: detectionDefaults }];
-	let changed = changeParts(whole, settings, Math.max(0, start), Math.min(duration, end));
+	let changed = whole;
+	for (const part of whole) {
+		const wanted = Object.fromEntries(Object.entries(settings).map(([name, value]) => [name, typeof value === "function" ? value(part.settings[name]) : value]));
+		changed = changeParts(changed, wanted, Math.max(0, start, part.start), Math.min(duration, end, part.end));
+	}
 	// The lowest and highest push each other along, and each part can have a different one
 	for (const part of changed) {
 		const { minPitch, maxPitch } = part.settings;
@@ -71,6 +76,7 @@ export class PitchDetection {
 	toggle(showsPitch = !this.view.showsPitch) {
 		this.view.showsPitch = showsPitch;
 		this.view.queueDraw();
+		this.studio.mixing.drawAlternatives();
 		try {
 			window.localStorage.setItem(SHOWS_KEY, showsPitch);
 		} catch (error) {
@@ -82,6 +88,7 @@ export class PitchDetection {
 	toggleWindows(showsWindows = !this.view.showsWindows) {
 		this.view.showsWindows = showsWindows;
 		this.view.queueDraw();
+		this.studio.mixing.drawAlternatives();
 		try {
 			window.localStorage.setItem(WINDOWS_KEY, showsWindows);
 		} catch (error) {
@@ -105,6 +112,12 @@ export class PitchDetection {
 	getSettings() {
 		const { start, end } = this.range || { start: 0, end: Infinity };
 		return getSharedSettings(this.project.state.detection, start, end);
+	}
+
+	// What a setting is for each part of the selected time
+	getValues(name) {
+		const { start, end } = this.range || { start: 0, end: Infinity };
+		return cropParts(this.project.state.detection, start, end).map(({ settings }) => settings[name]);
 	}
 
 	edit(state, settings) {
@@ -153,7 +166,8 @@ export class PitchDetection {
 	addNumber(name) {
 		const { id, low, high, scale, unit, step } = NUMBERS[name];
 		const limit = (shown) => Math.max(low, Math.min(high, parseFloat((Math.round(shown * 10) / 10 / scale).toFixed(4))));
-		let before = 0;
+		let values = []; // What each part had before dragging, as it's shown
+		let isMixed = false;
 		addNumberEditing(getElement(id), (text) => {
 			const clean = text.trim().toLowerCase().replace(/\s*(hz|%)$/, "");
 			if (/^(\d+\.?\d*|\.\d+)$/.test(clean)) {
@@ -167,10 +181,21 @@ export class PitchDetection {
 			getScale: () => step / 10,
 			step: step,
 			start: () => {
-				before = (this.getSettings()[name] ?? detectionDefaults[name]) * scale;
 				this.project.begin();
+				values = this.getValues(name).map((value) => value * scale);
+				isMixed = values.some((value) => value !== values[0]);
 			},
-			move: (amount, isFine) => this.project.update((state) => this.edit(state, { [name]: limit(isFine ? before + amount : Math.round(before + amount)) })),
+			move: (amount, isFine) => {
+				const round = (value) => isFine ? Math.round(value * 10) / 10 : Math.round(value);
+				if (!isMixed) {
+					this.project.update((state) => this.edit(state, { [name]: limit(round(values[0] + amount)) }));
+					return undefined;
+				}
+				// Parts which are different all change by the same amount
+				const offset = Math.max(low * scale - Math.max(...values), Math.min(high * scale - Math.min(...values), round(amount)));
+				this.project.update((state) => this.edit(state, { [name]: (before) => limit(before * scale + offset) }));
+				return formatOffset(parseFloat(offset.toFixed(1)), unit === "%" ? unit : ` ${unit}`);
+			},
 			end: () => this.project.commit(),
 			cancel: () => this.project.cancel()
 		});

@@ -89,7 +89,7 @@ export class Saving {
 	}
 
 	async open(file, handle) {
-		this.studio.setStatus(`Opening ${file.name}...`);
+		this.studio.setStatus(`Opening ${file.name}...`, false, true);
 		try {
 			// Two sessions saving to the same file would overwrite each other
 			const existing = await this.findOpen(handle);

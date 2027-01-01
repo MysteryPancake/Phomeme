@@ -15,6 +15,22 @@ export function findReach(marks, i, longest) {
 	return [left, right].map((size) => size > closest * LONGEST_PERIOD ? closest : size);
 }
 
+// The pitch at each of some peaks, as a list of { pitch, isStart }. It's worked out like findPitch in VoiceRegions.js, from the peaks on both sides. A start has silence
+// or noise before it, or another voice which isn't in step. The pitch is null for a peak by itself. The times are in order
+export function measurePitch(times) {
+	const gaps = times.map((time, i) => i === 0 ? Infinity : time - times[i - 1]); // Before each
+	const isStart = gaps.map((gap, i) => {
+		if (gap > 1 / LOWEST_PITCH) return true;
+		const beside = [gaps[i - 1], gaps[i + 1]].filter((other) => other <= 1 / LOWEST_PITCH);
+		return beside.length > 0 && (gap > Math.max(...beside) * LONGEST_PERIOD || gap * LONGEST_PERIOD < Math.min(...beside));
+	});
+	return times.map((_, i) => {
+		const before = isStart[i] ? i : i - 1;
+		const after = i === times.length - 1 || isStart[i + 1] ? i : i + 1;
+		return { pitch: after > before ? (after - before) / (times[after] - times[before]) : null, isStart: isStart[i] };
+	});
+}
+
 // The first of some sorted times which is at or after another
 function findFirst(times, time) {
 	let [low, high] = [0, times.length];
@@ -49,8 +65,13 @@ export class PitchLines {
 		this.wanted = [];
 	}
 
+	// Searches some of a recording once everything else which was wanted has been
+	prepare(file, start, end) {
+		this.find(file, start, end, true);
+	}
+
 	// What's known so far between two times in a recording, as a list of { times, pitches }. The rest will be searched
-	find(file, start, end) {
+	find(file, start, end, isPreparing = false) {
 		const line = this.getLine(file);
 		const found = [];
 		let position = Math.max(0, start);
@@ -69,6 +90,7 @@ export class PitchLines {
 			if (piece.start >= last) break;
 			want(piece.start);
 			position = piece.end;
+			if (isPreparing) continue;
 			// One more on each side, so the line reaches the edges
 			const [from, to] = [Math.max(0, findFirst(piece.times, start) - 1), findFirst(piece.times, end) + 1];
 			found.push({ times: piece.times.slice(from, to), pitches: piece.pitches.slice(from, to) });

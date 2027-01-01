@@ -86,16 +86,17 @@ class Player {
 		this.videos = new Map(videos.map((video) => [video.id, video]));
 		this.decodesAhead = decodesAhead;
 		const files = new Map(videos.map(({ id, link, blob }) => [id, { id: id, status: "ready", path: link, blob: blob, duration: null }]));
-		this.studio = { project: { state: state }, library: { get: (id) => files.get(id) }, view: { playhead: 0 }, engine: { playing: null } };
+		this.studio = { project: { state: state }, library: { get: (id) => files.get(id) }, view: { playhead: 0, activeTrack: 1 }, engine: { playing: null } };
 		const old = document.querySelector(`#${id} .screen`);
-		const screen = old.cloneNode(true); // Without the last run's listeners
+		const screen = old.cloneNode(false); // Without the last run's panel
 		old.replaceWith(screen);
-		this.panel = new VideoPanel(this.studio, screen, decodesAhead);
+		this.panel = new VideoPanel(this.studio, screen, { decodesAhead });
+		this.cell = this.panel.getCell(1);
 		this.bySource = new Map([...files.values()].map((file) => [file.blob || file.path, file.id]));
 		this.shown = null;
 		this.most = 0;
-		const watch = () => this.panel.video.requestVideoFrameCallback((now, { mediaTime }) => {
-			this.shown = { source: this.panel.source, time: mediaTime };
+		const watch = () => this.cell.video.requestVideoFrameCallback((now, { mediaTime }) => {
+			this.shown = { source: this.cell.source, time: mediaTime };
 			watch();
 		});
 		if (!decodesAhead) watch();
@@ -121,8 +122,8 @@ class Player {
 
 	// What's on screen, as { id, frame }
 	getShown() {
-		const shown = this.decodesAhead ? this.panel.shown : this.shown;
-		if (!shown || (!this.decodesAhead && shown.source !== this.panel.source)) return null;
+		const shown = this.decodesAhead ? this.cell.shown : this.shown;
+		if (!shown || (!this.decodesAhead && shown.source !== this.cell.source)) return null;
 		const id = this.bySource.get(shown.source);
 		return { id: id, frame: findFrame(this.videos.get(id).index, this.decodesAhead ? shown.time / 1e6 : shown.time) };
 	}

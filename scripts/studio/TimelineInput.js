@@ -2,12 +2,12 @@
 
 import { getBoundaries, snapSlip } from "./Boundaries.js";
 import { clipEnd, detachRange, findById, findSnap, fromRecordingTime, getRangeClips, getSourceEnd, linkedIds, MIN_DURATION, moveClips, slipClips, toRecordingTime, trimLinked, yToRow } from "./Clips.js";
-import { moveFade, resetFade, setFadeMiddle } from "./Crossfades.js";
+import { getCorners, moveFadeMiddles, moveFades, resetFade, setFadeMiddle } from "./Crossfades.js";
 import { mouseMatches } from "./MouseBindings.js";
 import { snapToGrid } from "./Grid.js";
 import { canMoveLabel, findBlock, isLabelInside, isWordEdge, moveBlock, moveBoundary, moveLabel, SHORTEST_LABEL, stretchWords } from "./Labels.js";
 import { carriesOn, findNeighbour, findSharedEdges, moveEdge, mustStretch, splitJunction } from "./Neighbours.js";
-import { SMALLEST_LABEL } from "./TimelineView.js";
+import { SMALLEST_LABEL } from "./ClipDrawing.js";
 
 const SNAP_REACH = 8; // Pixels
 const DRAG_START = 3; // Pixels before a click becomes a drag
@@ -25,7 +25,7 @@ export class TimelineInput {
 		this.ripplesAllTracks = true; // Whether ripple edits move the clips on every track, or only the edited ones
 		this.canSnap = false; // To the grid
 		this.snapsTo = { clips: true, words: true, phonemes: true }; // These work without the grid, but only when they're close
-		this.chosenTool = "select"; // Or "slip", which moves the recording inside clips instead of the clips, or "ripple", where trimming a clip also moves the ones after it
+		this.chosenTool = "select"; // Or "slip", which moves the recording inside clips instead of the clips, or "ripple", where trimming a clip also moves the ones after it, or "drift", which is for the piano roll
 		this.hover = null; // Where the mouse last was
 		this.drag = null;
 		this.rulerDrag = null;
@@ -46,9 +46,9 @@ export class TimelineInput {
 		return Boolean(this.drag && this.drag.type !== "range");
 	}
 
-	// The others are for clips, so they do nothing to a recording
+	// The others are for clips, so they do nothing to a recording. The drift tool is only for notes, so clips can still be selected
 	get tool() {
-		return this.view.isSingle ? "select" : this.chosenTool;
+		return this.view.isSingle || this.chosenTool === "drift" ? "select" : this.chosenTool;
 	}
 
 	// Whether moving an edge also moves later clips. That's the only difference between the ripple edit tool and the select tool, and the key for changing one
@@ -105,15 +105,21 @@ export class TimelineInput {
 		window.addEventListener("blur", () => this.isCtrlHeld = false);
 	}
 
+	// The piano roll uses this too, where its keys are like the track list
 	turnWheel(e, element) {
-		if (e.defaultPrevented) return; // A knob or number in the track list used it
-		const isScroller = element === this.view.scroller;
+		if (e.defaultPrevented) return; // A knob or number in the track list used it, or the piano keys
+		const isScroller = element !== this.view.ruler && element !== this.view.overview.canvas;
 		const left = (isScroller ? this.view.lanes : element).getBoundingClientRect().left;
 		// The browser scrolls more smoothly, but it has its own uses for the wheel with keys held
 		const hasKeys = e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;
 		const isPinch = e.ctrlKey && !this.isCtrlHeld && Math.abs(e.deltaY) < 50;
-		// The track list always scrolls by itself, whatever the wheel does elsewhere
+		// The track list and piano keys always scroll by themselves, whatever the wheel does elsewhere
 		const isOverList = isScroller && e.clientX < left && !hasKeys;
+		// Like over the piano keys
+		if (element === this.view.scroller && e.clientX < left && (e.ctrlKey || e.metaKey) && !isPinch && !this.view.isSingle) {
+			this.actions.scaleTracks(e);
+			return;
+		}
 		const isVertical = !isPinch && (isOverList || mouseMatches("scrollTracks", e));
 		// Some browsers turn the wheel sideways while Shift is held, which isn't the same as a trackpad moving sideways
 		const isSideways = !e.shiftKey && Math.abs(e.deltaX) > Math.abs(e.deltaY);
@@ -128,7 +134,7 @@ export class TimelineInput {
 			this.view.scrollByPixels(isSideways ? e.deltaX : distance);
 			return;
 		} else if (isVertical) {
-			this.view.scroller.scrollTop += distance;
+			element.scrollTop += distance;
 		} else if (isPinch || mouseMatches("wheelZoom", e)) {
 			// Over the track list, this zooms around the left edge of the lanes
 			const x = Math.max(0, e.clientX - left);
@@ -509,6 +515,17 @@ export class TimelineInput {
 		this.scrollNearEdges();
 	}
 
+	// Dragging a fade changes the same end of every selected clip which has sound. One member of a link can be used by itself, like in the Clip panel
+	prepareFade() {
+		const { drag, view } = this;
+		const { clip, fade } = drag;
+		const isAlone = view.mixClip !== null || !view.selection.has(clip.id);
+		const clips = isAlone ? [clip] : this.project.state.clips.filter((other) => view.selection.has(other.id) && view.getFiles(other).audio);
+		drag.corners = getCorners(this.project.state, new Set(clips.map(({ id }) => id)), fade.isStart);
+		const fades = clips.map(({ id }) => [id, (view.edges.get(id) || {})[fade.isStart ? "before" : "after"]]).filter(([, found]) => found);
+		drag.middles = new Map(fades.map(([id, found]) => [id, view.getMiddle(found)]));
+	}
+
 	// Splits something out of its clips. From then on it's the same as dragging a clip by its bar
 	pickUpPiece() {
 		const drag = this.drag;
@@ -520,6 +537,7 @@ export class TimelineInput {
 
 	prepare() {
 		const drag = this.drag;
+		if (drag.fade && !drag.corners) this.prepareFade(); // Only once, as the distance is from where the drag began
 		if (drag.timing) {
 			this.project.begin();
 			const { clip, tiers, edge, block, tier, index } = drag.timing;
@@ -789,13 +807,13 @@ export class TimelineInput {
 		} else if (type === "fade") {
 			const { fade } = this.drag;
 			if (fade.part === "middle") {
-				const middle = 1 - (fade.y + point.y - this.drag.startY - fade.top) / fade.height;
-				this.project.update((state) => setFadeMiddle(state, clip.id, fade.isStart, middle));
+				const up = (this.drag.startY - point.y) / fade.height;
+				this.project.update((state) => moveFadeMiddles(state, this.drag.middles, fade.isStart, up));
 				return;
 			}
 			const time = fade.time + moveBy;
 			const to = time + this.snap([time], { nearby: this.getBoundaries(clip) });
-			this.project.update((state) => moveFade(state, clip.id, fade.isStart, to));
+			this.project.update((state) => moveFades(state, this.drag.corners, fade.isStart, to - fade.time));
 		} else if (type === "slip") {
 			this.view.snapLine = null;
 			const distance = point.noSnap ? moveBy : this.snapSlip(clip, moveBy);

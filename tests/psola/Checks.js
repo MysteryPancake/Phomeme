@@ -274,6 +274,38 @@ function checkRegions(check) {
 	check("Pieces with a single peak still have it, and its pitch", inOneGo.times.length > 20 && isSame, `${slivers.flatMap(({ times }) => times).length} of ${inOneGo.times.length}`);
 }
 
+// Only making what changed since the last result
+function checkChanges(check) {
+	const speech = join(createVowel(0.6, (x) => 120 + 40 * x), createHiss(0.2), createVowel(0.5, steady(150)), silence(0.1), createHiss(0.1), createVowel(0.7, (x) => 180 - 50 * x));
+	const regions = new VoiceRegions([speech], sampleRate);
+	const scratch = { channels: [new Float32Array(0)], grains: [] }; // It has nothing to copy, so this makes everything
+	// Inside a vowel, touching its end, back to normal, across several, and one which starts from the clip's edge
+	const edits = [[[0.1, 0.3, 1.5]], [[0.1, 0.3, 1.5], [0.4, 0.6, 0.7]], [[0.4, 0.6, 0.7]], [[0.85, 1.9, 1.2]], [[0, 0.2, 2], [0.9, 1.1, 1.01]], []];
+	const [start, end] = [2000, speech.length - 3000];
+	let worst = { difference: 0, where: "" };
+	for (const window of windowNames) {
+		for (const [stretch, formants] of [[1, 1], [1.6, 1], [0.7, 1.3], [1, 0.8]]) {
+			let last = null;
+			edits.forEach((notes, i) => {
+				const pitch = (position) => (notes.find(([from, to]) => position >= from * sampleRate && position < to * sampleRate) || [0, 0, 1])[2];
+				const settings = { start, end, window, stretch, formants, pitch };
+				last = regions.render([speech], 0, settings, last);
+				const difference = largestDifference(last.channels[0], regions.render([speech], 0, settings, scratch).channels[0]);
+				if (difference >= worst.difference) worst = { difference: difference, where: `${window}, stretch ${stretch}, formants ${formants}, edit ${i}` };
+			});
+		}
+	}
+	check("Only making what changed sounds the same as making everything", worst.difference < 1e-5, `Largest difference: ${worst.difference.toExponential(1)}, ${worst.where}`);
+	// Anything which was copied keeps a mark left in the last result
+	const settings = { start, end, stretch: 1.6, pitch: () => 1 };
+	const marked = regions.render([speech], 0, settings);
+	marked.channels[0] = marked.channels[0].map((value) => value + 10);
+	const note = [0.9, 1.0].map((time) => time * sampleRate);
+	const made = regions.render([speech], 0, { ...settings, pitch: (position) => position >= note[0] && position < note[1] ? 1.3 : 1 }, marked).channels[0];
+	const copied = made.reduce((total, value) => total + (value > 5 ? 1 : 0), 0) / made.length;
+	check("Changing one note only makes that part of the voice again", copied > 0.7 && copied < 0.99, `${(copied * 100).toFixed(0)}% was copied`);
+}
+
 function checkJoins(check) {
 	const listen = (samples) => {
 		const voice = new Psola([Float32Array.from(samples)], sampleRate);
@@ -527,6 +559,7 @@ export function runChecks() {
 	});
 	check("Stretching never repeats the start of a \"t\"", caught && repeats.length === 0, `${caught ? "Found" : "Missed"} the burst, ${repeats.length} repeat(s)`);
 	checkRegions(check);
+	checkChanges(check);
 	checkJoins(check);
 	return results;
 }

@@ -98,6 +98,11 @@ export class AudioExportWindow {
 		}
 	}
 
+	showMessage(message, isBusy = false) {
+		this.message.textContent = message;
+		this.message.classList.toggle("busy", isBusy);
+	}
+
 	async export() {
 		if (this.controller) return;
 		const plan = this.update();
@@ -120,14 +125,13 @@ export class AudioExportWindow {
 			for (const file of plan.files) {
 				signal.throwIfAborted();
 				if (file.buffer) continue;
-				this.message.textContent = `Loading ${file.name}...`;
+				this.showMessage(`Loading ${file.name}...`, true);
 				if (!await files.prepare(file) || !file.buffer) throw new Error(`Couldn't load ${file.name}.`);
 			}
 			const chunks = [];
 			if (handle) writer = await handle.createWritable();
-			const progress = (fraction) => {
-				this.message.textContent = `Exporting ${label}… ${Math.floor(fraction * 100)}%`;
-			};
+			const progress = (fraction) => this.showMessage(`Exporting ${label}… ${Math.floor(fraction * 100)}%`);
+			this.showMessage("Preparing clips...", true); // Until the first progress
 			for await (const chunk of renderAudio(plan, library, signal, progress)) {
 				if (writer) await writer.write(chunk);
 				else chunks.push(new Blob([chunk]));
@@ -142,6 +146,7 @@ export class AudioExportWindow {
 			else if (error.name !== "AbortError") problem = `Couldn't export ${label}: ${error.message}`;
 		} finally {
 			this.controller = null;
+			this.showMessage("");
 			if (this.dialog.open) this.update();
 			if (problem) this.message.textContent = problem;
 		}

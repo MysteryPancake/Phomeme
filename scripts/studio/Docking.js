@@ -20,7 +20,7 @@ function copy(value) {
 }
 
 export class Docking {
-	// Panels are { id: { title, element, side } }, where the side of the window is where it opens after being closed.
+	// Panels are { id: { title, element, side } }, where the side of the window is where it opens if nothing it's usually beside is open.
 	// Those which aren't visible are kept in the parked element
 	constructor(container, parked, panels, main, defaultLayout, storageKey) {
 		Object.assign(this, { container, parked, panels, main, defaultLayout, storageKey });
@@ -93,6 +93,12 @@ export class Docking {
 		return this.getGroups(node).some((group) => group.panels.includes(this.main));
 	}
 
+	// Anywhere, including behind another tab
+	isOpen(id) {
+		return Boolean(this.findGroup(id));
+	}
+
+	// In front of any other tabs
 	isVisible(id) {
 		const group = this.findGroup(id);
 		return Boolean(group) && group.active === id;
@@ -186,23 +192,45 @@ export class Docking {
 			this.finishChange();
 			return;
 		}
-		// Some belong in the same group as another panel, if that's open
-		const beside = this.findGroup(this.panels[id].beside);
-		if (beside) {
-			this.move(id, { group: beside, index: beside.panels.length });
-			return;
-		}
-		this.move(id, { target: this.layout, side: this.panels[id].side, size: NEW_SIZE.row });
+		this.move(id, this.findUsualPlace(id) || { target: this.layout, side: this.panels[id].side, size: NEW_SIZE.row });
 	}
 
-	// For the Window menu
+	// Where a closed panel goes to match the default layout, or null if nothing it's beside there is open. That's a tab next to the panels it shares
+	// a group with, or else above or below its neighbours, wherever those are now
+	findUsualPlace(id) {
+		const usual = this.getGroups(this.defaultLayout).find((group) => group.panels.includes(id));
+		if (!usual) return null;
+		// Closest first, and those before it come before those after it
+		const getNearby = (list, item) => {
+			const index = list.indexOf(item);
+			return [...list.slice(0, index).reverse().map((other) => ({ other, isAfter: true })), ...list.slice(index + 1).map((other) => ({ other, isAfter: false }))];
+		};
+		for (const { other, isAfter } of getNearby(usual.panels, id)) {
+			const group = this.findGroup(other);
+			if (group) return { group: group, index: group.panels.indexOf(other) + (isAfter ? 1 : 0) };
+		}
+		const parent = this.findParent(usual, this.defaultLayout);
+		if (!parent || parent === this.defaultLayout) return null; // It has a side of the window to itself
+		const isRow = parent.direction === "row";
+		for (const { other, isAfter } of getNearby(parent.children, usual)) {
+			const group = this.getGroups(other).flatMap(({ panels }) => panels).map((panel) => this.findGroup(panel)).find((group) => group && !this.hasMain(group));
+			if (!group) continue;
+			const element = this.elements.get(group);
+			// The same share as usual, as the window could be any size
+			const size = (isRow ? element.offsetWidth : element.offsetHeight) * usual.size / (usual.size + other.size);
+			return { target: group, side: isRow ? (isAfter ? "right" : "left") : isAfter ? "bottom" : "top", size: size };
+		}
+		return null;
+	}
+
+	// For the Window menu. Ticks are for whether a panel is open at all, not which tab is in front
 	getMenuItems() {
 		const ids = Object.keys(this.panels).filter((id) => id !== this.main);
 		return [
 			...ids.map((id) => ({
 				label: this.panels[id].title,
-				checked: this.isVisible(id),
-				action: () => this.isVisible(id) ? this.close(id) : this.open(id)
+				checked: this.isOpen(id),
+				action: () => this.isOpen(id) ? this.close(id) : this.open(id)
 			})),
 			null,
 			{ label: "Reset layout", action: () => this.reset() }

@@ -1,6 +1,7 @@
 // Reads and writes sessions as .phomeme files, which are JSON. They refer to audio and videos by their paths, and don't contain them.
 // Transcripts are small and can't be recognised by their length, so they're included
 
+import { areChanges, areEdges } from "./Notes.js";
 import { findById, getContentLength, getStretch, LONGEST_STRETCH, LOUDEST, MIN_DURATION, SHORTEST_STRETCH, SMALLEST_TRACK, TALLEST_TRACK, TRACK_COLORS, WIDEST_SHIFT } from "./Clips.js";
 import { HIGHEST_MIDDLE, LOWEST_MIDDLE } from "./Crossfades.js";
 import { getFileName } from "./FileFinder.js";
@@ -10,6 +11,7 @@ import { KINDS } from "./Recordings.js";
 import { getUsedSentences, LONGEST_FADE } from "./Sentences.js";
 import { HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
 import { areTiers } from "./Transcripts.js";
+import { isTuning } from "./Tunings.js";
 import { isDetection } from "./PitchDetection.js";
 import { windowNames } from "../psola/Psola.js";
 
@@ -68,7 +70,7 @@ function check(state, files) {
 	const groups = new Map(state.groups.map((group) => [group.id, group]));
 	const tracks = new Set(state.tracks.map((track) => track.id));
 	const sentences = new Set(state.sentences.map((sentence) => sentence.id));
-	return isNumber(state.bpm, SLOWEST, FASTEST) && Number.isInteger(state.beats) && isNumber(state.beats, 1, MOST_BEATS) && BEAT_UNITS.includes(state.beatUnit) &&
+	return isNumber(state.bpm, SLOWEST, FASTEST) && Number.isInteger(state.beats) && isNumber(state.beats, 1, MOST_BEATS) && BEAT_UNITS.includes(state.beatUnit) && (state.tuning === undefined || isTuning(state.tuning)) &&
 		isNumber(state.nextId) && ids.every((id) => isNumber(id, 1, state.nextId - 1)) && new Set(ids).size === ids.length &&
 		state.groups.every((group) => isGroup(group, files)) && state.sentences.every(isSentence) &&
 		state.tracks.every((track) => typeof track.name === "string" && Boolean(TRACK_COLORS[track.color]) && isNumber(track.volume, -Infinity, LOUDEST) && isNumber(track.pan, -100, 100) && (track.height === undefined || isNumber(track.height, SMALLEST_TRACK, TALLEST_TRACK))) &&
@@ -76,6 +78,7 @@ function check(state, files) {
 			const group = groups.get(clip.group);
 			return group && (clip.kind === undefined || (KINDS.includes(clip.kind) && group.files[clip.kind])) && (clip.link === undefined || (Number.isInteger(clip.link) && isNumber(clip.link, 1, state.nextId - 1))) && tracks.has(clip.track) && isNumber(clip.start) && isNumber(clip.offset, 0) && isNumber(clip.volume, -Infinity, LOUDEST) && isNumber(clip.pan, -100, 100) && [undefined, true].includes(clip.reversed) &&
 				isNumber(getStretch(clip), SHORTEST_STRETCH, LONGEST_STRETCH) && isNumber(clip.pitch ?? 1, 1 / WIDEST_SHIFT, WIDEST_SHIFT) && isNumber(clip.formants ?? 1, 1 / WIDEST_SHIFT, WIDEST_SHIFT) &&
+				(clip.notes === undefined || areChanges(clip.notes, WIDEST_SHIFT)) && (clip.noteEdges === undefined || areEdges(clip.noteEdges)) &&
 				[clip.fadeIn, clip.fadeOut, clip.lead, clip.tail].every((length) => length === undefined || isNumber(length, 0)) && [clip.fadeInMiddle, clip.fadeOutMiddle].every((middle) => middle === undefined || isNumber(middle, LOWEST_MIDDLE, HIGHEST_MIDDLE)) &&
 				[undefined, false].includes(clip.blend) && (clip.window === undefined || windowNames.includes(clip.window)) &&
 				(clip.sentence === undefined || (sentences.has(clip.sentence) && Array.isArray(clip.parts) && clip.parts.length > 0 && clip.parts.every(Number.isInteger))) &&

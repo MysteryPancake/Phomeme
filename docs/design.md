@@ -62,7 +62,7 @@ Sentences aren't a special kind of clip. The author thinks of a clip itself as a
 If a swap is longer or shorter, what comes after it moves along.
 
 ### Changing the result
-The Sentence panel lists alternatives for the selected region below its settings, and the list follows the settings as they change. They're for all of it together, not for each word or phoneme in it. Hovering over one plays it, clicking one swaps it in.
+The Sentence panel lists alternatives for the selected region below its settings, and the list follows the settings as they change. They're for all of it together, not for each word or phoneme in it. Hovering over one plays it, clicking one swaps it in, and dragging one to the timeline adds it as another sentence.
 
 ### Merging at a boundary
 Mixes are never merged automatically. Scoring may happen to pick neighbours from the same recording, but merging is always the user's choice, one boundary at a time.
@@ -110,12 +110,12 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - Items in a list need to look like distinct things: a divider, an icon and some information in columns
 
 ### Panels and controls
-- Separate things belong in separate panels, such as files and clip settings. Panels can be dragged, docked and reorganised, with a Window menu to open and close them
+- Separate things belong in separate panels, such as files and clip settings. Panels can be dragged, docked and reorganised, with a Window menu to open and close them. A panel which isn't ticked there isn't shown anywhere, and one behind another tab is still ticked. Ticking one puts it where it is in the default layout
 - Files are on the left and clip settings on the right
 - Don't fill empty panels with instructions such as "Import some audio to begin"
 - Don't explain what people already expect, such as "Undo brings everything back". Tooltips only name the thing, and messages only say what happened
 - Shortcuts should work while things are being dragged, such as splitting repeatedly while moving a clip or the playhead, unless that would break something
-- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Q, W and E for the select, slip and ripple edit tools, in the same order as their buttons, so they're easy to remember. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K. They later asked for C to split too
+- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Z, X, C and V for the select, slip, ripple edit and pitch drift tools, in the same order as their buttons. They were Q, W, E and D before. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K.
 - Enter confirms and Escape cancels or closes, everywhere that makes sense, so the editor can be used more from the keyboard. For example, in the Add preset window Enter adds what's ticked and Escape closes it. New windows, menus and text boxes should do the same
 - Right clicking matters. Everything which can be selected should have its own menu, and the browser's menu shouldn't appear
 - Anything the user changes should have a way to reset it, which puts back everything about it. The author asked for this after Reset only put back the timing of a word, and not its text
@@ -134,6 +134,19 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - The track list can be made narrower or hidden, so it doesn't take up so much space. The author asked for both
 - Each track has a level meter with a scale and its peak, to see how much headroom is left. The one in the top bar is for everything together, and is only the coloured bars
 - Don't add buttons to panels for things which already have shortcuts, such as splitting and deleting clips
+
+### Changing several things at once
+When several things are selected and they have different values, a control can't show one value. The author asked for changing it to be a relative offset for all of them at once, so their differences are kept. Turning the pitch up by 2 semitones moves every selected clip up by 2, whatever each was at. This applies everywhere, not only to knobs, so anything new which can change several things should do the same:
+- **Moving is relative:** dragging, scrolling and the arrow keys add the same amount to each thing
+- **Choosing is absolute:** typing a value, resetting, ticking a box or picking from a menu makes them all the same, as there's nothing to offset
+- If they're already the same, the control shows their value as usual
+- The edges of clips are the exception. Dragging one only changes that clip, along with linked clips and any it touches, even if others are selected. The author decided to leave this alone
+
+**Suggestions**, which `index.html` now uses:
+- The control is blank or dimmed while nothing is happening, and shows the offset while it's being changed, such as "+2 st"
+- The offset is in whatever unit the control shows. Stretching by +10% turns 100% and 150% into 110% and 160%
+- If one reaches its limit, the rest carry on. Turning back before letting go brings the difference back. Moving clips and notes is the exception: the furthest one limits them all, as their arrangement matters more
+- It's one undo, like any other drag
 
 ### Tools
 A toolbar like FL Studio's, in the top bar. It used to be above the track names, but moved when the track list was hidden, and the author didn't like the spacing changing. The author asked for a select tool, with the text cursor as its icon, and a slip tool, which slides the recording inside a clip as if the clip were a window into it. They later asked for Premiere Pro's ripple edit tool, where trimming or extending a clip pushes everything after it. Apart from that, it should work the same as the select tool everywhere. Its icon is a bracket and an arrow, `]->`, as Premiere's looked too much like the slip tool's. More may follow.
@@ -237,7 +250,15 @@ Eventually, pitch is edited with boxes on a piano roll, like Melodyne and most V
 - **Vocaloid style:** a box per note with its label inside, and the pitch curve drawn over the top as a line
 - **Melodyne:** a blob per note shaped by its loudness, with the pitch curve running through it
 
-This mainly belongs in the multitrack view, since it is for sequencing. It is optional, and hidden until it's needed. How it opens and where it appears aren't decided.
+This mainly belongs in the multitrack view, since it is for sequencing. It can be hidden, but the author wants it open by default. It's below the tracks and shares their ruler, like the spectrogram in single view, with keys on the left which look like FL Studio's. All of this is built, see "Piano roll" in `studio.md`.
+
+The author agreed to this plan for changing them:
+- Notes are separate from clips. Each belongs to one clip, which can have many. Changes are stored in the clip, at times in the recording, so they survive trimming, splitting and stretching. Nothing is stored until something is changed
+- Click or box select notes, and drag them up or down. Ghost notes can't be changed, but those of every selected track can. They move by whole rows and keep their offset from them, unless that's turned off. Double clicking snaps them to rows, like Melodyne. The Pitch knob moves the whole clip on top of this
+- A drift tool, beside the others, changes how far the pitch strays from the middle of a note. 100% is the original, 0% is flat, and more exaggerates it
+- Notes can be split and joined, without splitting the clip or changing the transcript
+- Deleting notes should feel like deleting clips, including ripple delete. It cuts them out of the clip. Cut and copy work on them too, and pasting makes clips
+- Only the pitch at first. Moving notes sideways needs the stretch to change partway through a clip
 
 **Suggestions:**
 - Moving a box up or down shifts the whole curve inside it, so the natural movement of the voice is kept. Flattening it towards the note would be a separate control, off by default
@@ -246,7 +267,7 @@ This mainly belongs in the multitrack view, since it is for sequencing. It is op
 - Moving a box sideways or resizing it should be the same edit as moving or stretching the clip, not a second kind of timing
 
 ### Tuning systems
-The piano roll shouldn't be limited to western tuning. Like Melodyne, its rows should be customizable, and work with any tuning system.
+The piano roll shouldn't be limited to western tuning. Like Melodyne, its rows should be customizable, and work with any tuning system. This is built, see "Tunings" in `studio.md`.
 
 **Suggestions:**
 - Store pitch as a frequency everywhere, never as a note number. A tuning is then only a guide for drawing rows, naming them and snapping to them, so changing it never changes the sound
@@ -263,7 +284,7 @@ Alignment can come from anywhere, including offline aligners such as Gentle or K
 Transcribing and aligning in the browser, perhaps with ONNX or WebAssembly, would make the process more automatic, but it is optional.
 
 ### Video
-The Video panel previews the sliced video in time with the audio. The After Effects script rebuilds the video from an Audition session.
+The Video panel previews the sliced video in time with the audio. It shows every track's picture at once, like a contact sheet. The After Effects script rebuilds the video from an Audition session.
 
 ### Presets
 Anyone should be able to host their own voice, and other people should be able to add it and download from it. So presets can't be trusted, and have to be checked. `studio.md` describes the format and the checks. Rosen is about 680 MB with its videos, or 54 MB of audio, so recordings only download when they're asked for.
@@ -320,6 +341,5 @@ The author considers `old-editor.html` a messy prototype: too many globals, poor
 - MIDI notes with no exact match use the nearest note. Shifting it to the right pitch is part of pitch correction, so it is optional
 
 ## Open questions
-- How do the pitch boxes open, and where do they appear in the multitrack view?
 - Is editing on a folder's own row the right way for its tracks to act as a unit?
 - Fixes to timing apply everywhere, but each session saves its own copy of the transcript. If two sessions have different fixes for one recording, which is used? At the moment, whichever was loaded first. **Suggestion:** ask

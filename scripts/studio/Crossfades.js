@@ -251,6 +251,27 @@ export function setFadeMiddle(state, id, isStart, middle) {
 	else clip[name] = Math.max(LOWEST_MIDDLE, Math.min(HIGHEST_MIDDLE, middle));
 }
 
+// Where the corners at one end of some clips are, as a Map of their IDs to times
+export function getCorners(state, ids, isStart) {
+	const edges = findEdges(findFades(state));
+	return new Map(state.clips.filter(({ id }) => ids.has(id)).map((clip) => {
+		const { before, after } = edges.get(clip.id) || {};
+		return [clip.id, isStart ? (before ? before.end : clip.start) : after ? after.start : clipEnd(clip)];
+	}));
+}
+
+// Moves the same corner of several clips by the same distance, in seconds. The corners are where they were before, from getCorners
+export function moveFades(state, corners, isStart, seconds) {
+	for (const [id, time] of corners) {
+		if (state.clips.some((clip) => clip.id === id)) moveFade(state, id, isStart, time + seconds);
+	}
+}
+
+// Moves the middle of several fades by the same amount. The middles are where they were, by the IDs of clips
+export function moveFadeMiddles(state, middles, isStart, amount) {
+	for (const [id, middle] of middles) setFadeMiddle(state, id, isStart, middle + amount);
+}
+
 // The middle counts the most, as that's where both are heard
 function findMatch(first, second) {
 	const { length } = first[0];

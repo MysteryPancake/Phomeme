@@ -20,8 +20,6 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 - [ ] Remember corrected pronunciations
 	- "Say as" only changes one word in one sentence, so a wrong guess has to be fixed every time
 - [ ] Auto-completion which says whether or not a word will work **(author)**
-- [ ] Try sentences with the real presets, and adjust the default costs by ear
-	- They were only tested with a short transcript and made up sound
 - [ ] Merging a clip over its neighbour
 	- See "Merging at a boundary" in `design.md`
 
@@ -40,15 +38,15 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 - [ ] Making clips which carry on from each other in one piece, with the stretch changing partway
 	- Each is made separately and they fade where they meet, which nobody has listened to with a real voice
 - [ ] Hearing alternatives for a sentence with the pitch, stretch and formants they'll have
-- [ ] Listen to shifted clips from real recordings
-	- Nobody has listened yet. Searching 9 seconds of Rosen in word-sized pieces found the same pitch as searching it whole, apart from 1 period in 432. Rougher voices could be worse
-- [ ] Listen to the Tukey window, and adjust how steep it is
-	- `TUKEY_FADE` in `Psola.js` was chosen without hearing it. Steeper keeps more of each period at full volume, but could buzz
 - [ ] Saving pitch detection settings in presets
 - [ ] Settings for how easily the detected pitch can jump or switch off
 	- Only some detection methods use them, see `trackJumpCost` in `Detection.js`
-- [ ] A piano roll with pitch boxes, for any tuning system
-	- See "Pitch boxes" and "Tuning systems" in `design.md`. How it opens isn't decided
+- [ ] Listening to moved notes with real voices
+	- The glide between notes which touch is a guess, see `GLIDE` in `Notes.js`
+- [ ] Moving notes sideways and changing their length on the piano roll
+	- The stretch has to change partway through a clip first. See "Pitch boxes" in `design.md`
+- [ ] Maybe separate tools for slow drift and fast vibrato, like Melodyne
+	- The pitch drift tool changes both together
 - [ ] An STFT or other frequency based method, after PSOLA
 	- It needs good formant control: shifted voices must not sound like chipmunks
 - [ ] Maybe mirroring a note around another one, as a small piano roll feature
@@ -57,8 +55,6 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 ## Audio
 - [ ] Crossfades when listening to alternatives for a sentence
 	- The finished sentence fades its joins, but the previews are still cuts
-- [ ] Listen to crossfades in real sentences, and adjust how long they are
-	- The default is 0.03 seconds, as `fade` in `USUAL_SETTINGS` in `Sentences.js`, which was chosen without hearing it. The Sentence panel can change it
 - [ ] Changing the two curves of a crossfade separately
 	- See "Crossfades" in `design.md`
 - [ ] Move marks towards the deepest dips, so they land on the same part of each period

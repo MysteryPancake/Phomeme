@@ -326,6 +326,7 @@ function place(state, sentence, layout, start, track) {
 		const old = find(first) || { volume: 0, pan: 0 };
 		const { volume, pan } = old;
 		const kept = Object.fromEntries(["stretch", "pitch", "formants", "blend", "window", "link"].filter((name) => old[name] !== undefined).map((name) => [name, old[name]]));
+		if (old.group === first.group) for (const name of ["notes", "noteEdges"]) if (old[name]) kept[name] = old[name]; // They're at times in the recording
 		// Fades belong to the ends, so they only stay if the same part is still there
 		const ending = find(last);
 		const fades = [
@@ -531,7 +532,11 @@ export function joinClips(state, ids, read) {
 
 // The options are { sources, settings, chosen }. The last is from getTextAlternatives, and has to be for the same text
 export function addSentence(state, text, trackId, start, voices, { sources = null, settings = {}, chosen = null } = {}) {
-	const sentence = { id: state.nextId++, text: text.trim(), sources: sources, settings: { ...DEFAULTS, ...settings }, nextPart: 1, words: readWords(text, voices) };
+	return createSentence(state, { text: text.trim(), sources: sources, settings: { ...DEFAULTS, ...settings }, words: readWords(text, voices) }, trackId, start, voices, chosen);
+}
+
+function createSentence(state, details, trackId, start, voices, chosen) {
+	const sentence = { id: state.nextId++, nextPart: 1, ...details };
 	state.sentences.push(sentence);
 	const layout = readLayout(state, sentence);
 	choose(state, sentence, layout, new Set(sentence.words.keys()), voices, chosen);
@@ -624,17 +629,30 @@ function joinSources(a, b) {
 	return a === null || b === null ? null : [...new Set([...a, ...b])];
 }
 
-// Changes settings for some words, or for the whole sentence if it's null. A value of undefined resets it. Alternatives the user chose stay
+// Changes a setting for some words, or for the whole sentence if it's null. The value can be a function which takes what each has now and
+// returns the new one, which keeps them different. Undefined resets it
+function changeSetting(sentence, indexes, name, value) {
+	const getNew = typeof value === "function" ? value : () => value;
+	const before = getSettings(sentence)[name];
+	if (indexes === null) {
+		const whole = getNew(before) ?? DEFAULTS[name];
+		if (whole === undefined) delete sentence.settings[name];
+		else sentence.settings[name] = whole;
+	}
+	const usual = getSettings(sentence)[name];
+	sentence.words.forEach((word, i) => {
+		if (indexes !== null && !indexes.has(i)) return;
+		const own = getNew(word.settings[name] ?? before);
+		if (own === undefined || own === usual) delete word.settings[name];
+		else word.settings[name] = own;
+	});
+}
+
+// Changes settings for some words, or for the whole sentence if it's null. See changeSetting for the values. Alternatives the user chose stay
 // if there's anything else to change, but not if they're what was selected
 export function setSentenceSettings(state, id, indexes, settings, voices) {
 	const { sentence, layout } = prepare(state, id);
-	for (const [name, value] of Object.entries(settings)) {
-		if (indexes === null) sentence.settings[name] = value ?? DEFAULTS[name];
-		sentence.words.forEach((word, i) => {
-			if (indexes === null || (indexes.has(i) && (value === undefined || value === sentence.settings[name]))) delete word.settings[name];
-			else if (indexes.has(i)) word.settings[name] = value;
-		});
-	}
+	for (const [name, value] of Object.entries(settings)) changeSetting(sentence, indexes, name, value);
 	const changed = indexes || new Set(sentence.words.keys());
 	const parts = sentence.words.filter((word, i) => changed.has(i) && isSpoken(word)).flatMap((word) => word.parts);
 	if (indexes || parts.every((part) => part.isLocked)) parts.forEach((part) => part.isLocked = false);
@@ -643,15 +661,7 @@ export function setSentenceSettings(state, id, indexes, settings, voices) {
 
 // The same for how many seconds their clips fade for. That doesn't affect which recordings are used, so nothing is chosen again
 export function setSentenceFade(state, id, indexes, fade) {
-	const sentence = findById(state.sentences, id);
-	if (indexes === null) {
-		if (fade === undefined) delete sentence.settings.fade;
-		else sentence.settings.fade = fade;
-	}
-	sentence.words.forEach((word, i) => {
-		if (indexes === null || (indexes.has(i) && (fade === undefined || fade === getSettings(sentence).fade))) delete word.settings.fade;
-		else if (indexes.has(i)) word.settings.fade = fade;
-	});
+	changeSetting(findById(state.sentences, id), indexes, "fade", fade);
 	return true;
 }
 
@@ -764,6 +774,40 @@ export function applyAlternative(state, id, { selection, chosen }, voices) {
 		});
 	}
 	return update(state, sentence, new Set(), voices, layout);
+}
+
+// Makes a separate sentence which only has what an alternative is for, and keeps it like applyAlternative does. The original sentence can be
+// from a copy of the state, and isn't changed
+export function addAlternative(state, original, { selection, chosen }, trackId, start, voices) {
+	const words = [];
+	const found = [];
+	let last = null; // The piece before, which a clip can only carry on from if it's here too
+	original.words.forEach((word, i) => {
+		if (!isSpoken(word)) return;
+		const pieces = chosen[i].map((piece) => {
+			const joins = piece.joins && last !== null && !last.isHeld;
+			last = piece;
+			return { ...piece, joins: joins };
+		});
+		if (!selection.has(i)) return;
+		const { text, key, pause, say } = word;
+		const settings = { ...word.settings };
+		if (!pieces.some((piece) => piece.isHeld)) {
+			words.push({ text, key, pause, say, settings, parts: [] });
+			found.push(pieces);
+			return;
+		}
+		// Only part of the word, which is the same as typing those phonemes
+		for (const piece of pieces.filter((piece) => !piece.isHeld)) {
+			words.push({ text: piece.key, key: piece.key, pause: false, say: [piece.key], settings: { ...settings }, parts: [] });
+			found.push([piece]);
+		}
+	});
+	const isWhole = original.words.every((word, i) => !isSpoken(word) || (selection.has(i) && !chosen[i].some((piece) => piece.isHeld)));
+	const { sources, settings } = original;
+	const sentence = createSentence(state, { text: isWhole ? original.text : getText(words), sources: sources && [...sources], settings: { ...settings }, words: words }, trackId, start, voices, found);
+	if (sentence) sentence.words.flatMap((word) => word.parts).forEach((part) => part.isLocked = true);
+	return sentence;
 }
 
 // Ways to say something which isn't a sentence yet, like getAlternatives. "unknown" has the words which can't be said,
