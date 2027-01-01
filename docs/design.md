@@ -101,7 +101,7 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - Don't fill empty panels with instructions such as "Import some audio to begin"
 - Don't explain what people already expect, such as "Undo brings everything back". Tooltips only name the thing, and messages only say what happened
 - Shortcuts should work while things are being dragged, such as splitting repeatedly while moving a clip or the playhead, unless that would break something
-- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Q, W and E for the select, slip and ripple edit tools, in the same order as their buttons, so they're easy to remember. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K
+- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Q, W and E for the select, slip and ripple edit tools, in the same order as their buttons, so they're easy to remember. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K. They later asked for C to split too
 - Right clicking matters. Everything which can be selected should have its own menu, and the browser's menu shouldn't appear
 - Anything the user changes should have a way to reset it, which puts back everything about it. The author asked for this after Reset only put back the timing of a word, and not its text
 - Resetting a control, such as a knob or a track's height, always goes at the top of its right click menu. Resets for anything which isn't a control, such as shortcuts, the layout, names or labels, go wherever they fit

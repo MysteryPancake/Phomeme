@@ -1167,9 +1167,9 @@ function checkShortcuts() {
 	const storage = { getItem: (key) => stored.has(key) ? stored.get(key) : null, setItem: (key, value) => stored.set(key, value) };
 	const shortcuts = new Shortcuts(storage, "keys");
 	shortcuts.set("fit", ["K"]);
-	const moved = shortcuts.find("K") === "fit" && shortcuts.get("split").length === 0;
+	const moved = shortcuts.find("K") === "fit" && !shortcuts.get("split").includes("K");
 	const reopened = new Shortcuts(storage, "keys");
-	check("Shortcuts are remembered, and only do one thing", moved && reopened.find("K") === "fit" && reopened.get("split").length === 0);
+	check("Shortcuts are remembered, and only do one thing", moved && reopened.find("K") === "fit" && !reopened.get("split").includes("K"));
 	reopened.reset("split");
 	check("Resetting a shortcut takes its keys back", reopened.find("K") === "split" && reopened.get("fit").length === 0);
 	reopened.set("redo", ["Ctrl+Y"]);

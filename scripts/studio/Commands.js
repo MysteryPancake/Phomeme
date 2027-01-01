@@ -47,7 +47,7 @@ export const COMMANDS = [
 	{ id: "slipTool", group: "Tools", label: "Slip tool", keys: ["W"], hasButton: true, run: (studio) => studio.editing.setTool("slip") },
 	{ id: "rippleTool", group: "Tools", label: "Ripple edit tool", keys: ["E"], hasButton: true, run: (studio) => studio.editing.setTool("ripple") },
 
-	{ id: "split", group: "Clips", label: "Split at playhead", keys: ["K"], dragging: "edit", run: (studio) => studio.editing.split(), canRun: (studio) => studio.editing.canSplit },
+	{ id: "split", group: "Clips", label: "Split at playhead", keys: ["C", "K"], dragging: "edit", run: (studio) => studio.editing.split(), canRun: (studio) => studio.editing.canSplit },
 	{ id: "moveStart", group: "Clips", label: "Move start to playhead", keys: ["["], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(true) },
 	{ id: "moveEnd", group: "Clips", label: "Move end to playhead", keys: ["]"], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(false) },
 	{ id: "trimStart", group: "Clips", label: "Trim start to playhead", keys: ["Ctrl+["], dragging: "edit", run: (studio) => studio.editing.trimToPlayhead(true), canRun: (studio) => studio.editing.canTrimToPlayhead(true) },

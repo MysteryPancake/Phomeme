@@ -35,6 +35,7 @@ export function readKeys(e) {
 export function listenForKeys(onKey, onHold, capture = false) {
 	let pending = null;
 	let pointerDown = false;
+	let pressed = null;
 	const cancel = () => pending = null;
 	for (const type of ["blur", "pointerdown", "pointerup", "pointercancel"]) {
 		window.addEventListener(type, () => {
@@ -44,12 +45,17 @@ export function listenForKeys(onKey, onHold, capture = false) {
 	}
 	window.addEventListener("wheel", cancel, { capture: true, passive: true });
 	// Even keys consumed by a focused control count as part of a combination.
-	window.addEventListener("keydown", (e) => { if (!e.repeat) cancel(); }, true);
+	window.addEventListener("keydown", (e) => {
+		if (e.repeat) return;
+		cancel();
+		if (!MODIFIERS.includes(e.key)) pressed = readKeys(e);
+	}, true);
 	window.addEventListener("keydown", (e) => {
 		const keys = readKeys(e);
 		if (MODIFIERS.includes(e.key) || (!capture && isMouseKey(keys))) {
 			if (!e.repeat && onHold(e, keys) && !pointerDown) pending = keys;
-		} else {
+		} else if (!e.repeat || keys === pressed) {
+			// Letting go of Ctrl before C shouldn't turn copying into splitting
 			onKey(e, keys);
 		}
 	}, capture);
