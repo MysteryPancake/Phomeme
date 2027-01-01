@@ -1,6 +1,8 @@
 // Guesses how to say words which aren't in the dictionary, such as "yeet". Numbers are read out, and anything else is guessed from its
 // spelling. What that uses is in data/mixing/spelling.txt, which tools/train-guesser.py makes and describes
 
+import { readAmount } from "./Units.js";
+
 const FIRST = 33; // The character code which means the most likely
 const STEPS = 8; // How finely likelihoods are written down. These two and the start and end are the same in train-guesser.py
 const [START, END] = ["^", "$"];
@@ -45,21 +47,42 @@ function readWhole(digits, isYear) {
 	return words;
 }
 
-// The words to say for something with a number in it, such as "21st", "1990s", "1,000", "3.5", "50%" or "mp3". Null if there isn't one
-export function readNumber(text) {
-	const tidy = text.toLowerCase().replace(/(\d),(?=\d{3}(?!\d))/g, "$1_");
+const NUMBER = /(\d[\d_]*)(?:\.(\d+))?(?:(st|nd|rd|th|'?s)(?![\p{L}\d]))?(%)?|([\p{L}']+)/iuy;
+
+// The words to say for something with a number in it, such as "21st", "1990s", "1,000", "3.5", "50%", "mp3", "$5" or "10km". Null if there
+// isn't one. If "isKnown" is true for some digits, those are kept instead of becoming words
+export function readNumber(text, isKnown = () => false) {
+	const tidy = text.replace(/(\d),(?=\d{3}(?!\d))/g, "$1_");
 	if (!/[0-9]/.test(tidy)) return null;
+	const read = (digits, decimals, isYear = false, canKeep = true) => {
+		const plain = digits.replaceAll("_", "");
+		if (canKeep && !decimals && isKnown(plain)) return [plain];
+		return [...readWhole(plain, isYear), ...(decimals ? ["point", ...[...decimals].map((digit) => DIGITS[digit])] : [])];
+	};
 	const words = [];
-	for (const [, digits, decimals, ending, percent, letters] of tidy.matchAll(/(\d[\d_]*)(?:\.(\d+))?(?:(st|nd|rd|th|'?s)(?![\p{L}\d]))?(%)?|([\p{L}']+)/gu)) {
-		if (letters) {
-			words.push(letters.replace(/^'+|'+$/g, ""));
+	for (let place = 0; place < tidy.length;) {
+		const amount = readAmount(tidy, place, read);
+		if (amount) {
+			words.push(...amount.words);
+			place += amount.length;
 			continue;
 		}
-		words.push(...readWhole(digits.replaceAll("_", ""), !digits.includes("_") && !decimals && !percent));
-		if (decimals) words.push("point", ...[...decimals].map((digit) => DIGITS[digit]));
+		NUMBER.lastIndex = place;
+		const match = NUMBER.exec(tidy);
+		if (!match) {
+			place++;
+			continue;
+		}
+		place += match[0].length;
+		const [, digits, decimals, ending, percent, letters] = match;
+		if (letters) {
+			words.push(letters.toLowerCase().replace(/^'+|'+$/g, ""));
+			continue;
+		}
+		words.push(...read(digits, decimals, !digits.includes("_") && !decimals && !percent, !ending));
 		if (ending) {
 			const last = words.pop();
-			const added = ending.endsWith("s") ? "s" : "th"; // Such as "90s" or "90th"
+			const added = ending.toLowerCase().endsWith("s") ? "s" : "th"; // Such as "90s" or "90th"
 			words.push(added === "th" && ORDINALS[last] || (last.endsWith("y") ? `${last.slice(0, -1)}ie${added}` : last === "six" && added === "s" ? "sixes" : last + added));
 		}
 		if (percent) words.push("percent");

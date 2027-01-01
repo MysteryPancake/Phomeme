@@ -21,6 +21,7 @@ import { getWordKey, LONGEST_JOIN } from "../mixing/Corpus.js";
 import { readNumber } from "../mixing/Guesser.js";
 import { DEFAULTS, describeRuns, findAlternatives, findBest, finish, getRuns } from "../mixing/Search.js";
 import { UNKNOWN } from "../mixing/Symbols.js";
+import { getSymbols, splitPieces } from "../mixing/Units.js";
 import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, linkedIds, MIN_DURATION, toRecordingTime, useGroup } from "./Clips.js";
 
 export const LONGEST_FADE = 1; // Seconds
@@ -45,14 +46,18 @@ function readPhoneme(text, { corpus, dictionary }) {
 }
 
 // Punctuation counts as a pause, so words which are said before one in the recordings fit better. Numbers become words, unless a transcript
-// has them as they are
+// has them as they are. Its symbols have to match, as the key for "$5" is only "5"
 function readWords(text, voices) {
 	const words = [];
-	for (const piece of text.split(/[\s\-\u2013\u2014/]+/)) {
+	const isRecorded = (piece) => {
+		const found = voices.corpus.find("word", getWordKey(piece));
+		return found.length > 0 && found.every(({ label }) => getSymbols(label) === getSymbols(piece));
+	};
+	for (const piece of splitPieces(text)) {
 		const phone = readPhoneme(piece, voices);
 		const key = phone || getWordKey(piece); // Words are never capitals, so they can't be confused
 		const pause = /[.,!?;:\u2026]["')\]\u201d\u2019]*$/.test(piece);
-		const number = !phone && voices.corpus.find("word", key).length === 0 && readNumber(piece);
+		const number = !phone && !isRecorded(piece) && readNumber(piece, isRecorded);
 		if (number) number.forEach((word, i) => words.push({ text: word, key: word, pause: pause && i === number.length - 1, say: null, settings: {}, parts: [] }));
 		else if (key) words.push({ text: piece, key: key, pause: pause, say: phone && [phone], settings: {}, parts: [] });
 		else if (pause && words.length > 0) words[words.length - 1].pause = true;

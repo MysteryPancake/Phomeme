@@ -12,6 +12,8 @@ import { planGrains, SHORTEST_PERIOD } from "./Grains.js";
 import { createInterpolator } from "../audio/Resample.js";
 import { VoiceAudio } from "./VoiceAudio.js";
 
+const TUKEY_FADE = 0.5; // How much of each side fades. 1 is the same as hann, and lower is steeper
+
 // Each maps 0 (edge) to 1 (peak), and adds up to 1 with its own mirror image
 export const windows = {
 	triangle: function(x) {
@@ -20,8 +22,9 @@ export const windows = {
 	hann: function(x) {
 		return 0.5 - 0.5 * Math.cos(Math.PI * x);
 	},
-	hamming: function(x) { // Doesn't reach 0 at the edges
-		return (0.54 - 0.46 * Math.cos(Math.PI * x)) / 1.08;
+	tukey: function(x) { // Like hann, but flat at the top and bottom
+		const progress = Math.max(0, Math.min(1, (x - 0.5) / TUKEY_FADE + 0.5));
+		return 0.5 - 0.5 * Math.cos(Math.PI * progress);
 	}
 };
 

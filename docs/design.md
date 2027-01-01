@@ -221,7 +221,7 @@ PSOLA comes first. It places a mark at each pitch period, cuts a windowed grain 
 The user can choose:
 - **Pitch detection method.** This changes where the marks are placed, and can be chosen for different parts of a recording, to correct sections where one method doesn't work well. Methods are grouped into low, medium and high quality, in that order
 - **Interpolation**, from nearest sample to large windowed sincs, grouped the same way. This is one global setting for everything, like in FL Studio, never one for each clip. Playback and exports have separate qualities, so exports can use a better one
-- **Window function**, such as triangle, Hann or Hamming. This changes how grains blend
+- **Window function**, such as triangle, Hann or Tukey. This changes how grains blend
 
 This processing should be a standalone web library that the editor uses, not code buried in the editor.
 

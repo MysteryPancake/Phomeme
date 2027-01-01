@@ -243,7 +243,22 @@ function checkSentences(check, symbols) {
 	const guess = getTextAlternatives("bob bodge", voices, 5);
 	check("Words which aren't in the dictionary are guessed", guess.unknown.length === 0 && guess.options[0].chosen[1].map((piece) => piece.unit.key).join() === "B,AA,JH" && describeGuesses(guess.guessed) === "Guessed: bodge (B AA JH)", describeGuesses(guess.guessed));
 	const numbers = create("my 21, dog");
+	// Something has to be found for a sentence to be made, so they all start with "dog"
+	const read = (text, recorded = voices) => {
+		const { state } = create();
+		return addSentence(state, `dog ${text}`, state.tracks[1].id, 0, recorded).words.slice(1).map(({ key, pause }) => key + (pause ? "," : "")).join(" ");
+	};
 	check("Typed numbers become words", numbers.sentence.words.map(({ key, pause }) => key + (pause ? "," : "")).join(" ") === "my twenty one, dog" && numbers.sentence.text === "my 21, dog");
+	const amounts = {
+		"my 10 km, dog": "my ten kilometers, dog", "$5 million!": "five million dollars,", "5 in": "five in", "5-10 km": "five ten kilometers", "100 km/h": "one hundred kilometers per hour", "5 $10": "five ten dollars",
+		"20 \u20ac (10 kg)": "twenty euros ten kilograms", "my/dog well-known": "my dog well known", "5 M AY": "five M AY", "5 minutes": "five minutes", "10, km": "ten, km"
+	};
+	const misread = Object.keys(amounts).filter((text) => read(text) !== amounts[text]);
+	check("Money and units can have spaces inside", misread.length === 0, misread.map((text) => `${text}: ${read(text)}`).join(" / "));
+	const digits = createVoices(symbols, ["10:T,EH,N dog:D,AO,G"]);
+	const money = createVoices(symbols, ["$5:F,AY,V,D,AA,L,ER,Z dog:D,AO,G"]);
+	check("Numbers stay as they are in transcripts", read("10 10km $10", digits) === "10 10 kilometers 10 dollars", read("10 10km $10", digits));
+	check("Symbols in transcripts have to match", read("$5 5", money) === "5 five", read("$5 5", money));
 	const single = create("AO");
 	check("A single phoneme can be typed", single.sentence.words[0].parts.map((part) => `${part.type} ${part.said}`).join() === "phone AO" && getSentenceClips(single.state, single.sentence.id).length === 1);
 	const option = getTextAlternatives("my dog", voices, 5).options[1];
@@ -432,6 +447,13 @@ async function checkFiles(check, symbols) {
 	check("Accents are ignored, and other alphabets can't be said", guess("b\u00e9yonc\u00e9") === guess("beyonce") && guess("\u043f\u0440\u0438\u0432\u0435\u0442") === "" && guesser.get("").length === 0);
 	check("Every letter can be guessed", [..."abcdefghijklmnopqrstuvwxyz"].every((letter) => guesser.guessFromSpelling(`${letter}${letter}ozk`).every((phones) => phones.length > 1 && phones.every((phone) => phone in symbols.substitutes))));
 	const numbers = { "0": "zero", "15": "fifteen", "342": "three hundred forty two", "1,000,001": "one million one", "1999": "nineteen ninety nine", "1905": "nineteen oh five", "2000": "two thousand", "2024": "twenty twenty four", "007": "zero zero seven", "3.5": "three point five", "50%": "fifty percent", "21st": "twenty first", "20th": "twentieth", "1990s": "nineteen nineties", "mp3": "mp three", "3:30pm": "three thirty pm", "(42)!": "forty two" };
+	Object.assign(numbers, {
+		"$5": "five dollars", "$1": "one dollar", "$5.99": "five dollars and ninety nine cents", "$1.01": "one dollar and one cent", "$5.00": "five dollars", "$.50": "fifty cents", "$1,999": "one thousand nine hundred ninety nine dollars", "$1999": "one thousand nine hundred ninety nine dollars",
+		"$1.5 million": "one point five million dollars", "$5k": "five thousand dollars", "$2bn": "two billion dollars", "\u00a30.01": "one penny", "\u00a32.50": "two pounds and fifty pence", "20\u20ac": "twenty euros", "\u00a5500": "five hundred yen", "50\u00a2": "fifty cents", "($5)!": "five dollars",
+		"10km": "ten kilometers", "10KM": "ten kilometers", "1km": "one kilometer", "2.5 kg": "two point five kilograms", "1,500m": "one thousand five hundred meters", "2000m": "two thousand meters", "6ft": "six feet", "1in": "one inch", "100km/h": "one hundred kilometers per hour", "1mph": "one mile per hour",
+		"20\u00b0C": "twenty degrees celsius", "90\u00b0": "ninety degrees", "5m2": "five square meters", "1ft\u00b3": "one cubic foot", "5MB": "five megabytes", "5Mb": "five megabits", "44.1kHz": "forty four point one kilohertz",
+		"5M": "five m", "5G": "five g", "4K": "four k", "3D": "three d", "5pm": "five pm", "10kmx": "ten kmx"
+	});
 	const wrong = Object.keys(numbers).filter((text) => readNumber(text).join(" ") !== numbers[text]);
 	check("Numbers are read out", wrong.length === 0 && readNumber("dog") === null, wrong.map((text) => `${text}: ${readNumber(text).join(" ")}`).join(", "));
 	const load = async (name) => readTranscript(name, await (await fetch(new URL(`../formats/${name}`, import.meta.url))).blob());

@@ -251,6 +251,8 @@ Starting or stopping in the middle of a sound pops, so the start and end of ever
 - Clips have a dot on each detected peak, like the PSOLA test page, and no line. The author asked for this. They only appear once there's room, see `drawPeaks` in `TimelineView.js`. Clips whose sound was changed show the peaks of their new sound, which the worker sends back with it
 - The line is only on the spectrogram in single view, where `drawPitch` uses the same scale. It's hidden when zoomed out past 0.05 seconds per pixel, as it would scribble over itself. Hiding it also means a long recording isn't searched just by opening it
 - `view.showsPitch` is View > Pitch or P, which shows both. The browser remembers it
+- `view.showsWindows` is View > PSOLA windows, which draws the window around each peak as a line like a crossfade's, in both views. The author asked for it to be off by default. It works without Pitch, only appears when zoomed in, and the browser remembers it. See `drawWindows` in `TimelineView.js`
+- Shifted clips show the windows which made their sound. The worker sends how far each one goes along with the peaks, as `reaches`, so they show what pitch and formants do to them. They're one original period on each side, divided by the formants, but never past the next peak. So raising the formants or the pitch makes them narrower, and lowering the pitch moves them apart, with gaps once the peaks are over twice as far apart as a window reaches. Lowering the formants only widens them if the pitch is lower too. Two blended peaks can have slightly different windows, so it's the louder one's. Other clips show what they would use, which is from the peak before to the peak after. Fades move the peaks again, so each keeps the window of the closest peak it could have come from, see `moveReaches` in `Crossfades.js`. Noise and silence have windows too, but they aren't drawn
 - `library.pitchLines` only searches what's on screen, in pieces of up to 5 seconds so the sounds of clips don't wait long. Whatever was already searched grows by at least `GROWTH`, as dragging the edge of a clip or a fade shows a few more milliseconds each time, and searching those by themselves lost most of their peaks. It shares a worker with `library.shifter`, so neither searches what the other already did
 - How the pitch is found belongs to the recording, as `file.detection`. Like transcripts, it's only changed in single view, where it's in the tab's state and its undo, and `PitchDetection.js` shares it with everything else. It applies to the selected time, or all of it. "Pitch detection..." in the Clip panel opens the part which a clip uses
 - Changing one part only makes the sounds of clips which use that part again
@@ -471,6 +473,7 @@ A sentence is what some clips say. The author wants there to be no difference be
 | `Symbols.js` | Converts the phonemes of any aligner to shared symbols, which are ARPAbet without stress. It works out which alphabet each tier uses. It also knows which phonemes sound similar |
 | `Dictionary.js` | How words are pronounced |
 | `Guesser.js` | Guesses the words which aren't in the dictionary, and turns numbers into words |
+| `Units.js` | The money and units which can be beside a number, such as "$5" and "10km" |
 | `Corpus.js` | Every word and phoneme in some recordings, and what's beside each of them |
 | `Search.js` | Chooses them |
 
@@ -484,6 +487,8 @@ The dictionary comes first, then how the recordings say the word, then a guess. 
 - If a second guess is at least half as likely as the best, both are offered, and the search uses whichever fits the recordings best
 - Short words with no vowels are spelled out, such as "npc"
 - `readNumber` turns numbers into words when a sentence is typed, so they can use whole words from the recordings. A number which a transcript has as it is stays that way
+- Money and units are in `Units.js`, which has lists to add more to. `splitPieces` keeps them together when there's a space or slash inside, such as "$5 million", "10 km" and "10km/h". Capitals matter for single letters, so "5m" is meters but "5M" isn't. "5 in" needs to be "5in" to mean inches, and "5 L" to be "5L" or "5 l", as `L` is a phoneme
+- Units are always plural unless there's exactly one, so "a $5 bill" is said as "a five dollars bill"
 - Guessed words are shown in the window and the status bar, and "Say as" changes them
 
 `findBest` finds the cheapest way to say the whole sentence, not the best choice for each word separately. Each piece has these costs, which are multiplied by its word's settings:

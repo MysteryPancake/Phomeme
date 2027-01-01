@@ -13,6 +13,8 @@ import { getClipFiles, KINDS } from "./Recordings.js";
 import { Overview } from "./Overview.js";
 import { getScaleLines, toHeight } from "../audio/Spectrum.js";
 import { getTitle } from "./Sentences.js";
+import { findReach, LOWEST_PITCH } from "./PitchLines.js";
+import { renderDefaults, windows } from "../psola/Psola.js";
 import { findFirstLabel } from "./Transcripts.js";
 
 const LANE_GAP = 1; // Between tracks
@@ -29,6 +31,8 @@ const EDGE_REACH = 7; // How close to an edge counts as grabbing it
 const DOT_SPACING = 3; // Pixels for each dot between clips, and each space
 const GLIDE_TIME = 40; // Milliseconds to cover most of the distance
 const MOST_SAMPLES = 30; // For each pixel, before the dots on peaks would run together
+const MOST_WINDOW_SAMPLES = 20; // The same for PSOLA windows, which overlap
+const WINDOW_STEP = 2; // Pixels between the points of each one
 const LONGEST_PIXEL = 0.05; // Seconds in each pixel, before the pitch line would scribble over itself
 const DOT_SIZE = 3; // Pixels from the middle to the edge
 const SMALLEST_WAVE = 80; // Pixels, beside the spectrogram
@@ -55,8 +59,8 @@ function getSeam(fade) {
 	return fade.isJoin ? fade.second.start : (fade.start + fade.end) / 2;
 }
 
-// Both sides of a fade added together, as { buffer, marks }. The volumes are of each clip
-function mixFade({ sounds, marks }, volumes) {
+// Both sides of a fade added together, as { buffer, marks, reaches }. The volumes are of each clip
+function mixFade({ sounds, marks, reaches }, volumes) {
 	const [{ length, sampleRate }] = sounds;
 	const numberOfChannels = Math.max(...sounds.map((sound) => sound.numberOfChannels));
 	const buffer = new AudioBuffer({ numberOfChannels, length, sampleRate });
@@ -65,7 +69,8 @@ function mixFade({ sounds, marks }, volumes) {
 		buffer.copyToChannel(first.map((value, i) => value * volumes[0] + second[i] * volumes[1]), channel);
 	}
 	// They're in the same places wherever they could be lined up
-	return { buffer: buffer, marks: [...marks[0].filter((mark) => mark < length / 2), ...marks[1].filter((mark) => mark >= length / 2)] };
+	const isShown = [(mark) => mark < length / 2, (mark) => mark >= length / 2];
+	return { buffer: buffer, marks: marks.flatMap((list, side) => list.filter(isShown[side])), reaches: reaches.flatMap((list, side) => list.filter((_, i) => isShown[side](marks[side][i]))) };
 }
 
 function setSize(canvas) {
@@ -125,6 +130,7 @@ export class TimelineView {
 		this.scrollsContinuously = false; // How it follows: by scrolling to keep the playhead centred, or a page at a time
 		this.showsBeats = false; // If the grid counts bars and beats instead of time
 		this.showsPitch = true; // If waveforms have dots on the peaks of the voice, and the spectrogram has a line for its pitch
+		this.showsWindows = false; // If waveforms have the PSOLA window around each peak
 		this.showsSpectrogram = true; // Only in single view
 		this.spectrogramScale = "cents"; // Or "hertz", which only changes the labels
 		this.spectrogramShare = 0.5; // How much of the height it takes up
@@ -893,6 +899,7 @@ export class TimelineView {
 		const margin = rows.length > 0 ? TIER_HEIGHT : 0; // On both sides, to keep it in the middle
 		if (audio && !this.getAudio(clip).isMissing) {
 			this.drawWave(context, clip, color, left, right, top + margin, height - margin * 2);
+			if (this.showsWindows && clip.id !== null) this.drawWindows(context, clip, this.library.get(audio), left, right, top + margin, height - margin * 2);
 			if (this.showsPitch && clip.id !== null) this.drawPeaks(context, clip, this.library.get(audio), left, right, top + margin, height - margin * 2);
 		}
 		if (spectrogramHeight > 0) this.drawSpectrogram(context, clip, this.library.get(audio), color, left, right, top + height, spectrogramHeight);
@@ -960,9 +967,9 @@ export class TimelineView {
 		}
 	}
 
-	// What to draw for a clip's sound, as { buffer, peaks, rate, isBackwards, marks, toSample(time), toTime(sample) }. The times are the project's,
+	// What to draw for a clip's sound, as { buffer, peaks, rate, isBackwards, marks, reaches, toSample(time), toTime(sample) }. The times are the project's,
 	// and the rate is how many samples there are for each second of it. Clips which were stretched or had their pitch changed show
-	// the sound which was made for them, and its marks are the samples with a peak of the voice. Until that's ready, it's their recording stretched to fit
+	// the sound which was made for them, and its marks are the samples with a peak of the voice, with reaches for how far their windows go. Until that's ready, it's their recording stretched to fit
 	getWave(clip) {
 		const { shifter } = this.library;
 		const run = this.runs.get(clip.id);
@@ -970,7 +977,7 @@ export class TimelineView {
 		if (sound) {
 			const { sampleRate } = sound;
 			// It's already backwards if it should be
-			return { buffer: sound, peaks: this.library.shifter.getPeaks(sound), rate: sampleRate, isBackwards: false, marks: this.library.shifter.getMarks(sound),
+			return { buffer: sound, peaks: this.library.shifter.getPeaks(sound), rate: sampleRate, isBackwards: false, marks: this.library.shifter.getMarks(sound), reaches: this.library.shifter.getReaches(sound),
 				toSample: (time) => (time - run.at) * sampleRate, toTime: (sample) => run.at + sample / sampleRate };
 		}
 		const { buffer, sampleRate, peaks } = this.getAudio(clip);
@@ -1002,7 +1009,7 @@ export class TimelineView {
 		const rate = sound.sampleRate * stretch; // Samples for each second of the recording
 		const [from, to] = [start, end].map((time) => fromRecordingTime(clip, time)).sort((a, b) => a - b);
 		return {
-			buffer: sound, peaks: shifter.getPeaks(sound), rate: rate / getStretch(clip), isBackwards: Boolean(clip.reversed) !== isReversed, marks: shifter.getMarks(sound), from: from, to: to,
+			buffer: sound, peaks: shifter.getPeaks(sound), rate: rate / getStretch(clip), isBackwards: Boolean(clip.reversed) !== isReversed, marks: shifter.getMarks(sound), reaches: shifter.getReaches(sound), from: from, to: to,
 			toSample: (time) => (isReversed ? end - toRecordingTime(clip, time) : toRecordingTime(clip, time) - start) * rate,
 			toTime: (sample) => fromRecordingTime(clip, isReversed ? end - sample / rate : start + sample / rate)
 		};
@@ -1055,7 +1062,7 @@ export class TimelineView {
 				}
 				const sound = made.sounds[side];
 				const { sampleRate } = sound;
-				return [{ left: from, right: to, wave: { buffer: sound, peaks: this.library.shifter.getPeaks(sound), rate: sampleRate, isBackwards: false, marks: made.marks[side],
+				return [{ left: from, right: to, wave: { buffer: sound, peaks: this.library.shifter.getPeaks(sound), rate: sampleRate, isBackwards: false, marks: made.marks[side], reaches: made.reaches[side],
 					toSample: (time) => time * sampleRate - made.from, toTime: (sample) => (sample + made.from) / sampleRate } }];
 			});
 		}
@@ -1085,7 +1092,7 @@ export class TimelineView {
 			this.mixes.set(key, mix);
 		}
 		const { sampleRate } = mix.buffer;
-		return { buffer: mix.buffer, peaks: this.library.shifter.getPeaks(mix.buffer), rate: sampleRate, isBackwards: false, marks: mix.marks,
+		return { buffer: mix.buffer, peaks: this.library.shifter.getPeaks(mix.buffer), rate: sampleRate, isBackwards: false, marks: mix.marks, reaches: mix.reaches,
 			toSample: (time) => time * sampleRate - made.from, toTime: (sample) => (sample + made.from) / sampleRate };
 	}
 
@@ -1310,6 +1317,41 @@ export class TimelineView {
 			context.arc(x, top + height / 2 - value, DOT_SIZE, 0, Math.PI * 2);
 			context.fill();
 		}
+	}
+
+	// The PSOLA window around each peak, as a line from the bottom to the top and back like a fade. Clips which weren't shifted show the ones they would use
+	drawWindows(context, clip, file, left, right, top, height) {
+		const shape = windows[clip.window || renderDefaults.window];
+		context.save();
+		context.strokeStyle = "rgba(255, 255, 255, 0.5)";
+		context.lineWidth = 1.5;
+		for (const { wave, left: from, right: to } of this.getShownWaves(clip, left, right)) {
+			if (!wave.buffer || this.zoom * wave.rate > MOST_WINDOW_SAMPLES) continue;
+			const { sampleRate } = wave.buffer;
+			// Windows can reach in from just outside
+			const [start, end] = [from, to].map((x) => toRecordingTime(clip, this.toTime(x))).sort((a, b) => a - b);
+			const marks = wave.marks || this.library.pitchLines.find(file, start - 1 / LOWEST_PITCH, end + 1 / LOWEST_PITCH).flatMap(({ times }) => times.map((time) => time * sampleRate));
+			const toX = (sample) => this.toX(wave.toTime(sample));
+			context.save();
+			context.beginPath();
+			context.rect(from, top, to - from, height);
+			context.clip();
+			context.beginPath();
+			marks.forEach((mark, i) => {
+				const reach = wave.reaches ? wave.reaches[i] : findReach(marks, i, sampleRate / LOWEST_PITCH);
+				if (!reach) return;
+				const [first, middle, last] = [mark - reach[0], mark, mark + reach[1]].map(toX).sort((a, b) => a - b); // It could be backwards
+				if (last < from || first > to) return;
+				context.moveTo(first, top + height * (1 - shape(0)));
+				for (const [low, high, isRising] of [[first, middle, true], [middle, last, false]]) {
+					const count = Math.ceil(Math.min(FADE_POINTS * 2, (high - low) / WINDOW_STEP));
+					for (let j = 1; j <= count; j++) context.lineTo(low + (high - low) * j / count, top + height * (1 - shape(isRising ? j / count : 1 - j / count)));
+				}
+			});
+			context.stroke();
+			context.restore();
+		}
+		context.restore();
 	}
 
 	// How much of single view is for the spectrogram, in pixels

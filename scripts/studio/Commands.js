@@ -77,6 +77,7 @@ export const COMMANDS = [
 	{ id: "followPlayhead", group: "View", label: "Follow on or off", name: "Follow", keys: ["F"], where: "open", once: true, run: (studio) => studio.playback.toggleFollowing(), isChecked: (studio) => studio.view.followsPlayhead },
 	{ id: "continuousScrolling", group: "View", label: "Switch follow behavior between page and scroll", keys: [], where: "open", once: true, run: (studio) => studio.playback.setScrolling(!studio.view.scrollsContinuously) },
 	{ id: "pitch", group: "View", label: "Show or hide pitch", name: "Pitch", keys: ["P"], where: "open", once: true, run: (studio) => studio.pitch.toggle(), isChecked: (studio) => studio.view.showsPitch },
+	{ id: "windows", group: "View", label: "Show or hide PSOLA windows", name: "PSOLA windows", keys: [], where: "open", once: true, run: (studio) => studio.pitch.toggleWindows(), isChecked: (studio) => studio.view.showsWindows },
 	{ id: "spectrogram", group: "View", label: "Show or hide the spectrogram", name: "Spectrogram", keys: ["Shift+D"], where: "open", once: true, run: (studio) => studio.spectrogramSplit.toggle(), canRun: (studio) => studio.tabs.isFile, isChecked: (studio) => studio.view.showsSpectrogram },
 	{ id: "trackList", group: "View", label: "Show or hide the track list", name: "Track list", keys: [], once: true, run: (studio) => studio.trackList.toggle(), isChecked: (studio) => !studio.trackList.isHidden },
 

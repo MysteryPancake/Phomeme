@@ -26,7 +26,8 @@ export class VoiceWorker {
 		return this.sources.get(original);
 	}
 
-	// The type is "render" for { channels, marks }, where the marks are the samples with a peak of the voice, or "pitch" for { times, pitches }, see VoiceRegions.js for both and their settings.
+	// The type is "render" for { channels, marks, reaches }, where the marks are the samples with a peak of the voice and the reaches are how far
+	// the window around each one goes to the [left, right], or "pitch" for { times, pitches }, see VoiceRegions.js for both and their settings.
 	// The start and end are in seconds. Jobs are done in order
 	run(type, file, start, end, { isReversed = false, ...settings } = {}) {
 		const { buffer } = file;

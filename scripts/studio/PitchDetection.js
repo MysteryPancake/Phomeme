@@ -10,6 +10,7 @@ import { addNumberEditing } from "./NumberEditing.js";
 import { getElement } from "./Page.js";
 
 const SHOWS_KEY = "phomeme-pitch";
+const WINDOWS_KEY = "phomeme-windows";
 const SMALLEST_RATIO = 1.5; // Between the highest and lowest pitch
 
 // How each number is shown. The scale is what it's multiplied by
@@ -54,8 +55,9 @@ export class PitchDetection {
 		Object.assign(this, { project, library, view });
 		try {
 			this.view.showsPitch = window.localStorage.getItem(SHOWS_KEY) !== "false";
+			this.view.showsWindows = window.localStorage.getItem(WINDOWS_KEY) === "true";
 		} catch (error) {
-			// The browser doesn't allow storage, so it's always shown at first
+			// The browser doesn't allow storage, so they start with their defaults
 		}
 		const button = getElement("detectionMethod");
 		button.addEventListener("click", () => toggleMenu(button, this.getMethodMenu()));
@@ -71,6 +73,17 @@ export class PitchDetection {
 		this.view.queueDraw();
 		try {
 			window.localStorage.setItem(SHOWS_KEY, showsPitch);
+		} catch (error) {
+			// It still works until the page is closed
+		}
+	}
+
+	// The PSOLA windows around each peak
+	toggleWindows(showsWindows = !this.view.showsWindows) {
+		this.view.showsWindows = showsWindows;
+		this.view.queueDraw();
+		try {
+			window.localStorage.setItem(WINDOWS_KEY, showsWindows);
 		} catch (error) {
 			// It still works until the page is closed
 		}

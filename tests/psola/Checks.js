@@ -1,6 +1,6 @@
 // Automatic checks using made up voices, where the right answer is known
 
-import { Psola, windowNames } from "../../scripts/psola/Psola.js";
+import { Psola, windowNames, windows } from "../../scripts/psola/Psola.js";
 import { changeParts, detectionDefaults, getSharedSettings, methods } from "../../scripts/psola/Detection.js";
 import { lagMethods } from "../../scripts/psola/LagMethods.js";
 import { findLoudest, praatMethods, trackPraat } from "../../scripts/psola/Praat.js";
@@ -366,6 +366,8 @@ export function runChecks() {
 		const difference = largestDifference(voice.render({ window: name }).channels[0], speech);
 		check(`Nothing shifted matches the original (${name})`, difference < 1e-5, `Largest difference: ${difference.toExponential(1)}`);
 	}
+	const shapes = Object.values(windows).map((shape) => Array.from({ length: 101 }, (_, i) => [shape(i / 100), shape(1 - i / 100)]));
+	check("Windows go from 0 to 1, and add up to 1 with their mirror image", shapes.every((pairs) => Math.abs(pairs[0][0]) < 1e-9 && pairs.every(([value, mirrored]) => Math.abs(value + mirrored - 1) < 1e-9)), windowNames.join(", "));
 	// Read a high tone between its samples, where each interpolation should be closer than the last
 	const toneSpeed = 2 * Math.PI * 6000 / sampleRate;
 	const tone = new Float32Array(2000).map(function(value, i) {

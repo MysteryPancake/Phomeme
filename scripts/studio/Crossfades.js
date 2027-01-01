@@ -3,7 +3,7 @@
 
 import { clipEnd, getSound, getSourceEnd, getSpare, isShifted, MIN_DURATION, SILENT, toRecordingTime, trimLinked } from "./Clips.js";
 import { carriesOn } from "./Neighbours.js";
-import { PitchLines } from "./PitchLines.js";
+import { findReach, LOWEST_PITCH, PitchLines } from "./PitchLines.js";
 import { readFades, USUAL_SETTINGS } from "./Sentences.js";
 import { findRuns } from "./Shifter.js";
 import { alignVoices } from "../psola/Joins.js";
@@ -339,6 +339,15 @@ export class Crossfades {
 		return [...new Set(found.flatMap(({ times }) => times))].map((time) => flip(time * sampleRate)).filter((mark) => mark >= from && mark < to).sort((a, b) => a - b);
 	}
 
+	// How far the windows around those go, or null if they only depend on the peaks
+	getReaches(run, { buffer }, from, to) {
+		const { shifter } = this.library;
+		const reaches = run && shifter.getReaches(buffer);
+		if (!reaches) return null;
+		const marks = shifter.getMarks(buffer);
+		return reaches.filter((_, i) => marks[i] >= from && marks[i] < to);
+	}
+
 	// If every peak a fade needs has been found. It can still be played before then, but they won't be lined up
 	isKnown(state, { first, second, start, end }, runs) {
 		if (!first || !second) return true; // There's nothing to line up with
@@ -418,8 +427,8 @@ export class Crossfades {
 		}
 	}
 
-	// The sound of both clips during a fade, as { from, to, match, sounds, marks }. The times are samples in the project. The sounds are buffers which begin
-	// there and already have the fade in their volume, and the marks are their peaks. The match is for getGains. The clips are what getClipSound returns for each, or null for silence.
+	// The sound of both clips during a fade, as { from, to, match, sounds, marks, reaches }. The times are samples in the project. The sounds are buffers which begin
+	// there and already have the fade in their volume, and the marks are their peaks, with reaches for how far the PSOLA windows around them go. The match is for getGains. The clips are what getClipSound returns for each, or null for silence.
 	// Rough ones are faster, for drawing while dragging. They're only made if the real one hasn't been
 	make(state, { first, second, start, end, middle }, runs, clips, rate, interpolation, isRough = false) {
 		const [from, to] = [Math.round(start * rate), Math.round(end * rate)];
@@ -430,7 +439,7 @@ export class Crossfades {
 			const position = clips[i].position + from - Math.round(clip.start * rate);
 			const run = runs.get(clip.id);
 			const marks = this.getMarks(state, clip, run, clips[i], position - margin, position + to - from + margin);
-			return { ...clips[i], position: position, marks: marks, key: [this.getNumber(clips[i].buffer), position, run ? "" : this.getNumber(this.getFile(state, clip).detection), marks !== null] };
+			return { ...clips[i], position: position, marks: marks, reaches: this.getReaches(run, clips[i], position - margin, position + to - from + margin), key: [this.getNumber(clips[i].buffer), position, run ? "" : this.getNumber(this.getFile(state, clip).detection), marks !== null] };
 		});
 		const exact = JSON.stringify([sides.map((side) => side && side.key), to - from, rate, interpolation, middle]);
 		const key = isRough && !this.made.has(exact) ? `rough ${exact}` : exact;
@@ -466,6 +475,18 @@ function crop(buffer, start, length) {
 	});
 }
 
+// How far the windows go around the peaks of a voice, after they were lined up. Formants and pitch can make them narrower than the space between the peaks.
+// Each peak which was moved uses the closest one it could have come from
+function moveReaches(marks, original, reaches, rate) {
+	const longest = rate / LOWEST_PITCH;
+	return marks.map((mark, i) => {
+		const space = findReach(marks, i, longest);
+		if (!reaches || reaches.length === 0) return space;
+		const closest = original.reduce((best, other, j) => Math.abs(other - mark) < Math.abs(original[best] - mark) ? j : best, 0);
+		return space ? reaches[closest].map((reach, side) => Math.min(reach, space[side])) : reaches[closest];
+	});
+}
+
 // The pitch glides along with the volumes. If the user chose the middle those depend on how alike the clips are, which isn't known until they're lined up. So they're
 // lined up again once it is, except for rough ones, which guess it from last time
 function createFade(sides, length, margin, rate, interpolation, chosen, isRough, lastMatch = USUAL_MATCH) {
@@ -491,5 +512,13 @@ function createFade(sides, length, margin, rate, interpolation, chosen, isRough,
 		channels.forEach((samples, i) => buffer.copyToChannel(samples.map((value, j) => value * gains[side][j]), i));
 		return buffer;
 	});
-	return { match: match, sounds: sounds, marks: voices.map((voice) => voice && voice.marks.map((mark) => mark - margin).filter((mark) => mark >= 0 && mark < length)) };
+	const isInside = (mark) => mark >= margin && mark < margin + length;
+	// Those of reversed clips are backwards until they're lined up
+	const moved = voices.map((voice, i) => {
+		if (!voice) return null;
+		const marks = [...voice.marks].sort((a, b) => a - b);
+		const reaches = moveReaches(marks, original[i].marks, sides[i].reaches, rate);
+		return { marks: marks.filter(isInside).map((mark) => mark - margin), reaches: reaches.filter((_, j) => isInside(marks[j])) };
+	});
+	return { match: match, sounds: sounds, marks: moved.map((voice) => voice && voice.marks), reaches: moved.map((voice) => voice && voice.reaches) };
 }

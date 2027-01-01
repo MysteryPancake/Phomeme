@@ -2,7 +2,18 @@
 
 const LONGEST = 5; // Seconds to search at once, so the sounds of clips never wait long behind it
 const GROWTH = 0.5; // Seconds to add at once to what was already searched. Dragging shows slightly more each time, and tiny pieces have too little sound to agree on where the peaks are
+export const LOWEST_PITCH = 30; // Hz. Peaks further apart than this have no voice between them
+const LONGEST_PERIOD = 1.7; // How much further one peak can be than the one on the other side, before there's a gap in the voice
 const SHORTEST = 0.001; // Seconds. Anything smaller is a rounding error
+
+// How far the PSOLA window around a peak goes, as [left, right]. That's to the peaks beside it, when nothing was shifted. Beside noise or silence
+// it's the same on both sides. Null if it's by itself. The longest is the most samples there can be between two peaks
+export function findReach(marks, i, longest) {
+	const [left, right] = [marks[i] - marks[i - 1], marks[i + 1] - marks[i]].map((size) => size > 0 && size <= longest ? size : Infinity);
+	const closest = Math.min(left, right);
+	if (closest === Infinity) return null;
+	return [left, right].map((size) => size > closest * LONGEST_PERIOD ? closest : size);
+}
 
 // The first of some sorted times which is at or after another
 function findFirst(times, time) {

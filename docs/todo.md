@@ -17,8 +17,6 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- Clips can be reversed, but mixing doesn't use it
 - [ ] A way to use emphasis (the CMU dictionary uses 0 = none, 1 = most, 2 = a little) **(author)**
 	- `scripts/mixing/Dictionary.js` ignores it, as transcripts don't say which vowels are stressed
-- [ ] Say money and units, such as $5 and 10km
-	- Other numbers are converted to words, but "$5" is only "five", and "km" is spelled out
 - [ ] Remember corrected pronunciations
 	- "Say as" only changes one word in one sentence, so a wrong guess has to be fixed every time
 - [ ] Auto-completion which says whether or not a word will work **(author)**
@@ -44,6 +42,8 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 - [ ] Hearing alternatives for a sentence with the pitch, stretch and formants they'll have
 - [ ] Listen to shifted clips from real recordings
 	- Nobody has listened yet. Searching 9 seconds of Rosen in word-sized pieces found the same pitch as searching it whole, apart from 1 period in 432. Rougher voices could be worse
+- [ ] Listen to the Tukey window, and adjust how steep it is
+	- `TUKEY_FADE` in `Psola.js` was chosen without hearing it. Steeper keeps more of each period at full volume, but could buzz
 - [ ] Saving pitch detection settings in presets
 - [ ] Settings for how easily the detected pitch can jump or switch off
 	- Only some detection methods use them, see `trackJumpCost` in `Detection.js`

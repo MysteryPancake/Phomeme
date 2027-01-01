@@ -8,7 +8,7 @@ import { Crossfades, findEdges, findFades, getClipSound, getGains, getNaturalMid
 import { PlaybackSettings } from "../../scripts/studio/PlaybackSettings.js";
 import { drawSpectrum, Fourier, getScaleLines, LOWEST, HIGHEST, toFrequency, toHeight } from "../../scripts/audio/Spectrum.js";
 import { getMoments } from "../../scripts/studio/Spectrogram.js";
-import { PitchLines } from "../../scripts/studio/PitchLines.js";
+import { findReach, PitchLines } from "../../scripts/studio/PitchLines.js";
 import { VoiceWorker } from "../../scripts/studio/VoiceWorker.js";
 import { detectionDefaults } from "../../scripts/psola/Detection.js";
 import { formatPitch, formatStretch, parsePitch, parseStretch, ShiftControls } from "../../scripts/studio/MixControls.js";
@@ -583,6 +583,13 @@ async function checkCrossfades() {
 	const nowMade = view.getFade(trimmedFade);
 	const late = lastMade && largestDifference(lastMade.sounds[0].getChannelData(0).subarray(0, Math.round(0.1 * RATE)), nowMade.sounds[0].getChannelData(0), 0);
 	check("Shifted clips use their last sound until the new one is made", isBehind && lastMade && lastMade.marks[0].length > 5 && late < 0.05, `Largest difference ${late}`);
+	const raised = change(joined, (state) => shiftFormants(state, idsOf(state.clips), 1.5));
+	const raisedFade = showFades(raised);
+	await library.shifter.prepare(raised, signal);
+	const { marks: raisedMarks, reaches: raisedReaches } = view.getFade(raisedFade);
+	const shares = raisedReaches.flatMap((list, side) => list.slice(1, -1).map(([, right], i) => right / (raisedMarks[side][i + 2] - raisedMarks[side][i + 1])));
+	check("Windows are as narrow inside fades as outside them", raisedReaches.every((list, side) => list.length === raisedMarks[side].length) && shares.length > 10 && shares.every((share) => Math.abs(share - 2 / 3) < 0.08) &&
+		view.getMixedWave(raisedFade).reaches.length === view.getMixedWave(raisedFade).marks.length, `${Math.min(...shares).toFixed(2)} to ${Math.max(...shares).toFixed(2)}`);
 	library.crossfades.update(joined);
 	showFades(joined);
 	view.getFade = () => null;
@@ -720,6 +727,20 @@ async function checkShifting() {
 		return inside.length > 500 && inside.every((mark) => [-quarter, quarter].every((by) => Math.abs(samples[Math.round(mark)]) > Math.abs(samples[Math.round(mark) + by])));
 	};
 	check("Shifted clips know where their new peaks are", isOnPeaks(ready), ready.marks.length);
+	// Any further would let in the peaks beside it
+	const isReaching = ({ marks, reaches }) => reaches.length === marks.length && reaches.every(([left, right], i) => left > 0 && right > 0 &&
+		(i === 0 || left <= marks[i] - marks[i - 1] + 1e-6) && (i === marks.length - 1 || right <= marks[i + 1] - marks[i] + 1e-6));
+	check("Shifted clips know how far their windows reach", isReaching(ready), ready.reaches.length);
+	check("Other windows reach the peaks beside them, unless there's a gap", [0, 1, 2, 3, 4].map((i) => String(findReach([100, 200, 310, 900, 5000], i, 1000))).join(" ") === "100,100 100,110 110,110 590,590 null",
+		[0, 1, 2, 3, 4].map((i) => String(findReach([100, 200, 310, 900, 5000], i, 1000))).join(" "));
+	const canvas = new OffscreenCanvas(400, 100).getContext("2d", { willReadFrequently: true });
+	const countPixels = (zoom) => {
+		canvas.clearRect(0, 0, 400, 100);
+		Object.assign(view, { project: { state, isChanging: false }, runs: findRuns(state), scroll: 3, zoom: zoom }).drawWindows(canvas, state.clips[0], file, 0, 400, 0, 100);
+		return canvas.getImageData(0, 0, 400, 100).data.filter((value, i) => i % 4 === 3 && value > 0).length;
+	};
+	const shown = [1 / RATE, 40 / RATE].map(countPixels);
+	check("Windows are only drawn when zoomed in", shown[0] > 400 && shown[1] === 0, shown.join());
 	const backwards = structuredClone(state);
 	backwards.clips[0].reversed = true;
 	await library.shifter.prepare(backwards, new AbortController().signal);

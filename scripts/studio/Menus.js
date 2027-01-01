@@ -162,6 +162,7 @@ export class Menus {
 			null,
 			this.studio.getItem("beats"),
 			this.studio.getItem("pitch"),
+			this.studio.getItem("windows"),
 			this.studio.getItem("spectrogram"),
 			this.studio.spectrogramSplit.getScaleItem(),
 			this.studio.getItem("followPlayhead"),

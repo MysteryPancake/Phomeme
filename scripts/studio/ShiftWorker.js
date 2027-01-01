@@ -14,12 +14,16 @@ onmessage = function({ data }) {
 			return;
 		}
 		const { channels: made, grains } = voice.render(channels, first, settings);
-		let marks = grains.filter(({ kind }) => kind === Kind.VOICED).map(({ output }) => output);
+		const voiced = grains.filter(({ kind }) => kind === Kind.VOICED);
+		let marks = voiced.map(({ output }) => output);
+		// How far each window goes to the left and right. Two peaks can be blended, so this is whichever is louder
+		let reaches = voiced.map(({ parts }) => parts.reduce((loudest, part) => part.amount > loudest.amount ? part : loudest)).map(({ left, right }) => [left, right]);
 		if (isReversed) {
 			made.forEach((samples) => samples.reverse());
 			marks = marks.map((mark) => made[0].length - 1 - mark);
+			reaches = reaches.map(([left, right]) => [right, left]);
 		}
-		postMessage({ id: id, result: { channels: made, marks: marks } }, made.map((samples) => samples.buffer));
+		postMessage({ id: id, result: { channels: made, marks: marks, reaches: reaches } }, made.map((samples) => samples.buffer));
 	} catch (error) {
 		postMessage({ id: id, problem: error.message });
 	}

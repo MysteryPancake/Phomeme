@@ -48,6 +48,7 @@ export class Shifter {
 		this.onProblem = () => {}; // Gets the audio file and why it couldn't be
 		this.made = new Map(); // Finished sounds by key, or null if they failed. Those used longest ago are first
 		this.marks = new WeakMap(); // Which samples of finished sounds have a peak of the voice
+		this.reaches = new WeakMap(); // How far the PSOLA window around each of those goes, as [left, right]
 		this.peaks = new WeakMap(); // Summaries of finished sounds for drawing, made once they're needed
 		this.interpolation = renderDefaults.interpolation; // For playing. Exports have their own
 		this.queue = new Map(); // { file, run, place, interpolation, isKept }, by key. The place is its position out of every run. Anything an export needs is kept, even if the session changes
@@ -78,6 +79,10 @@ export class Shifter {
 
 	getMarks(sound) {
 		return this.marks.get(sound);
+	}
+
+	getReaches(sound) {
+		return this.reaches.get(sound);
 	}
 
 	getPeaks(sound) {
@@ -163,9 +168,12 @@ export class Shifter {
 		}
 		this.current = key;
 		const { start, end, audio, at, ...settings } = run;
-		this.voices.run("render", file, start, end, { ...settings, interpolation: interpolation }).then(({ channels, marks }) => {
+		this.voices.run("render", file, start, end, { ...settings, interpolation: interpolation }).then(({ channels, marks, reaches }) => {
 			const sound = channels[0].length > 0 ? createBuffer(channels, buffer.sampleRate) : null;
-			if (sound) this.marks.set(sound, marks);
+			if (sound) {
+				this.marks.set(sound, marks);
+				this.reaches.set(sound, reaches);
+			}
 			this.finish(key, file, sound);
 		}, (error) => this.finish(key, file, null, error.message));
 	}
