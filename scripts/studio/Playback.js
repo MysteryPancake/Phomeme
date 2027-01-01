@@ -148,7 +148,7 @@ export class Playback {
 				seekFrom = this.view.playhead;
 			},
 			move: (seconds) => {
-				const time = Math.max(0, Math.min(this.view.length, seekFrom + seconds));
+				const time = Math.max(0, Math.min(Math.max(this.view.reach, seekFrom), seekFrom + seconds));
 				this.seek(time);
 				if (this.view.followsPlayhead) this.view.show(time);
 			},

@@ -230,12 +230,16 @@ export function moveClips(state, ids, seconds, rows, visible = 0.1) {
 }
 
 // Clips stay on the same bar and beat, so their times change. Their lengths don't, as they can't be stretched yet.
-// Once they can, this should stretch them by the same ratio
+// Once they can, this should stretch them by the same ratio. Sentences move as a whole, or their words would overlap or spread out
 export function setTempo(state, bpm, visible = 0.1) {
 	const ratio = state.bpm / bpm;
 	state.bpm = bpm;
+	const firsts = new Map();
+	for (const { sentence, start } of state.clips) {
+		if (sentence) firsts.set(sentence, Math.min(start, firsts.get(sentence) ?? Infinity));
+	}
 	for (const clip of state.clips) {
-		const start = clip.start * ratio;
+		const start = clip.sentence ? clip.start + firsts.get(clip.sentence) * (ratio - 1) : clip.start * ratio;
 		// Like when moving them, clips which begin before 0 can't end up completely hidden
 		clip.start = clip.start < 0 ? Math.max(start, Math.min(clip.start, Math.min(visible, clip.duration) - clip.duration)) : start;
 	}
@@ -360,8 +364,31 @@ export function detachRange(state, ids, range) {
 	return state.clips.filter((clip) => inside.has(clip.id) && clip.start > range.start - MIN_DURATION && clipEnd(clip) < range.end + MIN_DURATION);
 }
 
+// The sentences which have all of their clips in a list. Part of a sentence can't be edited as one, so its copies are ordinary clips
+function getWholeSentences(state, clips) {
+	const ids = new Set(clips.map((clip) => clip.id));
+	const missing = new Set(state.clips.filter((clip) => clip.sentence && !ids.has(clip.id)).map((clip) => clip.sentence));
+	const used = new Set(clips.map((clip) => clip.sentence));
+	return state.sentences.filter(({ id }) => used.has(id) && !missing.has(id));
+}
+
+// Copied clips get a sentence of their own, so changing it leaves the original alone
+function renewSentences(state, clips, sentences) {
+	const copies = new Map(sentences.map((sentence) => [sentence.id, { ...structuredClone(sentence), id: state.nextId++ }]));
+	state.sentences.push(...copies.values());
+	for (const clip of clips) {
+		const copy = copies.get(clip.sentence);
+		if (copy) {
+			clip.sentence = copy.id;
+		} else {
+			delete clip.sentence;
+			delete clip.parts;
+		}
+	}
+}
+
 // Puts copies in at a time, on the tracks they came from if those still exist. Returns the new clips
-export function pasteClips(state, copies, time) {
+export function pasteClips(state, copies, time, sentences = getWholeSentences(state, copies)) {
 	const usable = copies.filter((copy) => findById(state.groups, copy.group));
 	if (usable.length === 0) return [];
 	const first = Math.min(...usable.map((copy) => copy.start));
@@ -371,6 +398,7 @@ export function pasteClips(state, copies, time) {
 		return Object.assign({}, copy, { id: state.nextId++, track: track.id, start: copy.start - first + time });
 	});
 	renewLinks(state, pasted);
+	renewSentences(state, pasted, sentences);
 	state.clips.push(...pasted);
 	return pasted;
 }
@@ -384,19 +412,24 @@ export function copyClips(state, clips, top = null) {
 		nextId: state.nextId,
 		clips: clips,
 		rows: rows.map((row) => row - Math.min(top ?? Infinity, ...rows)),
-		groups: state.groups.filter((group) => used.has(group.id))
+		groups: state.groups.filter((group) => used.has(group.id)),
+		sentences: getWholeSentences(state, clips)
 	});
 }
 
 // Pastes copied clips from a row downwards, bringing their recordings. They keep their arrangement, adding tracks if
 // there aren't enough. Returns the new clips
-export function pasteOnRow(state, { clips, rows, groups }, time, row) {
+export function pasteOnRow(state, { clips, rows, groups, sentences = [] }, time, row) {
+	const groupIds = new Map();
 	const copies = clips.map(function(clip, i) {
 		const group = useGroup(state, findById(groups, clip.group));
+		groupIds.set(clip.group, group.id);
 		while (state.tracks.length <= row + rows[i]) addTrack(state);
 		return Object.assign({}, clip, { group: group.id, track: state.tracks[row + rows[i]].id });
 	});
-	return pasteClips(state, copies, time);
+	return pasteClips(state, copies, time, sentences.map((sentence) => ({
+		...sentence, words: sentence.words.map((word) => ({ ...word, parts: word.parts.map((part) => ({ ...part, group: groupIds.get(part.group) ?? null })) }))
+	})));
 }
 
 // The empty space at a time on a track, or null if there's a clip there or nothing after it to pull back

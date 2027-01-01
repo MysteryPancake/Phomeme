@@ -13,7 +13,7 @@ const SMALLEST_VISIBLE = 14; // Pixels of a clip which can't be dragged past the
 const RANGE_REACH = 5; // How close to an end of the range counts as grabbing it
 
 export class TimelineInput {
-	// The actions are { openClip(clip, time), select(ids), selectGap(track, time), activateTrack(id), activateRow(row), seek(time), startSeek(), endSeek(), setRange(range), selectRange(range), finishRange(), clearRange() }
+	// The actions are { openClip(clip, time), openSentence(clip, time), select(ids), selectGap(track, time), activateTrack(id), activateRow(row), seek(time), startSeek(), endSeek(), setRange(range), selectRange(range), finishRange(), clearRange() }
 	constructor(view, project, actions) {
 		this.view = view;
 		this.project = project;
@@ -97,7 +97,7 @@ export class TimelineInput {
 			return;
 		} else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
 			this.view.isCentring = false;
-			this.view.setView(this.view.scroll + (e.deltaX || e.deltaY) * this.view.zoom, this.view.zoom);
+			this.view.setView(this.view.scroll + (e.deltaX || e.deltaY) * this.view.zoom, this.view.zoom, null, true);
 		} else if (mouseMatches("wheelZoom", e)) {
 			const x = e.clientX - element.getBoundingClientRect().left;
 			// Pinching a trackpad counts as Ctrl and scrolling, in much smaller steps
@@ -142,7 +142,7 @@ export class TimelineInput {
 		// If the view can't scroll to it, the playhead stops at the edge
 		const x = view.followsPlayhead ? this.rulerDrag.x : Math.max(0, Math.min(view.width, this.rulerDrag.x));
 		const time = this.snapTime(view.toTime(x), this.rulerDrag.noSnap);
-		this.actions.seek(Math.min(this.view.length, time));
+		this.actions.seek(Math.min(this.view.reach, time));
 	}
 
 	scrollRulerNearEdges() {
@@ -153,7 +153,7 @@ export class TimelineInput {
 			const sideways = Math.max(0, this.rulerDrag.x - width) + Math.min(0, this.rulerDrag.x);
 			if (sideways !== 0) {
 				this.view.isCentring = false;
-				this.view.setView(scroll + sideways * zoom * 0.2, zoom);
+				this.view.setView(scroll + sideways * zoom * 0.2, zoom, null, true);
 				this.applyRuler();
 			}
 			this.scrollRulerNearEdges();
@@ -292,6 +292,11 @@ export class TimelineInput {
 		return { start: hit.clip.start, end: clipEnd(hit.clip) }[hit.part] ?? null;
 	}
 
+	// Which clips pressing one selects. The bar along the top of a sentence is for all of it, but its labels are for one clip
+	getHitIds({ clip, isSentence }) {
+		return new Set(isSentence ? this.project.state.clips.filter((other) => other.sentence === clip.sentence).map((other) => other.id) : [clip.id]);
+	}
+
 	// The split shortcut is read on press. Boundary shortcuts can change while dragging.
 	press(e) {
 		if (e.button !== 0 || this.isDragging) return;
@@ -311,7 +316,8 @@ export class TimelineInput {
 			startTime: this.view.toTime(point.x),
 			startRow: this.view.toRow(point.y),
 			kept: isAdding ? new Set(selection) : new Set(),
-			wasSelected: hit && selection.has(hit.clip.id),
+			hitIds: hit ? this.getHitIds(hit) : new Set(),
+			wasSelected: hit && [...this.getHitIds(hit)].every((id) => selection.has(id)),
 			isAdding: isAdding,
 			timing: timing,
 			rangeEnd: rangeEnd,
@@ -327,7 +333,7 @@ export class TimelineInput {
 		this.drag.isRipple = this.tool === "ripple" && !piece && (this.drag.type === "start" || this.drag.type === "end") && !rangeEnd;
 		if (!this.drag.isSlip && (this.drag.type === "bar" || this.drag.type === "label" || piece)) this.view.lanes.style.cursor = "grabbing";
 		if (hit && !timing && this.drag.type !== "range" && !this.drag.wasSelected) {
-			this.actions.select(new Set([...this.drag.kept, hit.clip.id]));
+			this.actions.select(new Set([...this.drag.kept, ...this.drag.hitIds]));
 		}
 	}
 
@@ -474,7 +480,7 @@ export class TimelineInput {
 			const down = this.drag.rangeEnd ? 0 : Math.max(0, y - scroller.clientHeight) + Math.min(0, y);
 			if (sideways !== 0) this.view.isCentring = false;
 			if (sideways !== 0 || down !== 0) {
-				this.view.setView(scroll + sideways * zoom * 0.2, zoom);
+				this.view.setView(scroll + sideways * zoom * 0.2, zoom, null, true);
 				scroller.scrollTop += down * 0.2;
 				this.apply();
 			}
@@ -579,7 +585,7 @@ export class TimelineInput {
 			const { fixed, rangeEnd, before } = this.drag;
 			const row = Math.min(this.drag.lastRow, this.view.toRow(point.y));
 			const { top, bottom } = rangeEnd ? before.range : { top: Math.min(startRow, row), bottom: Math.max(startRow, row) };
-			const time = Math.max(0, Math.min(this.view.length, this.view.toTime(point.x)));
+			const time = Math.max(0, Math.min(this.view.reach, this.view.toTime(point.x)));
 			const move = this.snap([time], { nearby: this.findBoundaries(time, top, bottom) });
 			// Rounding could leave a tiny range when both ends are on the same boundary
 			const snapped = Math.abs(time + move - fixed) < 1e-6 ? fixed : time + move;
@@ -632,14 +638,14 @@ export class TimelineInput {
 	// Letting go without dragging moves the playhead there, whatever was pressed. On an edge it goes exactly to it. The name of a
 	// clip is the exception, as that only selects it, and so is choosing several clips
 	click() {
-		const { type, clip, wasSelected, isAdding, kept, startTime, startRow, rangeEnd, edgeTime, timing, point } = this.drag;
+		const { type, clip, wasSelected, hitIds, isAdding, kept, startTime, startRow, rangeEnd, edgeTime, timing, point } = this.drag;
 		const isClip = type !== "range" && !timing;
 		if (!isClip) {
 			if (!rangeEnd) this.actions.select(kept);
 		} else if (wasSelected) {
 			// Pressing a selected clip might have been the start of moving them all, so this waits until now
-			if (isAdding) for (const id of linkedIds(this.project.state, new Set([clip.id]))) kept.delete(id);
-			this.actions.select(isAdding ? kept : new Set([clip.id]));
+			if (isAdding) for (const id of linkedIds(this.project.state, hitIds)) kept.delete(id);
+			this.actions.select(isAdding ? kept : hitIds);
 		}
 		if (type === "bar" || (isClip && isAdding)) return;
 		if (!isAdding && !rangeEnd) this.actions.clearRange(); // Clicking an end of the range keeps it
@@ -647,7 +653,7 @@ export class TimelineInput {
 	}
 
 	// Double clicking a phoneme selects its time, and anywhere else within a word selects the word's. Between words it
-	// selects all of the clip's. On the clip's name, it opens the recording.
+	// selects all of the clip's. On the clip's title, it changes what it says, or opens the recording if it has no words.
 	// Between clips, it selects the gap
 	doubleClick(e) {
 		const { x, y } = this.getPoint(e);
@@ -656,7 +662,8 @@ export class TimelineInput {
 		const label = this.view.findLabel(x, y);
 		const hit = this.view.findClip(x, y);
 		if (hit && this.view.isInBar(y)) {
-			this.actions.openClip(hit.clip, this.view.toTime(x));
+			if (hit.isSentence || this.view.getTitle(hit.clip)) this.actions.openSentence(hit.clip, this.view.toTime(x));
+			else this.actions.openClip(hit.clip, this.view.toTime(x));
 			return;
 		}
 		const row = this.view.toRow(y);

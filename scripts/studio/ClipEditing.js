@@ -11,7 +11,7 @@ export class ClipEditing {
 		this.studio = studio;
 		const { project, library, view, input } = studio;
 		Object.assign(this, { project, library, view, input });
-		this.copied = { nextId: 1, clips: [], rows: [], groups: [] };
+		this.copied = { nextId: 1, clips: [], rows: [], groups: [], sentences: [] };
 		try {
 			this.input.ripplesAllTracks = window.localStorage.getItem(RIPPLE_KEY) !== "false";
 		} catch (error) {
@@ -49,7 +49,7 @@ export class ClipEditing {
 	step(stack, name, verb) {
 		const history = this.studio.fileHistory;
 		if (!history.isLast(stack, this.project)) {
-			this.project[name]();
+			this.studio.mixing.followUndo(() => this.project[name]());
 			this.studio.setStatus("Ready"); // The last message might not be true any more
 			return;
 		}
@@ -134,10 +134,10 @@ export class ClipEditing {
 
 	place(sources, row, time) {
 		if (sources.length === 0) return;
-		const wasEmpty = this.project.state.clips.length === 0;
+		const isFirst = this.project.state.clips.length === 0 && this.view.showsAll;
 		this.changeAndSelect((state) => placeSources(state, sources, row, time));
 		this.studio.activateTrack(this.studio.selected[0].track);
-		if (wasEmpty) this.view.showAll();
+		if (isFirst) this.view.keepShowingAll();
 	}
 
 	/* Copying */

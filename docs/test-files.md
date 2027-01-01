@@ -1,6 +1,6 @@
 # Test files
 
-Example alignments in `tests/formats/`. The results here are from running them through `scripts/index/Convert.js` in December 2026. The new editor has its own reader, `scripts/studio/Transcripts.js`, which `tests/studio/` checks with the Gentle and TextGrid files. It doesn't have the TextGrid problems below, except that it also skips point tiers. It keeps `KAN` as a tier of its own.
+Example alignments in `tests/formats/`. The results here are from running them through `scripts/index/Convert.js` in December 2026. The new editor has its own reader, `scripts/studio/Transcripts.js`, which `tests/studio/` checks with the Gentle, TextGrid and FacePoser files. It doesn't have the TextGrid problems below, except that it also skips point tiers. It keeps `KAN` as a tier of its own.
 
 | File | What it is | Result |
 |---|---|---|
@@ -8,6 +8,7 @@ Example alignments in `tests/formats/`. The results here are from running them t
 | `textgrid/rosen-long.TextGrid` | The same poem in the layout WebMAUS uses. **Generated**, see below | 93 words, 295 phonemes including 25 silences |
 | `textgrid/rosen-short.TextGrid` | The same again in Praat's short layout | Identical to the long one |
 | `faceposer/too-sexy.vdat` | FacePoser (Source engine) alignment, normally stored in a WAV's `VDAT` chunk | 16 words, 55 phonemes |
+| `faceposer/vdat-test.wav` | The author's own recording and FacePoser alignment, with the `VDAT` chunk inside. 16 seconds of uncompressed audio | Only the new editor reads it: 16 words, 51 phonemes. 2 more words have no phonemes, and are skipped |
 | `textgrid/empty-*.TextGrid` | One small TextGrid in four valid layouts | See below |
 
 ## The Rosen TextGrids

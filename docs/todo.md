@@ -7,26 +7,22 @@ Items marked **(author)** are from the author's list, lightly tidied. The rest c
 Unless it says otherwise, everything is for `index.html`. Remove items when they're done there. Put new unfinished work here instead of in the other docs.
 
 ## Mixing
-- [ ] Text to speech from a typed sentence
-	- Build a sequence of editable timeline clips from the source recordings. Try whole words first, then phonemes. See "Two ways to mix" and "Choosing clips" in `design.md`
 - [ ] Speech to speech from a timed transcript
-	- Only `old-mixer.html` can mix so far. Comparing different aligners needs `tools/lookup/lookup.json`
+	- `index.html` can change typed and imported sentences, but it can't copy the timing of another recording yet. `scripts/mixing/` could be reused, as it already compares different aligners
 - [ ] Volume and pitch matching, and humanizing **(author)**
-	- The pitch and volume weights on `old-mixer.html` have no effect
-- [ ] Fix punctuation matching so it actually works again **(author)**
-	- "Match punctuation" on `old-mixer.html` has no effect, as its code in `scripts/index/Convert.js` is commented out
+	- The pitch and volume weights on `old-mixer.html` have no effect. In `index.html`, pitch would be another cost in `scripts/mixing/Search.js`
+- [ ] A weight for punctuation **(author)**
+	- Sentences already prefer words which come before a pause where there's punctuation, but it can't be adjusted, and doesn't leave a gap
 - [ ] Add reverse phonemes at some point **(author)**
 	- Clips can be reversed, but mixing doesn't use it
-- [ ] Combine multiple inputs, for combined transcripts **(author)**
-	- `old-mixer.html` already does this for presets, with the `multiple` source type
 - [ ] A way to use emphasis (the CMU dictionary uses 0 = none, 1 = most, 2 = a little) **(author)**
+	- `scripts/mixing/Dictionary.js` ignores it, as transcripts don't say which vowels are stressed
 - [ ] Convert numbers to words **(author)**
-- [ ] Phone alternatives, to avoid words which are out of vocabulary (OOV) **(author)**
+- [ ] Guess how to say words which aren't in the dictionary
+	- Their phonemes have to be typed instead
 - [ ] Auto-completion which says whether or not a word will work **(author)**
-- [ ] An editor for the resulting speech, with options to disable diphones and triphones, change similar settings, and add and delete things **(author)**
-	- `index.html` is meant to become this. `design.md` treats diphones and triphones as runs of matching labels, not special cases
-- [ ] Clicking a label in the result to hear and choose other candidates
-	- See "Changing the result" in `design.md`
+- [ ] Try sentences with the real presets, and adjust the default costs by ear
+	- They were only tested with a short transcript and made up sound
 - [ ] Merging a clip over its neighbour
 	- See "Merging at a boundary" in `design.md`
 

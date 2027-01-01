@@ -26,6 +26,7 @@ export class Menus {
 			headers: (e) => this.getTrackMenu(e),
 			corner: () => [this.getTrackListItem()],
 			filesPanel: (e) => this.getFilesMenu(e),
+			sentencePanel: (e) => this.studio.mixing.panel.getMenuItems(e.target),
 			addPreset: (e) => this.studio.presets.window.getMenuItems(e.target),
 			projects: (e) => this.getProjectMenu(e)
 		};
@@ -40,7 +41,8 @@ export class Menus {
 				return;
 			}
 			// Text boxes keep the browser's menu, for its copy, paste and spelling
-			if (e.target.closest("input[type=text]:not([readonly])")) return;
+			const isSetting = this.studio.mixing.panel.findSetting(e.target) !== null && document.activeElement !== e.target;
+			if (e.target.closest("input[type=text]:not([readonly])") && !isSetting) return;
 			e.preventDefault();
 			if (this.input.isDragging || this.project.isChanging) return;
 			const control = findControl(e.target);
@@ -124,6 +126,7 @@ export class Menus {
 			this.studio.getItem("reverse"),
 			...this.getGroupingOrLinkingItems(),
 			null,
+			this.studio.getItem("addSentence"),
 			this.studio.getItem("addTrack"),
 			null,
 			this.studio.getItem("preferences")
@@ -182,6 +185,7 @@ export class Menus {
 			this.studio.selectRange(this.view.range);
 			this.studio.setArea("clips");
 			return [
+				...this.getSentenceItems(),
 				this.studio.getItem("cut"),
 				this.studio.getItem("copy"),
 				paste,
@@ -206,6 +210,7 @@ export class Menus {
 					this.studio.selectAll();
 				} }),
 				null,
+				this.studio.getItem("addSentence"),
 				this.studio.getItem("addTrack"),
 				this.studio.getItem("import", { action: () => this.studio.files.choose(place) }),
 				null,
@@ -214,10 +219,13 @@ export class Menus {
 			];
 		}
 		// Right clicking part of the selection affects all of it
-		if (!this.view.selection.has(hit.clip.id)) this.studio.select(new Set([hit.clip.id]));
+		const { sentence } = hit.clip;
+		if (sentence && this.view.isInBar(e.clientY - box.top)) this.studio.select(this.input.getHitIds(hit));
+		else if (!this.view.selection.has(hit.clip.id)) this.studio.select(new Set([hit.clip.id]));
 		const audio = this.studio.files.getClipAudio(hit.clip);
 		return [
 			...this.getLocateItems(this.view.getFiles(hit.clip)),
+			...this.getSentenceItems(),
 			this.studio.getItem("cut"),
 			this.studio.getItem("copy"),
 			paste,
@@ -237,6 +245,22 @@ export class Menus {
 			{ label: "Show clip settings", disabled: this.studio.docking.isVisible("clip"), action: () => this.studio.docking.open("clip") },
 			this.studio.getItem("delete", { action: () => this.studio.editing.deleteClips() }),
 			this.studio.getItem("rippleDelete")
+		];
+	}
+
+	// For whatever words are selected
+	getSentenceItems() {
+		const { mixing, docking } = this.studio;
+		const selected = mixing.getSelected();
+		if (!selected) return [];
+		const { id } = selected.sentence;
+		const clips = this.project.state.clips.filter((clip) => clip.sentence === id);
+		return [
+			{ label: "Reset alternatives", disabled: !mixing.data || !mixing.canReset(selected), action: () => mixing.reset(selected) },
+			{ label: "Edit sentence...", action: () => mixing.editText(selected) },
+			{ label: "Show sentence settings", disabled: docking.isVisible("sentence"), action: () => docking.open("sentence") },
+			...(clips.length > 1 ? [{ label: "Separate clips", action: () => mixing.separate(id) }] : []),
+			null
 		];
 	}
 

@@ -6,11 +6,12 @@
 // Silence is a gap between labels, unless the file has its own label for it
 
 import { rankMatches } from "./FileFinder.js";
+import { readChunks } from "./WavReader.js";
 
 const SAME_TIME = 1e-4; // Seconds. Times are often rounded
 
 export function isTranscript(name) {
-	return /\.(json|textgrid)$/i.test(name);
+	return /\.(json|textgrid|vdat)$/i.test(name);
 }
 
 // Praat can save UTF-16, which always begins with a mark
@@ -119,16 +120,71 @@ function readTextGrid(text) {
 	return tiers;
 }
 
+// FacePoser's format, from Source engine games. This follows ParseWords in the Source SDK's sentence.cpp, which splits everything
+// by spaces, so the layout doesn't matter:
+//
+// VERSION 1.0 PLAINTEXT { text } WORDS { WORD name start end { code name start end volume ... } ... } EMPHASIS ...
+function readVdat(text) {
+	const tokens = text.split(/[\s\0]+/).filter(Boolean);
+	if (!/^VERSION$/i.test(tokens[0])) throw new Error("it isn't a FacePoser transcript");
+	// A bracket always ends the text before this, so the text can't be mistaken for it
+	let index = tokens.findIndex((token, i) => /^WORDS$/i.test(token) && tokens[i + 1] === "{" && (i === 2 || tokens[i - 1] === "}")) + 2;
+	if (index === 1) return [];
+	const next = function() {
+		if (index >= tokens.length) throw new Error("it's damaged");
+		return tokens[index++];
+	};
+	// Times which were changed by hand can be slightly before the start, or backwards
+	const readLabel = function() {
+		const label = next();
+		const start = Math.max(0, parseFloat(next()));
+		return { start: start, end: Math.max(start, parseFloat(next())), label: label };
+	};
+	const words = [];
+	for (let token = next(); token !== "}"; token = next()) {
+		if (!/^WORD$/i.test(token)) throw new Error("it's damaged");
+		const word = { ...readLabel(), phones: [] };
+		if (next() !== "{") throw new Error("it's damaged");
+		while (next() !== "}") { // The phoneme's code, which its name already shows
+			word.phones.push(readLabel());
+			next(); // The volume, which is always 1
+		}
+		words.push(word);
+	}
+	const phones = words.flatMap((word) => word.phones);
+	// FacePoser can leave words behind which aren't said, without any phonemes. The times of the others often don't match their
+	// phonemes, which are what the game uses, so those decide where the word is
+	const said = phones.length === 0 ? words : words.filter((word) => word.phones.length > 0);
+	return [
+		{ name: "words", labels: said.map(({ start, end, label, phones }) => phones.length === 0 ? { start, end, label } :
+			{ start: Math.min(...phones.map((phone) => phone.start)), end: Math.max(...phones.map((phone) => phone.end)), label }) },
+		{ name: "phones", labels: phones }
+	];
+}
+
+// The transcript inside a WAV from a Source engine game, or null if there isn't one. Throws if it's damaged
+export async function readEmbedded(blob) {
+	const chunk = (await readChunks(blob)).get("VDAT");
+	return chunk ? checkTiers(readVdat(await readText(chunk))) : null;
+}
+
 // Returns its tiers. Throws if it can't be read, or has nothing in it
 export async function readTranscript(name, blob) {
 	const text = await readText(blob);
-	const tiers = (/\.json$/i.test(name) ? readGentle(text) : readTextGrid(text)).filter((tier) => tier.labels.length > 0);
-	if (tiers.length === 0) throw new Error("it has no timed labels");
+	const read = /\.json$/i.test(name) ? readGentle : /\.vdat$/i.test(name) ? readVdat : readTextGrid;
+	const tiers = checkTiers(read(text));
+	if (!tiers) throw new Error("it has no timed labels");
+	return tiers;
+}
+
+// Puts the labels in order and leaves out empty tiers. Returns null if they all are
+function checkTiers(all) {
+	const tiers = all.filter((tier) => tier.labels.length > 0);
 	for (const tier of tiers) {
 		if (!tier.labels.every(isLabel)) throw new Error("it's damaged");
 		tier.labels.sort((a, b) => a.start - b.start);
 	}
-	return tiers;
+	return tiers.length > 0 ? tiers : null;
 }
 
 export function getTiersEnd(tiers) {

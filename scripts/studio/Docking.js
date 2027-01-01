@@ -64,6 +64,8 @@ export class Docking {
 
 	onReset() {} // Can be replaced, to reset anything else which counts as the layout
 
+	onRender() {} // Can be replaced, for panels which only do some things while they're visible
+
 	reset() {
 		this.layout = copy(this.defaultLayout);
 		this.finishChange();
@@ -183,6 +185,12 @@ export class Docking {
 			this.finishChange();
 			return;
 		}
+		// Some belong in the same group as another panel, if that's open
+		const beside = this.findGroup(this.panels[id].beside);
+		if (beside) {
+			this.move(id, { group: beside, index: beside.panels.length });
+			return;
+		}
 		this.move(id, { target: this.layout, side: this.panels[id].side, size: NEW_SIZE.row });
 	}
 
@@ -212,6 +220,7 @@ export class Docking {
 		for (const [element, top] of scrolled) {
 			element.scrollTop = top;
 		}
+		this.onRender();
 	}
 
 	build(node) {

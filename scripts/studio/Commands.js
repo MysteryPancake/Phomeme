@@ -41,6 +41,7 @@ export const COMMANDS = [
 	{ id: "duplicate", group: "Editing", label: "Duplicate", keys: ["Ctrl+D"], dragging: "edit", run: (studio) => studio.editing.duplicate(), canRun: (studio) => studio.selected.length > 0 },
 	{ id: "delete", group: "Editing", label: "Delete", keys: ["Delete", "Backspace"], usesFiles: true, dragging: "edit", run: (studio) => studio.editing.delete(), canRun: (studio) => studio.editing.canDelete },
 	{ id: "selectAll", group: "Editing", label: "Select all", keys: ["Ctrl+A"], where: "open", usesFiles: true, dragging: "edit", run: (studio) => studio.selectAll(), canRun: (studio) => studio.canSelectAll },
+	{ id: "addSentence", group: "Editing", label: "Add sentence", name: "Add sentence...", keys: ["Tab"], once: true, dragging: "never", run: (studio) => studio.mixing.window.show() },
 	{ id: "addTrack", group: "Editing", label: "Add track", keys: ["T"], once: true, hasButton: true, dragging: "edit", run: (studio) => studio.editing.addTrack() },
 
 	{ id: "selectTool", group: "Tools", label: "Select tool", keys: ["Q"], hasButton: true, run: (studio) => studio.editing.setTool("select") },

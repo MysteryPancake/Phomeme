@@ -9,7 +9,10 @@ import { getFileName } from "./FileFinder.js";
 import { areSameTiers } from "./Labels.js";
 import { getLeadKind, KINDS } from "./Recordings.js";
 import { GrowingPeaks, Peaks } from "./Peaks.js";
+import { isLink } from "./Presets.js";
 import { getTiersEnd, getTranscriptLength } from "./Transcripts.js";
+import { createWav } from "./Wav.js";
+import { readAdpcm } from "./WavReader.js";
 
 function createPeaks(buffer) {
 	const channels = [];
@@ -22,6 +25,31 @@ function createPeaks(buffer) {
 function getOwnDetails(kind) {
 	if (kind === "audio") return { blob: null, buffer: null, peaks: new GrowingPeaks(), isUnsaved: false };
 	return kind === "video" ? { blob: null } : { tiers: [], importedTiers: [], savedTiers: null };
+}
+
+const hashes = new WeakMap(); // By tiers, as those are never changed in place
+
+// A short code for what a transcript says and when. This is the cyrb53 hash
+function getHash(tiers) {
+	if (!hashes.has(tiers)) {
+		const text = tiers.map(({ name, labels }) => [name, ...labels.map(({ start, end, label }) => `${start} ${end} ${label}`)].join("\n")).join("\n\n");
+		let [a, b] = [0xdeadbeef, 0x41c6ce57];
+		for (let i = 0; i < text.length; i++) {
+			const code = text.charCodeAt(i);
+			a = Math.imul(a ^ code, 2654435761);
+			b = Math.imul(b ^ code, 1597334677);
+		}
+		a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+		b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+		hashes.set(tiers, (4294967296 * (2097151 & b) + (a >>> 0)).toString(36));
+	}
+	return hashes.get(tiers);
+}
+
+// How sentences remember a transcript, which has to be the same after reopening. Links are always different, but files from the computer
+// can share a name, so those also need what they say. It's from before any changes to the timing, so those don't matter
+export function getTranscriptKey({ path, importedTiers }) {
+	return isLink(path) ? path : `${path}#${getHash(importedTiers)}`;
 }
 
 export class Library {
@@ -96,7 +124,14 @@ export class Library {
 
 	// Throws if the file isn't audio
 	async decode(blob) {
-		return this.context.decodeAudioData(await blob.arrayBuffer());
+		try {
+			return await this.context.decodeAudioData(await blob.arrayBuffer());
+		} catch (error) {
+			const adpcm = await readAdpcm(blob);
+			if (!adpcm) throw error;
+			// The browser still converts the sample rate, so it's the same as for any other audio
+			return this.context.decodeAudioData(await createWav(adpcm.channels, adpcm.sampleRate, false).arrayBuffer());
+		}
 	}
 
 	// Decoded audio takes a lot of memory, so this drops it until it's used again. Files.js decodes it

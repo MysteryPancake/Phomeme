@@ -135,7 +135,7 @@ export class Preferences {
 		this.stopWaiting();
 		this.message.textContent = "";
 		// Escape always cancels, and Tab always moves between controls
-		if (keys === "Tab") this.message.textContent = "Tab can't be used, as it moves between controls";
+		if (keys === "Tab") this.message.textContent = "Tab can't be chosen, as it moves between controls";
 		if (keys !== "Escape" && keys !== "Tab") {
 			const other = this.shortcuts.find(keys, id);
 			const list = [...this.shortcuts.get(id)];

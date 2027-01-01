@@ -6,6 +6,8 @@ import { getFileName } from "./FileFinder.js";
 import { BEAT_UNITS, FASTEST, MOST_BEATS, SLOWEST } from "./Grid.js";
 import { areSameTiers, haveSameLabels } from "./Labels.js";
 import { KINDS } from "./Recordings.js";
+import { getUsedSentences } from "./Sentences.js";
+import { HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
 import { areTiers } from "./Transcripts.js";
 
 export function createProjectFile(state, library) {
@@ -20,7 +22,7 @@ export function createProjectFile(state, library) {
 		// The labels from they were edited are only there if they're different
 		if (kind === "transcript" && !areSameTiers(tiers, importedTiers)) files[id].importedTiers = importedTiers;
 	}
-	const json = JSON.stringify({ format: "phomeme", files: files, state: { ...state, groups: groups } }, null, "\t");
+	const json = JSON.stringify({ format: "phomeme", files: files, state: { ...state, groups: groups, sentences: getUsedSentences(state) } }, null, "\t");
 	return new Blob([json], { type: "application/json" });
 }
 
@@ -36,19 +38,39 @@ function isNumber(value, low = -Infinity, high = Infinity) {
 	return Number.isFinite(value) && value >= low && value <= high;
 }
 
+function areSettings(settings, isWhole) {
+	return Object.entries(settings).every(([name, value]) => WEIGHTS.includes(name) ? isNumber(value, 0, HIGHEST_WEIGHT) : ["usesWords", "usesSimilar"].includes(name) && typeof value === "boolean") &&
+		(!isWhole || Object.keys(settings).length === WEIGHTS.length + 2);
+}
+
+function areStrings(list) {
+	return Array.isArray(list) && list.every((text) => typeof text === "string");
+}
+
+function isPart({ id, type, key, said, group, start, end }, nextPart) {
+	return isNumber(id, 1, nextPart - 1) && ["word", "phone", "sound"].includes(type) && areStrings([key, said]) && (group === null || isNumber(group)) && isNumber(start) && isNumber(end, start);
+}
+
+function isSentence({ text, sources, settings, nextPart, words }) {
+	return typeof text === "string" && (sources === null || areStrings(sources)) && areSettings(settings, true) && isNumber(nextPart, 1) && Array.isArray(words) &&
+		words.every((word) => areStrings([word.text, word.key]) && (word.say === null || areStrings(word.say)) && areSettings(word.settings, false) && Array.isArray(word.parts) && word.parts.every((part) => isPart(part, nextPart)));
+}
+
 function check(state, files) {
-	const lists = [state.groups, state.tracks, state.clips];
+	const lists = [state.groups, state.tracks, state.clips, state.sentences];
 	if (!lists.every(Array.isArray)) return false;
 	const ids = lists.flat().map((item) => item.id);
 	const groups = new Map(state.groups.map((group) => [group.id, group]));
 	const tracks = new Set(state.tracks.map((track) => track.id));
+	const sentences = new Set(state.sentences.map((sentence) => sentence.id));
 	return isNumber(state.bpm, SLOWEST, FASTEST) && Number.isInteger(state.beats) && isNumber(state.beats, 1, MOST_BEATS) && BEAT_UNITS.includes(state.beatUnit) &&
 		isNumber(state.nextId) && ids.every((id) => isNumber(id, 1, state.nextId - 1)) && new Set(ids).size === ids.length &&
-		state.groups.every((group) => isGroup(group, files)) &&
+		state.groups.every((group) => isGroup(group, files)) && state.sentences.every(isSentence) &&
 		state.tracks.every((track) => typeof track.name === "string" && Boolean(TRACK_COLORS[track.color]) && isNumber(track.volume, -Infinity, LOUDEST) && isNumber(track.pan, -100, 100) && (track.height === undefined || isNumber(track.height, SMALLEST_TRACK, TALLEST_TRACK))) &&
 		state.clips.every(function(clip) {
 			const group = groups.get(clip.group);
 			return group && (clip.kind === undefined || (KINDS.includes(clip.kind) && group.files[clip.kind])) && (clip.link === undefined || (Number.isInteger(clip.link) && isNumber(clip.link, 1, state.nextId - 1))) && tracks.has(clip.track) && isNumber(clip.start) && isNumber(clip.offset, 0) && isNumber(clip.volume, -Infinity, LOUDEST) && isNumber(clip.pan, -100, 100) && [undefined, true].includes(clip.reversed) &&
+				(clip.sentence === undefined || (sentences.has(clip.sentence) && Array.isArray(clip.parts) && clip.parts.length > 0 && clip.parts.every(Number.isInteger))) &&
 				isNumber(clip.duration, MIN_DURATION / 2, getContentLength(state, clip) - clip.offset + 1e-6);
 		});
 }

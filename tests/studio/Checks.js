@@ -24,7 +24,7 @@ import { formatPeak, toDecibels } from "../../scripts/studio/Meter.js";
 import { createSound, getBeats, Metronome, SOUNDS } from "../../scripts/studio/Metronome.js";
 import { MixControls, parsePan, parseVolume } from "../../scripts/studio/MixControls.js";
 import { RecordingSettings } from "../../scripts/studio/RecordingSettings.js";
-import { createTranscript, findFirstLabel, findRecording, readTranscript } from "../../scripts/studio/Transcripts.js";
+import { createTranscript, findFirstLabel, findRecording, readEmbedded, readTranscript } from "../../scripts/studio/Transcripts.js";
 import { isVideo, readVideo } from "../../scripts/studio/Video.js";
 import { getPicture, isBuffering } from "../../scripts/studio/VideoPanel.js";
 import { TimelineInput } from "../../scripts/studio/TimelineInput.js";
@@ -39,12 +39,15 @@ import { TimelineView } from "../../scripts/studio/TimelineView.js";
 import { createInterpolator } from "../../scripts/audio/Resample.js";
 import { planAudio, renderAudio } from "../../scripts/studio/AudioExport.js";
 import { createWav } from "../../scripts/studio/Wav.js";
+import { readAdpcm } from "../../scripts/studio/WavReader.js";
 import { HandleHistory } from "../../scripts/studio/HandleHistory.js";
 import { Saving } from "../../scripts/studio/Saving.js";
 import { Folders } from "../../scripts/studio/Folders.js";
 import { countExisting, describeRecording, planFiles, writePreset } from "../../scripts/studio/PresetExport.js";
+import { PresetWindow } from "../../scripts/studio/PresetWindow.js";
 import { checkLink, describeContents, download, findIndex, isFromPreset, readIndex, readPresets } from "../../scripts/studio/Presets.js";
 import { getFileName, isSameLength, rankMatches, readFolder } from "../../scripts/studio/FileFinder.js";
+import { checkMixing } from "./MixingChecks.js";
 
 const RATE = 44100;
 const results = [];
@@ -672,6 +675,76 @@ async function checkTranscripts() {
 	check("Finds the first visible label", findFirstLabel(labels, 0) === 0 && findFirstLabel(labels, labels[5].start + 0.001) === 5 && findFirstLabel(labels, 999) === 92);
 }
 
+// A WAV from { name: bytes }, where the bytes can also be text
+function createChunks(chunks) {
+	const parts = Object.entries(chunks).flatMap(([name, contents]) => {
+		const bytes = typeof contents === "string" ? new TextEncoder().encode(contents) : contents;
+		return [name, new Uint32Array([bytes.length]), bytes, new Uint8Array(bytes.length % 2)];
+	});
+	return new Blob(["RIFF", new Uint32Array([new Blob(parts).size + 4]), "WAVE", ...parts], { type: "audio/wav" });
+}
+
+// The header for Microsoft ADPCM, with two of its usual pairs of coefficients
+function createAdpcmFormat(channels, blockSize) {
+	const perBlock = 2 + (blockSize - channels * 7) * 2 / channels;
+	return new Uint8Array(new Int16Array([2, channels, 22050, 0, 11155, 0, blockSize, 4, 12, perBlock, 2, 256, 0, 512, -256]).buffer);
+}
+
+async function checkFacePoser() {
+	// These were worked out by hand. Blocks are the pairs to use, the deltas, the last samples, the ones before those, then the codes
+	const mono = [0, 16, 0, 100, 0, 50, 0, 0x1f, 0x70, 1, 16, 0, 100, 0, 50, 0, 0x1f, 0];
+	const stereo = [0, 1, 16, 0, 16, 0, 100, 0, 100, 0, 50, 0, 50, 0, 0x11, 0xff, 0];
+	const readSamples = async (chunks) => (await readAdpcm(createChunks(chunks))).channels.map((samples) => [...samples].map((sample) => sample * 32768).join(" ")).join(", ");
+	const first = await readSamples({ "fmt ": createAdpcmFormat(1, 9), fact: new Uint8Array([11, 0, 0, 0]), data: new Uint8Array(mono) });
+	check("Decodes Microsoft ADPCM", first === "50 100 116 100 212 212 50 100 166 216 266", first);
+	const both = await readSamples({ "fmt ": createAdpcmFormat(2, 17), data: new Uint8Array(stereo) });
+	check("Decodes it in stereo", both === "50 100 116 100 100, 50 100 166 216 266", both);
+	check("Other files aren't read as ADPCM", await readAdpcm(createWav([new Float32Array(10)], RATE)) === null && await readAdpcm(new Blob(["hello"])) === null);
+
+	const text = await (await fetch("../formats/faceposer/too-sexy.vdat")).text();
+	const tiers = await readTranscript("a.vdat", new Blob([text]));
+	check("Reads FacePoser transcripts", tiers.map(({ name, labels }) => `${name} ${labels.length}`).join() === "words 16,phones 55" && tiers[1].labels[0].label === "aa2", tiers.map(({ labels }) => labels.length).join(", "));
+	const messy = "version 1.0 PLAINTEXT\r\n{\r\nWORDS { in the text\r\n}\r\nWORDS {\nWORD  Rise 4.008 4.926 { 633 r 3.884 3.980 1\n593\tay 3.980 4.314 1 } WORD left 4.4 4.5 { } }\0";
+	const expected = [{ name: "words", labels: [{ start: 3.884, end: 4.314, label: "Rise" }] }, { name: "phones", labels: [{ start: 3.884, end: 3.98, label: "r" }, { start: 3.98, end: 4.314, label: "ay" }] }];
+	const read = JSON.stringify(await readTranscript("a.vdat", new Blob([messy])));
+	check("FacePoser words are where their phonemes are, in any layout", read === JSON.stringify(expected), read);
+	const errors = await Promise.all(["hello", text.slice(0, 200), text.replaceAll("0.748", "x")].map((bad) => getError(readTranscript("a.vdat", new Blob([bad])))));
+	check("Damaged FacePoser transcripts are refused", errors.every((error) => error && error.startsWith("it")), errors.join(", "));
+	const none = "VERSION 1.0 PLAINTEXT { } WORDS { } EMPHASIS { }";
+	check("WAVs without a transcript don't have one", await readEmbedded(createWav([new Float32Array(10)], RATE)) === null && await readEmbedded(createChunks({ VDAT: none })) === null);
+
+	// Ten seconds of silence, which is compressed so the browser can't decode it
+	const { studio, library, files, history } = createFileStudio();
+	library.context = new OfflineAudioContext(1, 1, RATE);
+	studio.missing = { getFiles: () => [] };
+	let status = "";
+	studio.setStatus = (message) => status = message;
+	const sound = { "fmt ": createAdpcmFormat(1, 512), data: new Uint8Array(512 * 218) };
+	const create = (name, chunks) => new File([createChunks({ ...sound, ...chunks })], name, { type: "audio/wav" });
+	const find = (name) => library.listed.filter((file) => file.name === name);
+	const wav = create("gman.wav", { LIST: "odd", VDAT: text });
+	await files.import([wav]);
+	const [audio] = find("gman.wav");
+	const [transcript] = find("gman.vdat");
+	check("Importing a WAV also lists the transcript inside it", audio && transcript && library.getGroup(audio.id) === library.getGroup(transcript.id) && Math.abs(audio.duration - 10) < 0.01 && audio.buffer.sampleRate === RATE, status);
+	await files.import([wav]);
+	check("Importing it again changes nothing", find("gman.wav").length === 1 && find("gman.vdat").length === 1);
+	history.undo();
+	check("Undoing it removes both", find("gman.wav").length === 0 && find("gman.vdat").length === 0);
+	await files.import([create("plain.wav", {}), create("bad.wav", { VDAT: "VERSION 1.0 WORDS { WORD" })]);
+	check("A damaged transcript doesn't stop the audio", find("plain.wav").length === 1 && !find("plain.vdat").length && find("bad.wav").length === 1 && !find("bad.vdat").length && status.includes("inside bad.wav"), status);
+	await files.import([create("both.wav", { VDAT: text }), new File([messy], "both.vdat")]);
+	const chosen = find("both.vdat");
+	check("A transcript chosen with the WAV is used instead", chosen.length === 1 && chosen[0].tiers[0].labels.length === 1 && library.getGroup(chosen[0].id) !== null, chosen.length);
+
+	// A real one, where "i'm" and "love's" were left behind without phonemes
+	await files.import([new File([await (await fetch("../formats/faceposer/vdat-test.wav")).blob()], "vdat-test.wav", { type: "audio/wav" })]);
+	const [voice] = find("vdat-test.wav");
+	const [spoken] = find("vdat-test.vdat");
+	const said = spoken ? spoken.tiers[0].labels.map(({ label }) => label).join(" ") : status;
+	check("Imports a real WAV from FacePoser", said === "im too sexy for my love too sexy for my love loves going to leave me" && spoken.tiers[1].labels.length === 51 && library.getGroup(voice.id) === library.getGroup(spoken.id) && Math.abs(voice.duration - 16) < 0.01, said);
+}
+
 function checkPeaks() {
 	const samples = createNoise(500000);
 	const peaks = new Peaks([samples]);
@@ -970,6 +1043,72 @@ function checkTempo() {
 	const empty = view.length;
 	project.change((state) => setTempo(state, 240));
 	check("An empty timeline keeps its length in beats", isClose(view.length, empty / 2), view.length);
+}
+
+// How much of the timeline is showing after adding a clip to an empty session
+function checkFirstClip() {
+	const add = (duration, zoom) => {
+		const project = new Project(createSession(createState()));
+		const view = Object.assign(Object.create(TimelineView.prototype), {
+			project, lanes: { clientWidth: 1000 }, scroll: 0, zoom: zoom, lastLength: 0, lastWidth: 1000, showsAll: false, range: null, recording: null, isSingle: false, selection: new Set(), queueDraw() {}
+		});
+		const studio = { activateTrack() {}, get selected() { return project.state.clips; } };
+		const editing = Object.assign(Object.create(ClipEditing.prototype), { studio, project, view, changeAndSelect: (change) => project.change(change) });
+		view.setLimits();
+		editing.place([{ name: "Voice.wav", files: { audio: "audio1" }, duration: duration }], 0, 0);
+		view.setLimits();
+		return [view.length, view.zoom * view.width].map((time) => time.toFixed(1)).join(" ");
+	};
+	const short = add(5, 0.03);
+	check("Adding a short clip never shortens the timeline", short === "30.0 30.0", short);
+	const long = add(100, 0.03);
+	check("Adding a long one zooms out to show all of it", long === "110.0 110.0", long);
+	const zoomed = add(100, 0.01);
+	check("Adding one while zoomed in leaves the zoom alone", zoomed === "110.0 10.0", zoomed);
+
+	const state = createExample();
+	const view = Object.assign(Object.create(TimelineView.prototype), {
+		project: new Project(createSession(state)), lanes: { clientWidth: 1000 }, scroll: 20, zoom: 0.01, lastLength: 60, range: null, recording: null, isSingle: false, queueDraw() {}
+	});
+	view.showAll();
+	check("Fit to window shows the clips without changing the timeline's length", view.length === 60 && view.scroll === 0 && isClose(view.zoom * view.width, 12.1), `${view.zoom * view.width} of ${view.length}`);
+}
+
+// 30 seconds, with the last 8 of them visible
+function checkScrollingPast() {
+	const create = (isSingle = false) => Object.assign(Object.create(TimelineView.prototype), {
+		project: new Project(), lanes: { clientWidth: 800 }, scroll: 22, zoom: 0.01, lastLength: 30, lastWidth: 800, isPast: false, isSingle: isSingle,
+		playhead: 0, range: null, recording: null, glide: null, queueDraw() {}, onGlide() {}
+	});
+	const finish = (view) => {
+		view.stepGlide(view.glide.time + 1000);
+		view.setLimits();
+	};
+	const view = create();
+	view.scrollByPixels(1000);
+	finish(view);
+	check("Scrolling carries on past the end, without making the timeline longer", isClose(view.scroll, 32) && view.length === 30 && isClose(view.reach, 40), `${view.scroll}, ${view.length}, ${view.reach}`);
+	view.zoomAt(400, 0.5);
+	finish(view);
+	check("Zooming in there stays there", isClose(view.zoom, 0.005) && isClose(view.toTime(400), 36), view.scroll);
+	view.zoomAt(400, 100);
+	for (let i = 0; i < 200 && view.glide; i++) view.stepGlide(view.glide.time + 16);
+	view.setLimits();
+	check("Zooming all the way out shows the whole timeline again", view.scroll === 0 && isClose(view.zoom * view.width, 30) && view.reach === 30 && view.showsAll, `${view.scroll}, ${view.zoom * view.width}`);
+	const playing = create();
+	playing.setView(28, 0.01);
+	check("Following the playhead still stops at the end", isClose(playing.scroll, 22) && !playing.isPast, playing.scroll);
+	const single = create(true);
+	single.lastLength = 30;
+	single.scrollByPixels(1000);
+	finish(single);
+	check("Recordings still stop at their end", isClose(single.scroll, 22), single.scroll);
+	const grown = create();
+	grown.scrollByPixels(1000);
+	finish(grown);
+	grown.lastLength = 60;
+	grown.setLimits();
+	check("It isn't past the end once the timeline reaches it", !grown.isPast && isClose(grown.scroll, 32) && grown.reach === 60);
 }
 
 function checkTapping() {
@@ -1351,6 +1490,20 @@ async function checkPresets() {
 	check("Knows which files are from a preset", isFromPreset("https://example.com/voice/a.mp3", presets) && !isFromPreset("https://example.com/voice2/a.mp3", presets) && !isFromPreset(checkLink("https://example.com/voice/../a.mp3"), presets));
 	check("Links give readable file names", getFileName("https://example.com/my%20voice/a%20b.mp3?x=1/2") === "a b.mp3" && getFileName("c/100%.wav") === "100%.wav");
 
+	const dialog = document.createElement("dialog");
+	dialog.innerHTML = `<div class="presets"><ul class="builtIn"></ul><ul class="custom"></ul><p class="none"></p></div><form><input class="link"><button type="submit"></button></form><button class="add"></button><p class="message"></p>`;
+	const stored = { text: JSON.stringify([{ name: "Mine", url: base }, { name: "Other", url: "https://example.com/other/index.json" }]), getItem: () => stored.text, setItem: (key, text) => { stored.text = text; } };
+	const presetWindow = new PresetWindow(dialog, stored, "presets", () => {});
+	await presetWindow.ready;
+	presetWindow.builtIn = [{ name: "Theirs", url: "https://example.com/theirs/index.json" }];
+	presetWindow.update();
+	const getNames = (list) => [...dialog.querySelectorAll(`.${list} .name`)].map((name) => name.textContent).join();
+	const before = `${getNames("builtIn")} ${getNames("custom")} ${dialog.querySelectorAll(".builtIn .remove").length}`;
+	dialog.querySelector(".custom .remove").click();
+	const after = `${getNames("builtIn")} ${getNames("custom")} ${JSON.parse(stored.text).map((preset) => preset.name)}`;
+	dialog.querySelector(".custom .remove").click();
+	check("Only custom presets can be removed", before === "Theirs Mine,Other 0" && after === "Theirs Other Other" && stored.text === "[]" && !dialog.querySelector(".none").hidden, `${before} then ${after}`);
+
 	// Pretends to be a site, to try things which are hard to host
 	const realFetch = window.fetch;
 	const respond = (body, headers = {}) => { window.fetch = async () => ({ ok: true, url: base, headers: new Headers(headers), body: body }); };
@@ -1713,7 +1866,7 @@ function createFileStudio() {
 	};
 	const [first, second] = [createSessionTab("first", 10), createSessionTab("second", 11)];
 	const project = new Project(first.session);
-	const studio = { library, project, view: { queueDraw() {} }, update() {}, setStatus() {}, ask: async () => "delete", engine: {} };
+	const studio = { library, project, view: { queueDraw() {} }, update() {}, setStatus() {}, ask: async () => "delete", engine: {}, mixing: { followUndo: (undo) => undo() } };
 	const tabs = studio.tabs = Object.assign(Object.create(Tabs.prototype), {
 		studio, project, sessions: [first, second], open: [first, second], fileTabs: [], current: first, lastSession: first, nothing: {}, forget() {}, finishEditing() {}, getFileTabs: () => [],
 		show(tab) {
@@ -2179,6 +2332,8 @@ checkBoundaries();
 checkSlipping();
 checkGrid();
 checkTempo();
+checkFirstClip();
+checkScrollingPast();
 checkTapping();
 checkZoom();
 checkRipples();
@@ -2202,8 +2357,10 @@ await checkFolders();
 await checkRecent();
 await checkSaving();
 await checkTranscripts();
+await checkFacePoser();
 await checkPresets();
 await checkExporting();
+await checkMixing(check);
 document.getElementById("checksSummary").textContent = `${results.filter((result) => result.passed).length} of ${results.length} checks passed`;
 document.getElementById("checks").append(...results.map(function(result) {
 	const item = document.createElement("li");

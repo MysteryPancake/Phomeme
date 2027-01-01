@@ -225,7 +225,10 @@ export class Tabs {
 		group.duration = duration;
 		clip.duration = duration;
 		Object.assign(tab.view, { showsAll: true, lastWidth: null, lastLength: 0 });
-		if (tab === this.current) this.view.showAll();
+		if (tab === this.current) {
+			this.view.lastLength = 0;
+			this.view.showAll();
+		}
 	}
 
 	// For the tabs of recordings, when there's nothing left to show in them

@@ -577,6 +577,101 @@ header {
 	white-space: nowrap;
 }
 
+/* Sentences */
+#sentenceText, #sentenceSay {
+	background-color: var(--sunken);
+	border: 0;
+	border-radius: 3px;
+	color: inherit;
+	font: inherit;
+	height: 28px;
+	padding: 0 8px;
+	width: 100%;
+}
+
+#sentenceSay {
+	min-width: 0;
+}
+
+#sentencePanel input.changed {
+	color: var(--accent);
+}
+
+#sentenceWindow .window {
+	width: min(560px, 92vw);
+}
+
+#sentenceWindow .windowBody {
+	display: grid;
+	gap: 12px;
+}
+
+#sentenceText {
+	font-size: 16px;
+	height: 40px;
+}
+
+#sentenceUse {
+	align-items: center;
+	display: flex;
+	gap: 10px;
+}
+
+#sentenceUse select {
+	flex: 1;
+	min-width: 0;
+}
+
+.alternatives button {
+	background: none;
+	border-radius: 0;
+	height: 28px;
+	justify-content: space-between;
+	padding: 0 8px;
+	width: 100%;
+}
+
+.alternatives button + button {
+	border-top: 1px solid var(--separator);
+}
+
+.alternatives button:hover, .alternatives button[aria-selected="true"] {
+	background-color: var(--raised);
+}
+
+/* Only if it takes long enough to notice */
+.alternatives[aria-busy] {
+	opacity: 0.5;
+	transition: opacity 0.1s 0.25s;
+}
+
+#sentencePanel .alternatives {
+	margin: 4px -8px 0;
+	min-width: 0;
+}
+
+#sentencePanel .message:empty {
+	display: none;
+}
+
+.alternative {
+	color: var(--dim);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.alternative b {
+	color: var(--text);
+}
+
+.alternatives .length {
+	color: var(--dim);
+	flex: none;
+	font-variant-numeric: tabular-nums;
+	margin-left: 12px;
+}
+
 /* Menus */
 .menu {
 	background-color: var(--raised);
@@ -584,11 +679,17 @@ header {
 	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 	display: flex;
 	flex-direction: column;
+	max-height: 100vh;
 	min-width: 180px;
 	outline: none;
+	overflow-y: auto;
 	padding: 4px;
 	position: fixed;
 	z-index: 20;
+}
+
+.menu > * {
+	flex-shrink: 0;
 }
 
 .menu button {
@@ -635,6 +736,7 @@ header {
 
 .menu .shortcut {
 	color: var(--dim);
+	flex: none;
 	padding-left: 24px;
 }
 
@@ -1166,14 +1268,47 @@ dialog::backdrop {
 }
 
 /* Adding presets */
+/* Only the list scrolls, so the link stays below it */
+#addPreset .windowBody {
+	display: flex;
+	flex-direction: column;
+	height: calc(40vh + 44px);
+	overflow: hidden;
+	padding: 0;
+}
+
+/* It gets the focus so the keyboard can scroll it */
 #addPreset .presets {
-	height: 40vh;
-	list-style: none;
-	margin: -14px -18px;
+	flex: 1;
+	min-height: 0;
+	outline: none;
 	overflow-y: auto;
 	padding: 6px 0;
 	scrollbar-color: var(--hover) transparent;
 	scrollbar-width: thin;
+}
+
+#addPreset ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+#addPreset h3 {
+	margin: 0;
+	padding: 6px 18px 4px;
+}
+
+#addPreset ul + h3 {
+	border-top: 1px solid var(--separator);
+	margin-top: 8px;
+	padding-top: 12px;
+}
+
+#addPreset .none {
+	color: #87939d;
+	margin: 0;
+	padding: 4px 18px;
 }
 
 #addPreset .preset {
@@ -1181,6 +1316,14 @@ dialog::backdrop {
 	display: flex;
 	font-weight: 600;
 	padding-left: 8px;
+	position: relative;
+}
+
+/* Over the space at the end of the row, which every row has so their details line up */
+#addPreset .remove {
+	height: 28px;
+	position: absolute;
+	right: 8px;
 }
 
 #addPreset .arrow {
@@ -1216,7 +1359,7 @@ dialog::backdrop {
 	flex: 1;
 	gap: 8px;
 	height: 28px;
-	padding: 0 18px 0 4px;
+	padding: 0 42px 0 4px;
 }
 
 #addPreset .recording {
@@ -1255,7 +1398,7 @@ dialog::backdrop {
 #addPreset form {
 	display: flex;
 	gap: 8px;
-	padding: 12px 18px 0;
+	padding: 8px 18px 10px;
 }
 
 #addPreset form button,

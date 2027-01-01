@@ -1,0 +1,512 @@
+// Making and changing sentences, which are any clips with a transcript. The edits are in Sentences.js, and this gives them the recordings in
+// the Files panel. SentenceWindow.js and SentencePanel.js are what the user sees
+
+import { Corpus, PAUSE } from "../mixing/Corpus.js";
+import { Dictionary } from "../mixing/Dictionary.js";
+import { Symbols } from "../mixing/Symbols.js";
+import { addTrack, clipEnd, findById, removeExtension, toRecordingTime } from "./Clips.js";
+import { getTranscriptKey } from "./Library.js";
+import { addSentence, applyAlternative, canResetWords, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setSentenceText } from "./Sentences.js";
+import { getTiersEnd } from "./Transcripts.js";
+import { SentencePanel } from "./SentencePanel.js";
+import { SentenceWindow } from "./SentenceWindow.js";
+
+const DATA = new URL("../../data/mixing/", import.meta.url);
+const PREVIEW_FADE = 0.004; // Seconds, so listening to part of a recording doesn't click
+const LIMIT = 20; // How many alternatives to list
+const LONGEST_SLICE = 10; // Milliseconds of searching before the page can do something else
+const LONGEST_SEARCH = 1000; // Milliseconds of searching before a few alternatives are enough
+const LONGEST_PREVIEW = 12; // Words. Longer sentences only play what was changed
+const PREVIEW_WORDS = 3; // How many to play on each side of it
+
+async function load(name) {
+	const response = await fetch(new URL(name, DATA));
+	if (!response.ok) throw new Error(`${name} couldn't be loaded`);
+	return response;
+}
+
+export class Mixing {
+	constructor(studio) {
+		this.studio = studio;
+		const { project, library, view, engine } = studio;
+		Object.assign(this, { project, library, view, engine });
+		this.data = null; // { dictionary, symbols } once they're loaded
+		this.readings = new WeakMap(); // Corpora with one recording each, by its tiers
+		this.selected = null; // The last answer from getSelected, as it's asked for often
+		this.corpora = new Map(); // The last few sets of recordings, as indexing them takes a moment
+		this.preview = null;
+		this.held = null; // What stays selected while its clips are being replaced, as { id, spoken, places }
+		this.window = new SentenceWindow(this);
+		this.panel = new SentencePanel(this);
+	}
+
+	// The dictionary is a few megabytes, so it's only loaded once it's needed. Returns whether it could be. It's quiet if nobody's waiting
+	async prepare(isQuiet = false) {
+		if (this.data) return true;
+		if (!this.loading) {
+			if (!isQuiet) this.studio.setStatus("Loading the dictionary...");
+			this.loading = Promise.all([load("cmudict.dict").then((response) => response.text()), load("symbols.json").then((response) => response.json())]);
+		}
+		try {
+			const [text, tables] = await this.loading;
+			if (!this.data) {
+				this.data = { dictionary: new Dictionary(text), symbols: new Symbols(tables) };
+				if (!isQuiet) this.studio.setStatus("Ready");
+				this.panel.update();
+			}
+			return true;
+		} catch (error) {
+			this.loading = null; // So it can be tried again
+			if (!isQuiet) this.studio.setStatus(`Sentences can't be made: ${error.message}`, true);
+			return false;
+		}
+	}
+
+	/* The recordings */
+
+	// Everything which has both a transcript and audio, as { audio, transcript }. Audio can be used before it's decoded, but not before
+	// it's downloaded
+	getRecordings(sources = null) {
+		return this.library.groups.map(({ files }) => ({ audio: this.library.get(files.audio), transcript: this.library.get(files.transcript) }))
+			.filter(({ audio, transcript }) => audio && transcript && audio.isListed && transcript.isListed && transcript.tiers.length > 0 && (audio.status === "ready" || audio.buffer) && (sources === null || sources.includes(getTranscriptKey(transcript))));
+	}
+
+	// The transcripts of some files, or of whatever they're grouped with. They need audio too. Ones which are still downloading count
+	getTranscriptKeys(files) {
+		const transcripts = files.map((file) => this.library.getGroupFiles(file.id)).filter((kinds) => kinds.audio).map((kinds) => this.library.get(kinds.transcript)).filter((file) => file && file.isListed);
+		return [...new Set(transcripts.map((file) => getTranscriptKey(file)))];
+	}
+
+	// What can be chosen as a source, as { name, keys }. Each pack is one, and so is each group outside of them, in the same order as Files
+	getPacks() {
+		const groups = this.library.getRecordings().filter(({ group }) => group);
+		const { folders } = this.library;
+		const create = ({ name, order }, recordings) => ({ name: name, order: order, keys: this.getTranscriptKeys(recordings.map(({ files }) => files[0])) });
+		return [
+			...folders.map((folder) => create(folder, groups.filter(({ files }) => files[0].folder === folder.id))),
+			...groups.filter(({ files }) => !files[0].folder).map((recording) => create({ name: recording.group.name, order: recording.files[0].order }, [recording]))
+		].filter(({ keys }) => keys.length > 0).sort((a, b) => a.order - b.order);
+	}
+
+	// What a sentence can use, as { name, keys }, and the position of the best guess. Whatever was selected last comes first. For an existing
+	// sentence, it's what it uses now
+	getSourceChoices(current) {
+		const packs = this.getPacks();
+		const choices = [{ name: "All recordings", keys: null }, ...packs];
+		const isSame = (a, b) => a.length === b.length && a.every((key) => b.includes(key));
+		const files = this.getTranscriptKeys(this.studio.files.getSelected());
+		if (files.length > 0 && !packs.some(({ keys }) => isSame(keys, files))) choices.push({ name: `Selected in Files (${files.length})`, keys: files });
+		if (current !== undefined) {
+			let index = choices.findIndex(({ keys }) => current === null || keys === null ? current === keys : isSame(keys, current));
+			if (index < 0) {
+				const names = this.library.groups.map(({ files }) => this.library.get(files.transcript)).filter((file) => file && current.includes(getTranscriptKey(file))).map((file) => removeExtension(this.library.getLead(file.id).name));
+				index = choices.push({ name: names.length === 1 ? names[0] : `Now used (${current.length})`, keys: current }) - 1;
+			}
+			return { choices: choices, index: index };
+		}
+		// Each selected clip counts for the pack it's from
+		const { groups } = this.project.state;
+		const clips = this.studio.selected.map((clip) => this.library.get(findById(groups, clip.group).files.transcript)).filter(Boolean);
+		const counts = packs.map(({ keys }) => clips.filter((file) => keys.includes(getTranscriptKey(file))).length);
+		const most = Math.max(0, ...counts);
+		const fromClips = most > 0 ? 1 + counts.indexOf(most) : 0;
+		const fromFiles = files.length > 0 ? choices.findIndex(({ keys }) => keys !== null && isSame(keys, files)) : 0;
+		return { choices: choices, index: this.studio.area === "files" ? fromFiles || fromClips : fromClips || fromFiles };
+	}
+
+	// What the edits in Sentences.js need to choose from some sources, which are keys of transcripts or null for everything
+	getVoices(sources) {
+		const recordings = this.getRecordings(sources);
+		const key = JSON.stringify(sources);
+		let saved = this.corpora.get(key);
+		if (!saved || saved.tiers.length !== recordings.length || recordings.some(({ transcript }, i) => saved.tiers[i] !== transcript.tiers || saved.ids[i] !== transcript.id)) {
+			saved = {
+				tiers: recordings.map(({ transcript }) => transcript.tiers), ids: recordings.map(({ transcript }) => transcript.id),
+				corpus: new Corpus(recordings.map(({ transcript }) => ({ id: transcript.id, tiers: transcript.tiers })), this.data.symbols)
+			};
+		}
+		this.corpora.delete(key);
+		this.corpora.set(key, saved);
+		if (this.corpora.size > 3) this.corpora.delete(this.corpora.keys().next().value);
+		return { corpus: saved.corpus, dictionary: this.data.dictionary, getSource: (id) => this.getSource(id) };
+	}
+
+	// For joinClips: the transcript of a group, or null if it can't be used
+	read(groupId) {
+		const { files } = findById(this.project.state.groups, groupId) || { files: {} };
+		const file = files.audio && files.transcript && this.library.get(files.transcript);
+		if (!this.data || !file || !file.tiers || file.tiers.length === 0) return null;
+		let corpus = this.readings.get(file.tiers);
+		if (!corpus || !corpus.recordings.has(file.id)) {
+			corpus = new Corpus([{ id: file.id, tiers: file.tiers }], this.data.symbols);
+			this.readings.set(file.tiers, corpus);
+		}
+		return { recording: corpus.recordings.get(file.id), key: getTranscriptKey(file), symbols: this.data.symbols };
+	}
+
+	join(state, ids) {
+		return joinClips(state, ids, (groupId) => this.read(groupId));
+	}
+
+	// The length isn't known until the audio is decoded, but it has to reach the end of the transcript
+	getSource(transcriptId) {
+		const file = this.library.get(transcriptId);
+		const source = this.library.getSource(file);
+		return { ...source, duration: source.duration ?? getTiersEnd(file.tiers) };
+	}
+
+	// Decodes what the sentences on screen use, which can't be heard until then
+	async loadUsed() {
+		const { groups, clips } = this.project.state;
+		const used = new Set(clips.filter((clip) => clip.sentence).map((clip) => findById(groups, clip.group).files.audio));
+		for (const id of used) {
+			const file = this.library.get(id);
+			if (file && !file.buffer && file.status === "ready") await this.studio.files.prepare(file);
+		}
+	}
+
+	/* Editing */
+
+	// Tries an edit from Sentences.js, which returns whether there's anything left to hear. If not, nothing changes
+	try(edit) {
+		this.project.begin();
+		const isPossible = this.step(edit);
+		if (isPossible) this.project.commit();
+		else this.project.cancel();
+		return isPossible;
+	}
+
+	// The same for each movement of a drag, between begin and commit
+	step(edit) {
+		let isPossible = false;
+		this.project.update((state) => {
+			const before = structuredClone(state);
+			isPossible = Boolean(edit(state));
+			if (!isPossible) Object.assign(state, before);
+		});
+		return isPossible;
+	}
+
+	// Edits what getSelected gave, and says what happened. The edit gets the state, the sentence's ID and what it can choose from. Without
+	// sources, that's whatever the sentence uses
+	async change({ sentence, ids }, edit, sources = sentence.sources) {
+		const tab = this.studio.tabs.current;
+		if (!(await this.prepare()) || tab !== this.studio.tabs.current) return false;
+		if (![...ids].every((id) => findById(this.project.state.clips, id))) return false;
+		const isPossible = this.try((state) => this.join(state, ids) && edit(state, sentence.id, this.getVoices(sources)));
+		if (isPossible) this.describe(sentence.id);
+		else this.studio.setStatus(this.explain(sources), true);
+		this.loadUsed(); // This can take a while, and nothing has to wait for it
+		return isPossible;
+	}
+
+	// Why nothing could be used
+	explain(sources) {
+		if (this.getRecordings(sources).length > 0) return "Nothing in the recordings can say that";
+		if (sources === null) return "There are no recordings with transcripts ready to use. Import some, or add a preset";
+		return "Those recordings aren't ready. They could be missing or still downloading";
+	}
+
+	describe(id) {
+		const { words } = findById(this.project.state.sentences, id);
+		const list = (words) => [...new Set(words.map((word) => word.key))].join(", ");
+		const unknown = words.filter((word) => word.key && word.parts.length === 0);
+		const missing = words.filter((word) => word.parts.length > 0 && getWordStatus(word) === "missing");
+		const messages = [];
+		if (unknown.length > 0) messages.push(`Not in the dictionary: ${list(unknown)}. Type phonemes instead, such as JH EH F`);
+		if (missing.length > 0) messages.push(`Couldn't say all of: ${list(missing)}`);
+		this.studio.setStatus(messages.join(". ") || "Ready", messages.length > 0);
+	}
+
+	// Puts a new sentence at the playhead and selects it. The options are for addSentence
+	add(text, options) {
+		const row = this.studio.activeRow;
+		const isFirst = this.project.state.clips.length === 0 && this.view.showsAll;
+		let id = null;
+		const isPossible = this.try((state) => {
+			while (state.tracks.length <= row) addTrack(state);
+			const sentence = addSentence(state, text, state.tracks[row].id, this.view.playhead, this.getVoices(options.sources), options);
+			id = sentence && sentence.id;
+			return sentence;
+		});
+		if (!isPossible) {
+			this.studio.setStatus(this.explain(options.sources), true);
+			return;
+		}
+		this.studio.activateRow(row);
+		this.select(id);
+		if (isFirst) this.view.keepShowingAll();
+		this.describe(id);
+		this.loadUsed();
+	}
+
+	// Only the selected words are replaced. Sources are undefined to keep the same ones. The same part of it stays selected
+	async changeText(selected, text, sources) {
+		const { sentence, words } = selected;
+		if (await this.change(selected, (state, id, voices) => setSentenceText(state, id, text, voices, { indexes: words, sources: sources }), sources)) {
+			if (words) {
+				// What's outside of them is the same as before
+				const after = findById(this.project.state.sentences, sentence.id);
+				const before = sentence.words.slice(0, Math.min(...words)).filter(isSpoken).length;
+				const behind = sentence.words.slice(Math.max(...words) + 1).filter(isSpoken).length;
+				const spoken = [...after.words.keys()].filter((i) => isSpoken(after.words[i]));
+				this.hold({ sentence: after, words: new Set(spoken.slice(before, spoken.length - behind)) });
+				this.release();
+			} else {
+				this.select(sentence.id);
+			}
+		}
+	}
+
+	// Opens the window with the text of what's selected, or of some clips
+	editText(selected) {
+		this.window.show(selected);
+	}
+
+	// If there are only pieces of words, the time in its recording is shown instead
+	async editClip(clip, time) {
+		if (!(await this.prepare())) return;
+		const ids = new Set(clip.sentence ? getSentenceClips(this.project.state, clip.sentence).map(({ id }) => id) : [clip.id]);
+		const target = this.getTarget(ids, null);
+		if (target) this.editText(target);
+		else this.studio.tabs.openClip(clip, time);
+	}
+
+	// If a clip has anything to say
+	canSay(clip) {
+		const { files } = findById(this.project.state.groups, clip.group);
+		return Boolean(clip.sentence || (!clip.kind && !clip.reversed && files.audio && files.transcript));
+	}
+
+	select(id) {
+		this.studio.clearRange();
+		this.studio.select(new Set(this.project.state.clips.filter((clip) => clip.sentence === id).map((clip) => clip.id)));
+	}
+
+	separate(id) {
+		this.project.change((state) => separateClips(state, id));
+	}
+
+	canReset({ state, sentence, words }) {
+		return canResetWords(state, sentence, words || new Set(sentence.words.keys()));
+	}
+
+	reset(selected) {
+		const words = selected.words || new Set(selected.sentence.words.keys());
+		this.changeSelected(selected, (state, id, old, voices) => resetWords(state, id, words, voices));
+	}
+
+	/* What's selected */
+
+	// What's selected on the timeline, as { state, sentence, words, selection, ids }. The words are null if all of it is, or a Set of positions.
+	// The selection is which parts of them, see getSelection. A range can select part of a clip. Clips which were never changed have no
+	// sentence in the project, so this is from a copy of the state which does. The IDs are of the clips, to do the same in the project
+	getSelected() {
+		const { state } = this.project;
+		if (this.held) {
+			const sentence = findById(state.sentences, this.held.id);
+			if (!sentence) return null;
+			const words = this.getHeldWords(sentence);
+			const ids = new Set(getSentenceClips(state, sentence.id).map(({ id }) => id));
+			const selection = new Map([...getSelection(state, sentence, null, ids)].filter(([i]) => !words || words.has(i)));
+			return { state: state, sentence: sentence, words: words, selection: selection, ids: ids };
+		}
+		const range = this.view.isRangeActive ? this.view.range : null;
+		const ids = new Set(this.studio.selected.map(({ id }) => id));
+		const key = JSON.stringify([range, [...ids], Boolean(this.data)]);
+		if (!this.selected || this.selected.from !== state || this.selected.key !== key) this.selected = { from: state, key: key, target: this.getTarget(ids, range) };
+		return this.selected.target;
+	}
+
+	getTarget(ids, range) {
+		const state = { ...this.project.state };
+		state.clips = state.clips.map((clip) => ({ ...clip }));
+		const sentence = this.join(state, ids);
+		if (!sentence) return null;
+		const selection = getSelection(state, sentence, range, ids);
+		if (selection.size === 0) return null;
+		// Words with no sound can't be selected, so they don't count
+		const spans = getPartSpans(state, sentence);
+		const isWhole = sentence.words.every((word, i) => !isSpoken(word) || selection.has(i) || !word.parts.some((part) => spans.has(part.id)));
+		return { state: state, sentence: sentence, words: isWhole ? null : new Set(selection.keys()), selection: selection, ids: ids };
+	}
+
+	// Edits can replace the selected clips. Between these, the same words stay selected. Edits can also remove the sounds between words,
+	// so this remembers which of the spoken words they are
+	hold({ sentence, words }, places = null) {
+		const spoken = sentence.words.map((word, i) => ({ word, i })).filter(({ word }) => isSpoken(word));
+		this.held = { id: sentence.id, spoken: words && new Set([...spoken.keys()].filter((i) => words.has(spoken[i].i))), places: places };
+	}
+
+	// The positions of the held words now, or null for all of them
+	getHeldWords(sentence) {
+		if (!this.held.spoken) return null;
+		const spoken = [...sentence.words.keys()].filter((i) => isSpoken(sentence.words[i]));
+		return new Set(spoken.filter((word, i) => this.held.spoken.has(i)));
+	}
+
+	release() {
+		this.showHeld();
+		this.held = null;
+		this.panel.update();
+	}
+
+	// Selects the time the held words take up now. The places are for only some parts of a word, as a Set
+	showHeld() {
+		const { id, places } = this.held;
+		const { state } = this.project;
+		const sentence = findById(state.sentences, id);
+		if (!sentence || !state.clips.some((clip) => clip.sentence === id)) return;
+		const words = this.getHeldWords(sentence);
+		if (!words && !places) {
+			this.studio.select(new Set(state.clips.filter((clip) => clip.sentence === id).map((clip) => clip.id)));
+			return;
+		}
+		const all = getPartSpans(state, sentence);
+		const chosen = sentence.words.filter((word, i) => !words || words.has(i)).flatMap((word) => word.parts.filter((part, i) => !places || places.has(i)));
+		const spans = chosen.map((part) => all.get(part.id)).filter(Boolean);
+		if (spans.length === 0) return;
+		const rows = spans.map((span) => state.tracks.findIndex((track) => track.id === span.track));
+		this.studio.selectRange({ top: Math.min(...rows), bottom: Math.max(...rows), start: Math.max(0, Math.min(...spans.map((span) => span.start))), end: Math.max(...spans.map((span) => span.end)) });
+	}
+
+	// Edits some words, which getSelected gave, and keeps them selected. The edit gets the state, the sentence's ID, the words and the voices
+	async changeSelected(selected, edit, places = null) {
+		this.hold(selected, places);
+		try {
+			return await this.change(selected, (state, id, voices) => edit(state, id, selected.words, voices));
+		} finally {
+			this.release();
+		}
+	}
+
+	// Undo can bring back different clips too
+	followUndo(undo) {
+		const selected = this.getSelected();
+		const ids = [...this.view.selection];
+		const before = new Set(this.project.state.clips.map(({ id }) => id));
+		undo();
+		const { clips, sentences } = this.project.state;
+		if (!selected || !ids.some((id) => !findById(clips, id))) return;
+		if (!findById(sentences, selected.sentence.id)) {
+			// This was the first change to an imported clip, which is back to how it was
+			if (!selected.words) this.studio.select(new Set(clips.filter(({ id }) => !before.has(id)).map(({ id }) => id)));
+			return;
+		}
+		this.hold(selected);
+		this.release();
+	}
+
+	/* Alternatives */
+
+	getTextAlternatives(text, sources, limit) {
+		return getTextAlternatives(text, this.getVoices(sources), limit);
+	}
+
+	// What a sentence would sound like with different text, as runs to play. This is done to a copy, so nothing changes. Only the part which
+	// was changed is played if it's long, with a few words around it
+	previewText({ ids, sentence, words }, text, sources) {
+		const state = structuredClone(this.project.state);
+		const { id } = this.join(state, ids);
+		const changed = setSentenceText(state, id, text, this.getVoices(sources === undefined ? sentence.sources : sources), { indexes: words, sources: sources });
+		if (!changed) return [];
+		const after = findById(state.sentences, id);
+		const spoken = after.words.filter(isSpoken);
+		const [first, last] = [changed.first, changed.last].map((i) => spoken.indexOf(after.words[i]));
+		const near = spoken.length > LONGEST_PREVIEW ? spoken.slice(Math.max(0, first - PREVIEW_WORDS), last + 1 + PREVIEW_WORDS) : spoken;
+		const all = getPartSpans(state, after);
+		const spans = near.flatMap((word) => word.parts.map((part) => all.get(part.id))).filter(Boolean);
+		const [start, end] = [Math.min(...spans.map((span) => span.start)), Math.max(...spans.map((span) => span.end))];
+		return getSentenceClips(state, id).filter((clip) => clip.start < end && clipEnd(clip) > start).map((clip) => {
+			const times = [Math.max(clip.start, start), Math.min(clipEnd(clip), end)].map((time) => toRecordingTime(clip, time)).sort((a, b) => a - b);
+			return [{ recording: { id: findById(state.groups, clip.group).files.transcript }, start: times[0], end: times[1] }];
+		});
+	}
+
+	// For everything that's selected, together. Null if "isOld" says they aren't needed any more
+	async findAlternatives({ state, sentence, selection }, isOld) {
+		let spent = 0;
+		const steps = getAlternatives(state, sentence, selection, this.getVoices(sentence.sources), LIMIT, () => spent > LONGEST_SEARCH);
+		while (!isOld()) {
+			const start = performance.now();
+			while (performance.now() - start < LONGEST_SLICE) {
+				const { done, value } = steps.next();
+				if (done) return value;
+			}
+			spent += performance.now() - start;
+			await new Promise((resolve) => setTimeout(resolve));
+		}
+		return null;
+	}
+
+	useAlternative(selected, option) {
+		this.stopListening();
+		// Only some phonemes of a word can be selected, and the rest stay as they were
+		const [index] = option.selection.keys();
+		const pieces = option.chosen[index];
+		const isPartial = option.selection.size === 1 && pieces.some((piece) => piece.isHeld);
+		const places = isPartial ? new Set([...pieces.keys()].filter((i) => !pieces[i].isHeld)) : null;
+		const words = isPartial ? new Set([index]) : selected.words;
+		return this.changeSelected({ ...selected, words: words }, (state, id, old, voices) => applyAlternative(state, id, option, voices), places);
+	}
+
+	// What to show for an alternative: { before, pieces, after, names, length }. If it's all from one place, it's shown with the words around
+	// it there. Otherwise phonemes have the word they're from
+	describeOption({ runs }) {
+		const names = [...new Set(runs.map(([{ recording }]) => removeExtension(this.library.getLead(recording.id).name)))];
+		const seconds = runs.flat().reduce((total, { start, end }) => total + end - start, 0);
+		const described = runs.map((run) => {
+			const [first, last] = [run[0], run[run.length - 1]];
+			const { word, sequence } = first.recording;
+			const inside = word.filter((other) => other.last >= first.first && other.first <= last.last);
+			const isWhole = run.every((unit) => unit.type === "word");
+			const text = (inside.length > 0 ? inside : run).map(({ label }) => label).join(" ");
+			const getBeside = (other, place) => inside.length > 0 && sequence[place] !== PAUSE && other ? other.label : "";
+			return {
+				text: text, piece: isWhole ? text : `${run.map(({ key }) => key).join(" ")} (${text})`,
+				before: getBeside(word[word.indexOf(inside[0]) - 1], inside.length > 0 ? inside[0].first - 1 : 0),
+				after: getBeside(word[word.indexOf(inside[inside.length - 1]) + 1], inside.length > 0 ? inside[inside.length - 1].last + 1 : 0)
+			};
+		});
+		const isOne = described.length === 1;
+		return {
+			before: isOne ? described[0].before : "", pieces: isOne ? [described[0].text] : described.map(({ piece }) => piece), after: isOne ? described[0].after : "",
+			names: names, length: seconds < 1 ? `${Math.round(seconds * 1000)} ms` : `${seconds.toFixed(2)} s`
+		};
+	}
+
+	// Plays an alternative by itself, before it's used
+	async listen(runs) {
+		this.stopListening();
+		const request = { sources: [] };
+		this.preview = request;
+		const files = runs.map(([{ recording }]) => this.library.get(this.library.getGroupFiles(recording.id).audio));
+		for (const file of files) {
+			if (!file || (!file.buffer && !(await this.studio.files.prepare(file))) || !file.buffer || this.preview !== request) return;
+		}
+		const { context } = this.studio;
+		context.resume();
+		let now = context.currentTime + 0.01;
+		runs.forEach((run, i) => {
+			const start = run[0].start;
+			const length = run[run.length - 1].end - start;
+			const fade = Math.min(PREVIEW_FADE, length / 4);
+			const source = context.createBufferSource();
+			const gain = context.createGain();
+			source.buffer = files[i].buffer;
+			source.connect(gain).connect(this.engine.output);
+			gain.gain.setValueAtTime(0, now);
+			gain.gain.linearRampToValueAtTime(1, now + fade);
+			gain.gain.setValueAtTime(1, now + length - fade);
+			gain.gain.linearRampToValueAtTime(0, now + length);
+			source.start(now, start, length);
+			request.sources.push(source);
+			now += length;
+		});
+	}
+
+	stopListening() {
+		if (this.preview) this.preview.sources.forEach((source) => source.stop());
+		this.preview = null;
+	}
+}

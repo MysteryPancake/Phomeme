@@ -29,12 +29,13 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 - Panels which can be moved, stacked as tabs, resized and closed. The browser remembers the layout
 - Undo for everything which changes the project, and for importing, grouping, renaming, reordering and deleting files and sessions
 - Saving and opening sessions as `.phomeme` files, and locating audio which is missing
-- Importing Gentle and TextGrid transcripts, and showing their labels on clips
+- Importing Gentle, TextGrid and FacePoser transcripts, including those inside WAVs from Source engine games, and showing their labels on clips
 - Double clicking a word or phoneme to select its time, and dragging words, phonemes or any selected time out of their clip with Shift
 - Sliding words and phonemes, or several at once, and dragging timing boundaries in single view
 - Opening a recording by itself in a tab, to fix when its words and phonemes start and end, and resetting them
 - Grouping files into recordings and linking timeline clips across tracks
 - Downloading preset voices, including ones people host themselves
+- Making sentences out of the recordings in Files, and changing them at any time, see "Sentences"
 - Several sessions open at once, in tabs inside the timeline. They share one list of files, and clips can be copied between them
 
 `todo.md` lists what isn't built yet. Until there are crossfades, overlapping clips play on top of each other.
@@ -48,6 +49,11 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Recording.js` | Recording onto the timeline |
 | `ClipEditing.js` | Decides what each editing command is done to. Timeline edits are in `Clips.js` |
 | `ClipPanel.js` | The Clip panel |
+| `Mixing.js` | Gives sentences the recordings in Files to choose from, and decides what's done to which sentence |
+| `SentenceWindow.js` | The window for typing a sentence, which Tab opens |
+| `AlternativeList.js` | The list of ways to say something, which that window and the Sentence panel both have |
+| `SentencePanel.js` | The Sentence panel, which has settings with the alternatives below them |
+| `Sentences.js` | Every edit to a sentence, like `Clips.js` is for clips |
 | `GridOptions.js` | The tempo, the time signature, their menus and the snapping options |
 | `TempoTapper.js` | The panel for tapping a tempo |
 | `TrackList.js` | How wide the track list is, and hiding it |
@@ -96,6 +102,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `PresetWindow.js` | The window for choosing presets, and adding them by link |
 | `Downloads.js` | Downloads the files of presets, a few at a time |
 | `Transcripts.js` | Reads transcripts, and matches them to recordings |
+| `WavReader.js` | Reads the chunks in a WAV, and decodes Microsoft ADPCM |
 | `ExportWindow.js` | The window for exporting a preset |
 | `PresetExport.js` | Writes recordings and their index to a folder |
 | `VideoPanel.js` | Chooses the picture at the playhead and keeps the muted video in sync |
@@ -106,7 +113,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `NumberEditing.js` | Text boxes for numbers, which can be dragged and scrolled |
 | `Controls.js`, `Page.js`, `Time.js` | Small shared helpers. The first decides how much Ctrl slows dragging |
 
-`Clips.js`, `Recordings.js`, `Boundaries.js`, `Labels.js`, `Project.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js`, `Transcripts.js`, `FileRows.js`, `FileColumns.js` and `Time.js` never touch the page, so they can be tested alone.
+`Clips.js`, `Sentences.js`, `Recordings.js`, `Boundaries.js`, `Labels.js`, `Project.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js`, `Transcripts.js`, `FileRows.js`, `FileColumns.js` and `Time.js` never touch the page, so they can be tested alone.
 
 ### How they fit together
 `Studio.js` makes one of each part, such as `studio.files` and `studio.fileGroups`. Each part gets the `Studio`, keeps its own state, and reaches the others through it, for example `this.studio.fileGroups.apply()`. `project`, `library`, `view`, `engine` and `input` are used everywhere, so parts keep their own reference to those.
@@ -122,7 +129,8 @@ When adding something, put it in the part which owns the state it changes. `Stud
         nextId, bpm, beats, beatUnit,
         groups: [{ id, name, files: { audio, transcript, video }, duration }],
         tracks: [{ id, name, color, volume, pan, muted, solo, height }],
-        clips: [{ id, group, track, start, offset, duration, volume, pan, reversed, kind, link }]
+        clips: [{ id, group, track, start, offset, duration, volume, pan, reversed, kind, link, sentence, parts }],
+        sentences: [{ id, text, sources, settings, nextPart, words }]
     }
 
 - Times are in seconds, volumes in decibels (`SILENT` or lower is off, and `LOUDEST` is the highest), and `pan` is from -100 (left) to 100 (right). `offset` is where the clip begins in its recording. A clip's `start` can be negative
@@ -132,6 +140,7 @@ When adding something, put it in the part which owns the state it changes. `Stud
 - `reversed` is left out unless it's true. A reversed clip plays the same part of its recording backwards, so `offset` is still the earliest time it uses, which is heard at the clip's end. Use `toRecordingTime` and `fromRecordingTime` in `Clips.js` to convert times instead of adding `offset`
 - `height` is in pixels, and is left out until a track is resized by dragging its bottom edge. Rows can all be different, so use `getHeight`, `rowToY` and `yToRow` in `Clips.js` instead of multiplying. Short tracks hide their meter, then their volume and panning, and clips on them hide their labels
 - `color` is an index into `TRACK_COLORS`. The order of `tracks` is the order on screen
+- `sentence` and `parts` are only on clips which belong to a sentence, see "Sentences"
 - A group is a recording the session uses. Its `files` are IDs in the library, and it has whichever kinds are grouped. Audio and transcripts aren't part of the state, so undo doesn't copy them
 
 ### Changing it
@@ -301,7 +310,7 @@ Files are looked for in this order:
 A recording isn't in any file at first, so its library item has `isUnsaved`. Saving a session which uses one offers to save the recording too, beside the session. Existing files are never replaced: it's given another name if needed, and the session is saved again to refer to it. Leaving the page with unsaved recordings gives a warning.
 
 ## Presets
-File > Add preset lists the voices in `presets.json`, then those the user added by link, which the browser remembers. Ticking a voice picks all of it, and opening it allows picking particular recordings.
+File > Add preset lists the voices in `presets.json` under "Built-in", then those the user added by link under "Custom", which the browser remembers. The box for adding a link stays below the list while it scrolls, and isn't focused when the window opens, as the author asked. Only custom ones can be removed, with the X on their row or by right clicking. Anything already in the Files panel stays there. Ticking a voice picks all of it, and opening it allows picking particular recordings.
 
 What was picked appears in the Files panel straight away, as a folder with only those recordings in it. Adding more from the same preset puts them in the same folder. The author asked for this instead of a separate panel, and for each row to show what it really contains, such as "Transcript + audio".
 
@@ -341,12 +350,91 @@ A transcript is a list of tiers, like in Praat: `{ name, labels }`, where the la
 - `importedTiers` is the timing and text from before the user changed any, and always has the same number of labels. Sessions only save it if it's different. Right click a word or phoneme in single view and choose Reset to undo every change to its timing and text, everywhere. "Reset transcript" does this for all of them. `resetLabel` also resets the phonemes inside a word, and anything which would overlap
 - Single-view corrections are saved in sessions which use the transcript. Its tab has a dot until one is saved, and leaving the page gives a warning
 - Clips don't stretch to fit corrected timing yet, as there's no stretching. Only their labels move
-- Labels keep the symbols of the aligner which made them, except that Gentle's position endings are removed (`k_B` becomes `k`). Mixing will need `tools/lookup/lookup.json` to compare aligners
+- Labels keep the symbols of the aligner which made them, except that Gentle's position endings are removed (`k_B` becomes `k`). Mixing converts them to shared symbols without changing the transcript
 - Silence is a gap, but WebMAUS also has its own label for it, `<p:>`, which is kept
 - Labels wrap around the waveform, so each word is one box with its sound inside. The first tier is along the top, the last along the bottom, and lines through the waveform join them. The author asked for this instead of separate rows underneath. Tiers between them aren't drawn, such as `KAN`. Text and lines only appear once there's room
 - Point tiers in TextGrids are skipped, as points have no length
 
+### FacePoser
+Source engine games keep a transcript inside each WAV, in a chunk called `VDAT`. `readEmbedded` finds it, and importing the WAV lists it as a separate `.vdat` file, already grouped with the audio. Loose `.vdat` files work too. The format is from `sentence.cpp`, `soundcombiner.cpp` and `phonemeconverter.cpp` in the [Source SDK](https://github.com/ValveSoftware/source-sdk-2013/tree/master/src/public).
+- A word's times often don't match its phonemes, and a phoneme can even end before its word starts. Everything else here finds a word's phonemes by their times, so words get their times from their phonemes
+- Words without phonemes are left out if others have them. FacePoser leaves some behind which aren't said
+- If a transcript with the same name is imported along with the WAV, or the audio already has one, the one inside is ignored
+- A damaged transcript doesn't stop the audio from being imported
+- Many of these WAVs use Microsoft ADPCM, which browsers can't decode. `Library.decode` tries the browser first, then `readAdpcm`. It gave exactly the same samples as the Windows codec for one real file
+- Only importing looks for them. The audio of presets isn't checked, as presets link to their transcripts
+
 Tiers are replaced as a whole and never changed in place. Edits belong in `Labels.js`, and share whatever stayed the same.
+
+## Sentences
+A sentence is what some clips say. The author wants there to be no difference between typed ones and imported ones, so any clip with audio and a transcript is one. It's never final: its text, settings and choices are in the session, so it can be changed after reopening. Opening one never searches again, so it sounds the same until something is changed.
+
+### Choosing recordings
+`scripts/mixing/` has no connection to the editor, and never touches the page.
+
+| File | What it does |
+|---|---|
+| `Symbols.js` | Converts the phonemes of any aligner to shared symbols, which are ARPAbet without stress. It works out which alphabet each tier uses. It also knows which phonemes sound similar |
+| `Dictionary.js` | How words are pronounced |
+| `Corpus.js` | Every word and phoneme in some recordings, and what's beside each of them |
+| `Search.js` | Chooses them |
+
+The data is in `data/mixing/`. `cmudict.dict` is the CMU Pronouncing Dictionary, from https://github.com/cmusphinx/cmudict, with its license beside it. `symbols.json` has the alphabets and similar phonemes, and was written by hand.
+
+`findBest` finds the cheapest way to say the whole sentence, not the best choice for each word separately. Each piece has these costs, which are multiplied by its word's settings:
+- `before` and `after`: how few labels in a row match on that side. There are no special cases for diphones and triphones, every extra match is just worth less than the last
+- `duration`: how far its length is from the usual one for that word or phoneme
+- `cuts`: whether it isn't from straight after the piece before it
+- Using a similar phoneme costs much more than those, and leaving one out costs the most
+
+Settings are percentages, and 100 is normal. Pitch can be another cost once it can be detected. `usesWords` allows whole words, and `usesSimilar` allows similar phonemes even where the right one exists. Similar ones are always allowed where it doesn't. Both are on by default, and the author asked for the second. It rarely changes much, as similar phonemes cost more.
+
+### How they're stored
+- An imported clip has nothing stored until it's changed. `joinClips` reads its words from the transcript, and makes a sentence which sounds exactly the same. `getSelected` does this to a copy of the state to show what's selected, and every edit does it again in the project
+- Anything which isn't a word or phoneme, such as music, pauses and words which are mostly cut off, is a word with no key whose only part is a "sound". It's never searched for, so swapping a word leaves the rest of the recording alone. `isSpoken` leaves them out
+- `joinClips` also makes one sentence out of selected clips which touch on the same track, and updates sentences whose clips were moved, trimmed, split or deleted by hand. That's why the text of a sentence changes after trimming it
+- `words` are `{ text, key, pause, say, settings, parts }`. `settings` only has those which are different from the sentence's. `say` is a pronunciation which was typed, or null
+- `parts` are what a word is made of: one whole word, or phonemes. They're `{ id, type, key, said, group, start, end, joins, isLocked }`. `key` is what was wanted and `said` is what was used, which is different for a similar phoneme. `group` is null if nothing could say it
+- A clip's `parts` are the IDs of those it plays. Parts which follow each other in a recording share one clip
+- `sources` are which transcripts it can use, or null for everything in Files. `getTranscriptKey` makes these: a link for presets, or the path and a hash of the labels for files from the computer, as two voices can both have a `words.json`. The labels are the ones from before any changes to the timing. For an imported clip that's only its own recording. "Edit sentence..." can change them. If only some words are edited, the new sources are added to the old ones. `addSessionFiles` changes them if the same transcript is somewhere else when a session is opened
+- A sentence with no clips is left out when saving
+
+### Changing them
+- Changing some words only searches for those, but what's beside them still counts. Everything after them moves to stay joined up, including other clips on the track which touch the end of the sentence, and the next which touch those. The author chose this over keeping the timing. Clips after a gap never move, so it can grow over them
+- Editing the text compares it with the old words, and keeps those which are in both. Sounds stay after the word they were after, and those at either end always stay
+- Changing the pack chooses every word again. Sounds are dropped as they're from the old recordings, but long pauses stay as gaps
+- Anything done to clips by hand is kept, such as moving, trimming, splitting and deleting. Nothing records this: `readLayout` notices clips which no longer match their parts. Gaps, volume and pan are kept even if another recording is chosen. That only matters for an edit which skips `joinClips`, for clips on other tracks and for reversed ones
+- Choosing an alternative sets `isLocked`, so it's kept when the text or the rest of the sentence changes. Changing the settings for exactly those words chooses them again, and so does "Reset alternatives"
+- The edits return false if nothing could be heard. `mixing.try` and `mixing.step` put the state back when they do
+- Copying a whole sentence makes a separate one. Copying part of one makes clips which aren't connected, and so does "Separate clips"
+
+### Making one
+Tab opens `SentenceWindow.js` with the text box focused, and Enter adds the sentence at the playhead on the active track. A single word or phoneme works too, and is still a sentence, so it can be changed later.
+
+- The pack is guessed by `getSourceChoices` from whichever was used last, the timeline or Files: the most common pack of the selected clips, or what's selected in Files. Otherwise it's everything. The list has each pack, and each group outside of them. Recordings inside a pack aren't listed, as there can be hundreds
+- It lists different ways to say what's typed. The up and down arrows choose one, pointing at one plays it, and clicking one adds it
+- The result plays after each pause in the typing, if it's different from what played last. The author wants to always hear it. `previewText` does the same for an existing sentence, by changing a copy of the session
+- Anything in capitals which is a phoneme, such as `HH`, is a phoneme instead of a word. So is anything in small letters which is a phoneme but not a word
+- The same window changes the text or the pack of an existing sentence, without the list of alternatives. If only some words are selected, it only has those. Long sentences only play the part which was changed
+- Tab still moves between controls in windows and text boxes, and after Shift+Tab has reached a button
+
+### Alternatives
+The Sentence panel lists other ways to say everything that's selected, together. They're below the settings, and change with them. Pointing at one plays it, and clicking one uses it. Nothing outside the selection changes, but it still counts as what's beside it. They used to be in the right click menu, but the author wanted them here.
+
+- The list is made again a moment after the selection or anything in the session changes, including while a setting is dragged. It can't be clicked while it's out of date
+- Nothing is searched while the panel can't be seen. `docking.onRender` is for when it's shown again
+- Searching a big voice can take seconds, so `findAlternatives` is a generator. `mixing.findAlternatives` runs it a few milliseconds at a time, and gives up if something changes. After a second of searching, a few are enough
+
+- `findAlternatives` searches again and again, and each search avoids the sounds which the ones before used. Otherwise they'd all be the same except for one small piece
+- Selections of up to three words can also use phonemes, as there are fewer choices. Similar phonemes are only listed if they're turned on or there's nothing else, so the list matches the settings
+- `getSelection` decides what's selected. Part of a whole word can be, such as one phoneme, which splits the word into phonemes once an alternative is used
+
+### On the timeline
+- Clips are titled with what they say instead of their file's name, cut off with dots if it's too long. `getTitle` in `TimelineView.js` is for those which were never changed, and the one in `Sentences.js` is for the rest. Clips with no words still show the name
+- A sentence with several clips has one bar along the top of them all. Pressing it selects every clip, so dragging it moves them all. Labels still drag one clip
+- Double clicking a title changes the text. It opens the recording if there are no words. "Open recording" in the right click menu always does
+- The Sentence panel changes the words which are at least half inside the range. The author doesn't want a list of words there
+- An edit can replace the selected clips. Between `mixing.hold` and `release` the same words stay selected. They're counted without sounds, as an edit can remove the pause between two words
 
 ## Playing
 Pause leaves the playhead where it is. Stop returns it to where playback started. Space plays and stops. It plays silence too, and stops at the end of the timeline instead of the last clip.
@@ -452,7 +540,7 @@ Menus disable commands which have nothing to do, but shortcuts still run them, s
 
 Most commands work while something is being dragged, see `runWhileDragging`. A command which edits the project needs `dragging: "edit"`, or the drag would undo it. `interrupt` in `TimelineInput.js` finishes the drag so far, runs the command, then carries on from the result, so each part is its own undo. Undo itself waits until clips are released, and commands which open windows, switch sessions or record don't work during any drag. Splitting while dragging keeps every piece selected, so it can be repeated.
 
-The browser remembers only the shortcuts which were changed. Keys never belong to two commands: choosing keys which are in use takes them from the other command. Escape, Tab and the keys inside the file list can't be changed.
+The browser remembers only the shortcuts which were changed. Keys never belong to two commands: choosing keys which are in use takes them from the other command. Escape and the keys inside the file list can't be changed, and Tab can't be chosen. It's only the default for "Add sentence".
 
 Browsers keep Ctrl+N, Ctrl+W and Ctrl+T for themselves, and a page in a normal tab never hears about them, so `preventDefault` can't help. Chrome and Edge do pass them on when the editor is installed as an app ("Install page as app" in the browser's menu) or is full screen. So New and Close have those keys as well as Alt+N and Alt+W, which work everywhere. A command's first key is the one menus show, so put one which always works first. In text boxes, only the commands in `WORKS_WHILE_TYPING` in `Studio.js` work, and only with Ctrl.
 
@@ -476,7 +564,14 @@ Each icon is a file in `icons/studio/`, 16 by 16 pixels. The style sheet uses th
 To add one, save the file, add a `.picture.name` rule beside the others in `studio.css`, then use `<span class="picture name"></span>`.
 
 ## Drawing
-The timeline is as long as its clips plus some space after them, or 30 seconds when empty. It grows as they move later, but never gets shorter by itself, or moving clips earlier would zoom in. "Fit to window" shows all of it, and removes any space the clips no longer need. So does opening a project, or adding the first clip.
+The timeline is as long as its clips plus some space after them, or 30 seconds when empty. It grows as they move later, but never gets shorter by itself, or moving clips earlier would zoom in. "Fit to window" zooms to the clips, but leaves the length alone, as the author expects it to only change the view. Opening a project starts without any space the clips don't need. Adding the first clip only zooms out, and only if everything was visible and the clip is too long to fit. It used to shorten the timeline to a short clip, which the author disliked.
+
+The view can scroll past the end, like in FL Studio, Premiere Pro and Ableton, as the author asked. This doesn't change the length:
+- `view.reach` is the length, or the end of what's visible if that's later. The overview, grid, seeking and selecting use it, so they work out there
+- Zooming out still stops at the length. If it's past the end, it comes back as it zooms out, so zooming out fully always shows the whole timeline
+- Only scrolling and dragging go past the end. `setView` needs `canPass` for that, so turning pages or following the playhead doesn't show empty space. `view.isPast` stops the next draw from pulling it back
+- Selecting a range or adding a clip out there makes the timeline longer
+- Single view still stops at the end, as recordings have nothing after it
 
 One canvas covers the visible part of the timeline, and only the clips in view are drawn. The playhead is a separate element, so playing only redraws clips when the view scrolls. That's every frame if the playhead is centred. With 2,005 clips on 12 tracks in Chromium on the author's computer, JavaScript took 2.6 ms to draw everything and 5.6 ms per movement while dragging every clip.
 
@@ -498,4 +593,4 @@ The level meters measure after track volumes, panning, mute and solo. They have 
 Volume and panning changes are heard immediately. Other edits to clips restart playback from the same place once they're finished.
 
 ## Checks
-Open `tests/studio/` in a browser. They cover editing, undo, saving, transcripts, presets and playback, but not the mouse or the page.
+Open `tests/studio/` in a browser. They cover editing, undo, saving, transcripts, presets, playback and sentences (`MixingChecks.js`), but not the mouse or the page.

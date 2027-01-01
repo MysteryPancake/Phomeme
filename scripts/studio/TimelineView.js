@@ -1,12 +1,14 @@
 // Draws the ruler, tracks and clips, and converts between the screen and the project.
 // There's one canvas the size of what's visible, and only the clips in view are drawn, so long projects stay fast
 
+import { getWordKey } from "../mixing/Corpus.js";
 import { clipEnd, findById, fromRecordingTime, getEnd, getHeight, removeExtension, rowToY, toRecordingTime, TRACK_COLORS, yToRow } from "./Clips.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { findSnapSize, formatBeats, getBand, getBar, getTicks } from "./Grid.js";
 import { findEdge, isLabelInside } from "./Labels.js";
 import { getClipFiles, KINDS } from "./Recordings.js";
 import { Overview } from "./Overview.js";
+import { getTitle } from "./Sentences.js";
 import { findFirstLabel } from "./Transcripts.js";
 
 const LANE_GAP = 1; // Between tracks
@@ -49,6 +51,7 @@ function formatTick(time, digits) {
 export function createViewState() {
 	return {
 		scroll: 0, // Seconds
+		isPast: false, // If it's scrolled past the end of the timeline
 		zoom: 0.05, // Seconds per pixel
 		bpm: null, // The tempo these times are for, see followTempo
 		showsAll: true,
@@ -89,11 +92,13 @@ export class TimelineView {
 		this.preview = []; // Where dragged files would land: { row, start, duration }
 		this.snapLine = null;
 		this.textWidths = new Map(); // Measuring text is slow, and labels repeat
+		this.fittedText = new Map(); // The same for titles which are too long
+		this.titles = new WeakMap(); // What clips say, by the tiers it's from
 		this.recording = null; // The clip being recorded, which isn't in the project yet: { clip, name, sampleRate, peaks }
 		this.overview = new Overview(document.getElementById("overview"), 0, (start, length, keepEnd) => {
 			const zoom = this.limitZoom(length / this.width);
 			this.isCentring = false;
-			this.setView(keepEnd ? start + length - zoom * this.width : start, zoom);
+			this.setView(keepEnd ? start + length - zoom * this.width : start, zoom, null, true);
 		});
 		new ResizeObserver(() => this.queueDraw()).observe(this.scroller);
 		this.scroller.addEventListener("scroll", () => this.queueDraw());
@@ -160,8 +165,7 @@ export class TimelineView {
 		return end === 0 ? EMPTY_LENGTH : end + Math.max(1, end * 0.1);
 	}
 
-	// The timeline grows to fit the clips, but never gets shorter by itself, or moving clips earlier would zoom in.
-	// Only showAll does that
+	// The timeline grows to fit the clips, but never gets shorter while it's open, or moving clips earlier would zoom in
 	get length() {
 		// Changing the tempo only makes it longer if a clip wouldn't fit, not to add space after them
 		const used = this.usedLength;
@@ -172,6 +176,11 @@ export class TimelineView {
 		const page = this.width * this.zoom;
 		if (this.recording && clipEnd(this.recording.clip) + (this.scrollsContinuously ? page / 2 : 0) >= this.lastLength) this.lastLength = clipEnd(this.recording.clip) + page;
 		return this.lastLength;
+	}
+
+	// The length, or the end of what's visible if it's scrolled past that
+	get reach() {
+		return this.isPast ? Math.max(this.length, this.toTime(this.width)) : this.length;
 	}
 
 	// A recording's name is already on its tab, and it can't be moved
@@ -189,9 +198,14 @@ export class TimelineView {
 		return this.isSingle && snap.inBeats ? findSnapSize("lines") : snap;
 	}
 
-	// Removes any space left over from when the clips were longer
+	// Zooms to fit the clips. This is only about what's visible, so any more space after them is still there to scroll to
 	showAll() {
-		this.lastLength = 0;
+		this.setView(0, this.usedLength / this.width);
+	}
+
+	// For when the first clip is added while everything is visible. It zooms out if the clip is too long, but never shortens the
+	// timeline to fit a short one, which the author disliked
+	keepShowingAll() {
 		this.setView(0, Infinity);
 	}
 
@@ -252,6 +266,8 @@ export class TimelineView {
 			const end = this.toX(clipEnd(clip));
 			if (x < start - 2 || x > end + 2) continue;
 			if (this.isSingle) return { clip: clip, part: "body" }; // It can't be moved or trimmed
+			// Its sentence has one bar for all of its clips, so there are no edges between them there
+			if (clip.sentence && this.isInBar(y)) return { clip: clip, part: "bar", isSentence: true };
 			const reach = Math.min(EDGE_REACH, (end - start) / 4); // Leaves the middle of small clips free
 			return { clip: clip, part: x < start + reach ? "start" : x > end - reach ? "end" : this.isInBar(y) ? "bar" : "body" };
 		}
@@ -268,6 +284,48 @@ export class TimelineView {
 		const name = removeExtension(findById(this.project.state.groups, clip.group).name);
 		const [kind, ...others] = Object.keys(this.getFiles(clip));
 		return kind !== "audio" && !others.length ? `${name} (${kind})` : name;
+	}
+
+	// What a clip says, or empty if it has no words
+	getTitle(clip) {
+		const { audio, transcript } = this.getFiles(clip);
+		const file = audio && transcript && !clip.reversed && this.library.get(transcript);
+		if (!file || !file.tiers || file.tiers.length === 0) return "";
+		if (!this.titles.has(file.tiers)) this.titles.set(file.tiers, new Map());
+		const titles = this.titles.get(file.tiers);
+		const [from, to] = [clip.offset, clip.offset + clip.duration];
+		const key = `${from} ${to}`;
+		if (!titles.has(key)) {
+			if (titles.size > 1000) titles.clear();
+			const { labels } = file.tiers[0];
+			const words = labels.filter(({ label }) => getWordKey(label));
+			const inside = words.filter(({ start, end }) => Math.min(end, to) - Math.max(start, from) > (end - start) / 2);
+			titles.set(key, (inside.length > 0 ? inside : words.filter(({ start, end }) => start < to && end > from)).map(({ label }) => label.trim()).join(" "));
+		}
+		return titles.get(key);
+	}
+
+	// Cuts off the end of text which is too long, with dots
+	fitText(context, text, width) {
+		const space = Math.max(0, Math.floor(width));
+		text = text.slice(0, space + 1); // No letter is thinner than a pixel, and clips can say thousands of words
+		const key = `${space} ${text}`;
+		if (!this.fittedText.has(key)) {
+			if (this.fittedText.size > 1000) this.fittedText.clear();
+			const fits = (text) => context.measureText(text).width <= space;
+			let [low, high] = [0, text.length];
+			if (fits(text)) {
+				low = high;
+			} else {
+				while (low < high) {
+					const middle = Math.ceil((low + high) / 2);
+					if (fits(`${text.slice(0, middle).trimEnd()}\u2026`)) low = middle;
+					else high = middle - 1;
+				}
+			}
+			this.fittedText.set(key, low === text.length ? text : low === 0 ? "" : `${text.slice(0, low).trimEnd()}\u2026`);
+		}
+		return this.fittedText.get(key);
 	}
 
 	// The transcript at a point on a clip, as { clip, tiers, shown, tier }. The shown tiers are those with a row, and the
@@ -345,11 +403,19 @@ export class TimelineView {
 		return Math.min(this.length / this.width, Math.max(SMALLEST_ZOOM, zoom));
 	}
 
-	// The view can't go outside the timeline, so zooming out stops once everything is visible
-	setView(scroll, zoom, glide = null) {
+	// The timeline without what's visible, which is how far it can scroll before there's empty space
+	getHidden(zoom) {
+		return this.length - this.width * zoom;
+	}
+
+	// Zooming out stops once everything is visible. Only the user can scroll past the end, so following the playhead doesn't.
+	// Recordings have nothing past their end
+	setView(scroll, zoom, glide = null, canPass = false) {
 		this.glide = glide;
 		this.zoom = this.limitZoom(zoom);
-		this.scroll = Math.max(0, Math.min(this.length - this.width * this.zoom, scroll));
+		const hidden = this.getHidden(this.zoom);
+		this.scroll = Math.max(0, canPass && !this.isSingle ? scroll : Math.min(hidden, scroll));
+		this.isPast = this.scroll > Math.max(0, hidden) + this.zoom / 2;
 		this.queueDraw();
 	}
 
@@ -366,7 +432,7 @@ export class TimelineView {
 		this.isCentring = false;
 		const pending = this.glide?.scroll ?? this.scroll;
 		const from = (pending - this.scroll) * pixels > 0 ? pending : this.scroll;
-		const end = this.length - this.width * this.zoom;
+		const end = this.isSingle ? this.getHidden(this.zoom) : Infinity;
 		const scroll = Math.max(0, Math.min(end, from + pixels * this.zoom));
 		this.glide = { scroll: scroll, zoom: this.zoom, time: this.glide ? this.glide.time : performance.now() };
 		this.queueDraw();
@@ -392,25 +458,29 @@ export class TimelineView {
 		let zoom = this.zoom * Math.pow(target / this.zoom, progress);
 		if (Math.abs(Math.log(target / zoom)) < 1e-3) zoom = target;
 		let scroll;
+		let canPass = this.isPast;
 		let finished = zoom === target;
 		if (glide.scroll !== undefined) {
-			const end = Math.max(0, this.length - this.width * zoom);
-			const destination = Math.min(end, glide.scroll);
+			canPass = true;
+			const destination = glide.scroll;
 			scroll = this.scroll + (destination - this.scroll) * progress;
 			finished = Math.abs(destination - scroll) < zoom / 2;
 			if (finished) scroll = destination;
 		} else if (glide.fraction !== undefined) {
-			const hidden = this.length - this.width * this.zoom;
+			const hidden = this.getHidden(this.zoom);
 			const from = hidden > this.length * 1e-3 ? this.scroll / hidden : glide.fraction;
 			const fraction = from + (glide.fraction - from) * progress;
 			finished = finished && Math.abs(glide.fraction - fraction) * hidden < zoom / 2;
-			scroll = (finished ? glide.fraction : fraction) * (this.length - this.width * zoom);
+			scroll = (finished ? glide.fraction : fraction) * this.getHidden(zoom);
 		} else if (glide.centred) {
 			scroll = this.centredScroll(this.playhead, zoom);
+			canPass = this.playhead > this.length;
 		} else {
 			scroll = glide.position - glide.x * zoom;
+			// Zooming out comes back from past the end, so zooming out fully always shows the whole timeline
+			if (this.isPast && zoom > this.zoom) scroll = Math.min(scroll, this.scroll * this.getHidden(zoom) / this.getHidden(this.zoom));
 		}
-		this.setView(scroll, zoom, finished ? null : glide);
+		this.setView(scroll, zoom, finished ? null : glide, canPass);
 		this.onGlide();
 	}
 
@@ -422,7 +492,7 @@ export class TimelineView {
 	// Playback recentres every frame, even while zooming around the playhead.
 	centre(time) {
 		const glide = this.glide && this.glide.centred ? this.glide : null;
-		this.setView(this.centredScroll(time, this.zoom), this.zoom, glide);
+		this.setView(this.centredScroll(time, this.zoom), this.zoom, glide, time > this.length);
 	}
 
 	// For the buttons and keys, which have no mouse position. Zooms around the playhead if it's visible
@@ -437,7 +507,7 @@ export class TimelineView {
 
 	show(time) {
 		const x = this.toX(time);
-		if (x < 0 || x > this.width) this.setView(time - this.width * this.zoom / 2, this.zoom);
+		if (x < 0 || x > this.width) this.setView(time - this.width * this.zoom / 2, this.zoom, null, time > this.length);
 	}
 
 	queueDraw() {
@@ -483,6 +553,7 @@ export class TimelineView {
 			if (lane.y > height || lane.y + lane.height < 0) continue;
 			this.drawClip(context, clip, lane);
 		}
+		this.drawSentences(context, lanes);
 		if (this.gap) {
 			context.fillStyle = "rgba(255, 255, 255, 0.4)";
 			const lane = lanes.get(this.gap.track);
@@ -511,6 +582,38 @@ export class TimelineView {
 			context.fillRect(Math.round(this.toX(this.snapLine)), 0, 1, height);
 		}
 		this.drawPlayhead();
+	}
+
+	// A sentence has one bar along the top of its clips, with its text. It's only white if all of it is selected
+	drawSentences(context, lanes) {
+		const { sentences, clips, tracks } = this.project.state;
+		for (const sentence of sentences) {
+			const own = clips.filter((clip) => clip.sentence === sentence.id);
+			if (own.length === 0) continue;
+			const missing = own.find((clip) => this.isClipMissing("audio", clip));
+			const title = missing ? `Missing: ${this.getName(missing)}` : getTitle(this.project.state, sentence) || this.getName(own[0]);
+			const isSelected = own.every((clip) => this.selection.has(clip.id)) && !this.isRangeActive;
+			for (const track of tracks) {
+				const row = own.filter((clip) => clip.track === track.id);
+				if (row.length === 0) continue;
+				const { y } = lanes.get(track.id);
+				const start = this.toX(Math.min(...row.map((clip) => clip.start)));
+				const left = Math.max(0, start);
+				const right = Math.min(this.width, this.toX(Math.max(...row.map(clipEnd))));
+				if (right <= left) continue;
+				context.save();
+				context.globalAlpha = isSilenced(this.project.state, track) ? 0.4 : 1;
+				context.beginPath();
+				context.rect(left, y, Math.max(1, right - left), NAME_HEIGHT);
+				context.clip();
+				context.fillStyle = isSelected ? "#ffffff" : TRACK_COLORS[track.color].color;
+				context.fillRect(left, y, right - left, NAME_HEIGHT);
+				context.fillStyle = "#07090c";
+				if (right - left > 14) context.fillText(this.fitText(context, title, right - left - 9), left + 5, y + NAME_HEIGHT / 2);
+				if (right - left > 3) context.fillRect(start, y, 1, NAME_HEIGHT);
+				context.restore();
+			}
+		}
 	}
 
 	// A [ or ] just inside the edge which is being trimmed, so it's clear which clip that is when two touch
@@ -589,8 +692,10 @@ export class TimelineView {
 		const isResized = this.width !== this.lastWidth;
 		this.zoom = this.limitZoom(isResized && this.showsAll ? Infinity : this.zoom);
 		this.lastWidth = this.width;
-		this.showsAll = this.zoom * this.width > this.length - 1e-6;
-		this.scroll = Math.max(0, Math.min(this.length - this.width * this.zoom, this.scroll));
+		const hidden = this.getHidden(this.zoom);
+		this.isPast = this.isPast && this.scroll > Math.max(0, hidden) + this.zoom / 2; // The timeline can grow to reach it
+		this.showsAll = hidden < 1e-6 && !this.isPast;
+		if (!this.isPast) this.scroll = Math.max(0, Math.min(hidden, this.scroll));
 	}
 
 	// Seconds between the lines which things snap to
@@ -606,7 +711,7 @@ export class TimelineView {
 		const { snap } = this;
 		const { step, parts } = getTicks(this.project.state, this.zoom, this.countsBeats, snap.getSize ? snap.getSize(this.project.state) : null);
 		const times = [];
-		const last = Math.min(this.length, this.toTime(this.width));
+		const last = Math.min(this.reach, this.toTime(this.width));
 		for (let i = Math.floor(this.scroll / step); i * step <= last; i++) {
 			times.push(i * step);
 		}
@@ -666,13 +771,13 @@ export class TimelineView {
 		context.fillStyle = isSelected ? "#ffffff" : colors.color;
 		context.fillRect(left, y, width, this.nameHeight);
 		this.drawRow(context, clip, files, left, right, y + this.nameHeight, clipHeight - this.nameHeight, colors.color);
-		if (width > 14 && !this.isSingle) {
+		if (width > 14 && !this.isSingle && !clip.sentence) {
 			context.save();
 			context.beginPath();
 			context.rect(left, y, width - 4, NAME_HEIGHT);
 			context.clip();
 			context.fillStyle = "#07090c";
-			context.fillText(isMissing ? `Missing: ${this.getName(clip)}` : this.getName(clip), left + 5, y + NAME_HEIGHT / 2);
+			context.fillText(this.fitText(context, isMissing ? `Missing: ${this.getName(clip)}` : this.getTitle(clip) || this.getName(clip), width - 9), left + 5, y + NAME_HEIGHT / 2);
 			context.restore();
 		}
 		// A dark line at the start separates clips which touch
@@ -813,7 +918,7 @@ export class TimelineView {
 	drawPlayhead() {
 		if (this.overviewChanged) this.updateOverview();
 		this.overviewChanged = false;
-		this.overview.draw(this.scroll, this.width * this.zoom, this.length, this.playhead);
+		this.overview.draw(this.scroll, this.width * this.zoom, this.reach, this.playhead);
 		const x = Math.round(this.toX(this.playhead));
 		for (const id of ["playheadLine", "playheadTop"]) {
 			const element = document.getElementById(id);

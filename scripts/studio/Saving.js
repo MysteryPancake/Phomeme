@@ -3,6 +3,7 @@
 import { isSameLength, isSameName } from "./FileFinder.js";
 import { HandleHistory } from "./HandleHistory.js";
 import { areSameTiers } from "./Labels.js";
+import { getTranscriptKey } from "./Library.js";
 import { followGroups, getFileUses, getLeadKind } from "./Recordings.js";
 import { count, getElement, isTyping } from "./Page.js";
 import { isUnsaved } from "./Project.js";
@@ -146,6 +147,7 @@ export class Saving {
 	addSessionFiles(state, saved) {
 		const files = new Map();
 		const different = new Set();
+		const keys = new Map(); // The same transcript can be somewhere else here
 		let isChanged = false;
 		for (const [id, details] of saved) {
 			const taken = [...files.values()];
@@ -165,6 +167,10 @@ export class Saving {
 				isChanged = true;
 				if (!areSameTiers(tiers, importedTiers)) different.add(file.name);
 			}
+			keys.set(getTranscriptKey(details), getTranscriptKey(file));
+		}
+		for (const sentence of state.sentences) {
+			if (sentence.sources) sentence.sources = sentence.sources.map((key) => keys.get(key) ?? key);
 		}
 		for (const group of state.groups) {
 			group.files = Object.fromEntries(Object.entries(group.files).map(([kind, id]) => [kind, files.get(id).id]));

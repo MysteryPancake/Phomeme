@@ -44,16 +44,30 @@ Editing a recording's labels is nondestructive. The imported timing stays availa
 ### Choosing clips
 Every candidate gets a score, and the best overall score wins. The aim is for the sequence to sound as consistent and natural as possible.
 
-`scripts/index/Triphone.js` already does this. The intended direction:
+`index.html` does this for typed sentences, see "Sentences" in `studio.md`. Pitch isn't scored yet. What it follows:
+- Matches before and after have separate weights
 - Context is a tally: the more labels in a row that match, the better. Diphones and triphones are just runs of two and three, not special cases
 - Pitch, duration and context each have a weight, so the user decides what matters most. Pitch consistency may matter more in some mixes than others
 - It works the same way for any kind of label
+- Phonemes are converted to shared symbols before matching, so transcripts from different aligners can be mixed
+- If a phoneme is missing, one which sounds similar is used
+
+### Sentences
+The author wants sentences to always be dynamic, and never set in stone. A sentence is made from its text with default settings, then any part of it can be selected to change the weights or turn off whole words for just that part, which updates straight away. This has to keep working after saving and reopening.
+
+Tab opens a window to type one, with the text focused and a list of packs. Enter adds it. The pack is guessed from what's selected, and can be changed when editing the sentence. There shouldn't be a button for each word: part of a sentence is chosen by selecting it on the timeline.
+
+Sentences aren't a special kind of clip. The author thinks of a clip itself as a sentence, so everything here also works on imported clips with a transcript. Those use their own recording, as it's already grouped with its transcript, until another pack is chosen. Clips are titled with what they say, cut off if it's too long.
+
+If a swap is longer or shorter, what comes after it moves along.
 
 ### Changing the result
-Clicking a label opens a list of the other candidates. Hovering over one plays it, clicking one swaps it in.
+The Sentence panel lists alternatives for the selected region below its settings, and the list follows the settings as they change. They're for all of it together, not for each word or phoneme in it. Hovering over one plays it, clicking one swaps it in.
 
 ### Merging at a boundary
 Mixes are never merged automatically. Scoring may happen to pick neighbours from the same recording, but merging is always the user's choice, one boundary at a time.
+
+The exception is a run in a sentence which carries on in the recording too. The author wants those to be one clip: if the recording says "hello my name is michael rosen" and that's what was typed, it can all be one clip.
 
 Each boundary between clips has icons to merge forward or backward. Merging extends one clip over its neighbour, using what comes next (or before) in its own recording. For example, the mix has two clips:
 
@@ -134,7 +148,7 @@ The playhead can be moved, and playback starts from it. It plays even when there
 
 ### Navigating the timeline
 - Keeping the playhead centred while playing is an option, called continuous scrolling like in FL Studio. Without it, the view turns a page at a time. The author also asked for an option to stop the view following the playhead at all, including while dragging it
-- Zooming out stops once the whole timeline fits. It should never show empty space past the end
+- Zooming out stops once the whole timeline fits, so it never shows empty space past the end. Scrolling can carry on past it, like in other editors
 - New projects start with one track
 - Dragging a file, clip or track into the blank space below the tracks adds as many as it takes to reach the mouse. A dragged track goes below the new ones
 - Anything with edges, such as clips, the selected time, words and phonemes, should work the same: drag an edge to move it, and click it to move the playhead there
@@ -143,7 +157,7 @@ The playhead can be moved, and playback starts from it. It plays even when there
 - Importing from the timeline's right click menu puts the file where the click was
 - Clips can be dragged to begin before 0:00. That part is hidden and silent, but not lost
 - The grid is always visible, even with no tracks or clips, like FL Studio
-- In the multitrack view, the timeline gets longer to fit the clips, but never shorter by itself, even after a drag ends. Dragging a clip before 0:00 used to shrink the view each time, which the author disliked. "Fit to window" removes the extra space
+- In the multitrack view, the timeline gets longer to fit the clips, but never shorter by itself, even after a drag ends. Dragging a clip before 0:00 used to shrink the view each time, which the author disliked. "Fit to window" zooms to the clips without changing the timeline's length, as the author thinks of it as only changing the view
 - A bar along the top shows a small picture of every track's clips, like the old editor and FL Studio, with a box around what's visible. Drag the box to scroll, or its ends to zoom. The box is only a see-through white rectangle, like a scrollbar, as the author didn't like bars at its ends. It fills the width of the panel, including above the track names. `scripts/studio/Overview.js` does this
 
 ### Tracks

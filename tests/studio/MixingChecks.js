@@ -1,0 +1,373 @@
+// Checks for mixing: symbols, the dictionary, choosing recordings and editing sentences
+
+import { Corpus, getWordKey } from "../../scripts/mixing/Corpus.js";
+import { Dictionary } from "../../scripts/mixing/Dictionary.js";
+import { DEFAULTS, findAlternatives, findBest, finish } from "../../scripts/mixing/Search.js";
+import { Symbols } from "../../scripts/mixing/Symbols.js";
+import { addGroup, addTrack, clipEnd, copyClips, cutRange, moveClips, pasteClips, pasteOnRow, removeClips, setTempo, splitClips, trimEnd, useGroup } from "../../scripts/studio/Clips.js";
+import { getTranscriptKey, Library } from "../../scripts/studio/Library.js";
+import { Mixing } from "../../scripts/studio/Mixing.js";
+import { createState } from "../../scripts/studio/Project.js";
+import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
+import { addSentence, applyAlternative, canResetWords, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getTitle, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setPronunciation, setSentenceSettings, setSentenceText } from "../../scripts/studio/Sentences.js";
+import { readTranscript } from "../../scripts/studio/Transcripts.js";
+
+const LENGTH = 0.1; // Seconds for each phoneme
+
+// Words are written as "my:M,AY". A "|" is a second of silence. Lengths can be changed with "my:M,AY*2"
+function createTiers(text) {
+	const tiers = [{ name: "words", labels: [] }, { name: "phones", labels: [] }];
+	let time = 1;
+	for (const piece of text.split(" ")) {
+		if (piece === "|") {
+			time += 1;
+			continue;
+		}
+		const [word, rest] = piece.split(":");
+		const [phones, scale = 1] = rest.split("*");
+		const start = time;
+		for (const phone of phones.split(",")) {
+			tiers[1].labels.push({ start: time, end: time + LENGTH * scale, label: phone.toLowerCase() });
+			time += LENGTH * scale;
+		}
+		tiers[0].labels.push({ start: start, end: time, label: word });
+	}
+	return tiers;
+}
+
+const DICTIONARY = new Dictionary("my M AY1\ndog D AO1 G\nis IH1 Z\nnamed N EY1 M D\njeff JH EH1 F\nbob B AA1 B\nthe DH AH0\nthe(2) DH AH1\nthe(3) DH IY0 # a comment");
+
+function near(a, b) {
+	return Math.abs(a - b) < 1e-6;
+}
+
+export async function checkMixing(check) {
+	const symbols = new Symbols(await (await fetch(new URL("../../data/mixing/symbols.json", import.meta.url))).json());
+	checkSymbols(check, symbols);
+	checkSearch(check, symbols);
+	checkSentences(check, symbols);
+	checkClips(check, symbols);
+	checkSources(check);
+	await checkSaving(check, symbols);
+	await checkFiles(check, symbols);
+}
+
+function checkSymbols(check, symbols) {
+	const convert = (text) => [...symbols.convert(text.split(" ")).values()].join(" ");
+	const same = ["sh iy s eh d dh ah sil", "SH IY1 S EH1 D DH AH0 sil", "S i: s e d D @ <p:>", "ʃ iː s ɛ d ð ə sil"].map(convert);
+	check("Every alphabet becomes the same symbols", same.every((text) => text === "SH IY S EH D DH AH "), same.join(" / "));
+	check("Unknown symbols stay as they are", convert("sh iy !!") === "SH IY !!");
+	check("Typed phonemes are checked", symbols.parse("jh eh1 F").join() === "JH,EH,F" && symbols.parse("JH XX") === null && symbols.parse("") === null);
+	const all = Object.keys(symbols.substitutes);
+	check("Every phoneme has substitutes, and they're all real", all.length === 39 && all.every((symbol) => symbols.getSubstitutes(symbol).length > 1 && symbols.getSubstitutes(symbol).every(([other]) => all.includes(other) && other !== symbol)));
+	check("The dictionary has every different pronunciation", DICTIONARY.get("the").map((phones) => phones.join(" ")).join() === "DH AH,DH IY" && DICTIONARY.get("nothing").length === 0);
+	check("Words are compared without punctuation", ["\u201cDog\u2019s,\u201d", "'cause", "(Jeff)", "..."].map(getWordKey).join() === "dog's,cause,jeff,");
+}
+
+function checkSearch(check, symbols) {
+	const search = (recordings, text, settings = {}) => {
+		const corpus = new Corpus(recordings.map((recording, i) => ({ id: `r${i}`, tiers: createTiers(recording) })), symbols);
+		const words = text.split(" ").map((word) => ({ key: word.replace(",", ""), pronunciations: DICTIONARY.get(word.replace(",", "")), settings: { ...DEFAULTS, ...settings }, pause: word.includes(","), held: null }));
+		return findBest(corpus, words).map((pieces) => pieces.map(({ type, unit, joins }) => unit ? `${joins ? "+" : ""}${unit.recording.id}:${type === "word" ? unit.key : unit.label}@${unit.start.toFixed(1)}` : "none").join(" ")).join(" | ");
+	};
+	const whole = "my:M,AY dog:D,AO,G is:IH,Z";
+	check("Whole words are used first, and runs stay together", search(["is:IH,Z my:M,AY | dog:D,AO,G", whole], "my dog is") === "r1:my@1.0 | +r1:dog@1.2 | +r1:is@1.5");
+	check("Words which aren't there are made from phonemes", search(["jet:JH,EH,T off:AO,F"], "jeff") === "r0:jh@1.0 +r0:eh@1.1 r0:f@1.4");
+	check("Whole words can be turned off", search([whole], "dog", { usesWords: false }) === "r0:d@1.2 +r0:ao@1.3 +r0:g@1.4");
+	// Three cuts cost more than one length which is wrong, until cuts matter less
+	const slow = ["my:M,AY*1.5 dog:D,AO,G*1.5 is:IH,Z*1.5", "my:M,AY | my:M,AY", "dog:D,AO,G | dog:D,AO,G", "is:IH,Z | is:IH,Z"];
+	check("Long runs are worth some of the wrong length", /^r0\S+ \| \+r0\S+ \| \+r0\S+$/.test(search(slow, "my dog is")), search(slow, "my dog is"));
+	const exact = search(slow, "my dog is", { before: 0, after: 0, cuts: 10 });
+	check("Duration can matter more than runs", !exact.includes("r0") && !exact.includes("+"), exact);
+	// The first "is" follows "dog", the second comes before "named", and the third does both
+	const sides = ["dog:D,AO,G is:IH,Z bob:B,AA,B | bob:B,AA,B is:IH,Z named:N,EY,M,D | big:B,IH,G is:IH,Z new:N,UW"];
+	check("Matches before and after have their own weights", search(sides, "dog is named", { after: 0, cuts: 0, duration: 0 }).includes("| +r0:is@1.3 |") && search(sides, "dog is named", { before: 0, cuts: 0, duration: 0 }).includes("| r0:is@3.1 |"));
+	check("Punctuation prefers words before a pause", search(["dog:D,AO,G is:IH,Z dog:D,AO,G | is:IH,Z"], "dog, is", { before: 0, cuts: 0 }).startsWith("r0:dog@1.5"));
+	check("Similar phonemes are used when one is missing", search(["pop:P,AA,P"], "bob") === "r0:p@1.0 +r0:aa@1.1 +r0:p@1.2");
+	const corpus = new Corpus([{ id: "r0", tiers: createTiers("bob:B,AA,B pop:P,AA,P | bob:B,AA,B | bob:B,AA,B | bob:B,AA,B | bob:B,AA,B | bob:B,AA,B") }], symbols);
+	const say = (settings, isLate) => finish(findAlternatives(corpus, [{ key: "B", pronunciations: [["B"]], settings: { ...DEFAULTS, ...settings }, pause: false, held: null }], 50, isLate)).map(({ runs }) => runs[0][0].key);
+	check("Alternatives only sound similar if that's allowed", say({}).includes("P") && say({ usesSimilar: false }).every((key) => key === "B"), say({}).join());
+	check("Searching for alternatives stops early if it's late", say({}, () => true).length === 5 && say({}).length > 5);
+	check("The pronunciation which fits best is used", search(["thee:DH,IY"], "the") === "r0:dh@1.0 +r0:iy@1.1");
+	check("Nothing is used for what can't be said", search(["my:M,AY"], "my xyz dog").startsWith("r0:my@1.0 |  | "));
+}
+
+// A project with some recordings, and what Sentences.js needs to use them
+function createVoices(symbols, recordings) {
+	const sources = new Map(recordings.map((text, i) => [`words${i}`, { name: `Voice ${i}`, files: { audio: `audio${i}`, transcript: `words${i}` }, duration: 30 }]));
+	const corpus = new Corpus(recordings.map((text, i) => ({ id: `words${i}`, tiers: createTiers(text) })), symbols);
+	return { corpus: corpus, dictionary: DICTIONARY, getSource: (id) => sources.get(id) };
+}
+
+function checkSentences(check, symbols) {
+	const voices = createVoices(symbols, ["my:M,AY dog:D,AO,G is:IH,Z | named:N,EY,M,D jeff:JH,EH,F", "dog:D,AO,G*2 | is:IH,Z*2 | named:N,EY,M,D*2 | bob:B,AA,B"]);
+	const create = function(text = "my dog is named jeff") {
+		const state = createState();
+		addTrack(state);
+		addTrack(state);
+		const sentence = addSentence(state, text, state.tracks[0].id, 5, voices);
+		return { state, sentence };
+	};
+	const describe = (state, sentence) => getSentenceClips(state, sentence.id).map((clip) => `${clip.start.toFixed(1)}-${clipEnd(clip).toFixed(1)}`).join(" ");
+	const isTidy = (state, sentence) => getSentenceClips(state, sentence.id).every((clip, i, clips) => i === 0 || near(clip.start, clipEnd(clips[i - 1])));
+
+	const getKept = (state, sentence) => [...sentence.words.keys()].filter((i) => canResetWords(state, sentence, new Set([i]))).join();
+
+	let { state, sentence } = create();
+	check("A run is one clip", describe(state, sentence) === "5.0-5.7 5.7-6.4", describe(state, sentence));
+	check("Nothing is added if nothing can be said", addSentence(createState(), "xyz", 1, 0, voices) === null);
+
+	// Changing some words
+	setSentenceSettings(state, sentence.id, new Set([1, 2, 3]), { usesWords: false, duration: 0, cuts: 500 }, voices);
+	const phones = sentence.words.map((word) => word.parts[0].type).join();
+	check("Only the chosen words change, and the rest stays joined up", phones === "word,phone,phone,phone,word" && isTidy(state, sentence) && near(getSentenceClips(state, sentence.id)[0].start, 5), phones);
+	setSentenceSettings(state, sentence.id, null, { usesWords: true }, voices);
+	check("Changing the whole sentence replaces settings for its words", sentence.words.every((word) => word.parts[0].type === "word" && !("usesWords" in word.settings)) && sentence.words[1].settings.cuts === 500);
+
+	// Moving and editing by hand
+	({ state, sentence } = create());
+	const other = addGroup(state, "Other", { audio: "x" }, 5);
+	state.clips.push({ id: state.nextId++, group: other.id, track: state.tracks[1].id, start: 6, offset: 0, duration: 1, volume: 0, pan: 0 });
+	let clips = getSentenceClips(state, sentence.id);
+	clips[1].volume = -6;
+	moveClips(state, new Set([clips[1].id]), 0.5, 0);
+	setSentenceText(state, sentence.id, "my dog is named bob", voices);
+	clips = getSentenceClips(state, sentence.id);
+	check("Editing the text keeps the other words, their gaps and their volume", near(clips[0].start, 5) && near(clips[1].start, 6.2) && clips[1].volume === -6 && sentence.words[4].parts[0].key === "bob" && state.clips.some((clip) => clip.group === other.id && clip.start === 6), describe(state, sentence));
+	setSentenceText(state, sentence.id, "my dog", voices);
+	check("Deleting words shortens it", describe(state, sentence) === "5.0-5.5", describe(state, sentence));
+
+	({ state, sentence } = create());
+	clips = getSentenceClips(state, sentence.id);
+	trimEnd(state, clips[1], 6);
+	const trimmed = { ...clips[1] };
+	setSentenceSettings(state, sentence.id, null, { usesWords: false }, voices);
+	clips = getSentenceClips(state, sentence.id);
+	const kept = clips[clips.length - 1];
+	check("Clips trimmed by hand stay when the rest changes", kept.id === trimmed.id && near(kept.duration, trimmed.duration) && sentence.words[0].parts[0].type === "phone" && isTidy(state, sentence) && getKept(state, sentence) === "3,4", describe(state, sentence));
+	check("Edited words can be reset", canResetWords(state, sentence, new Set([4])) && !canResetWords(state, sentence, new Set([0])));
+	resetWords(state, sentence.id, new Set([3, 4]), voices);
+	check("Resetting words chooses them again", getKept(state, sentence) === "" && sentence.words[4].parts[0].type === "phone" && isTidy(state, sentence));
+
+	({ state, sentence } = create());
+	splitClips(state, new Set([getSentenceClips(state, sentence.id)[0].id]), 5.3);
+	setSentenceText(state, sentence.id, "my dog is named bob", voices);
+	check("Split clips stay split", describe(state, sentence).startsWith("5.0-5.3 5.3-5.7 "), describe(state, sentence));
+	setSentenceText(state, sentence.id, "my is named bob", voices);
+	check("Deleting a word from a split clip doesn't leave its sound behind", isTidy(state, sentence) && getSentenceClips(state, sentence.id).reduce((total, clip) => total + clip.duration, 0) < 2, describe(state, sentence));
+
+	({ state, sentence } = create());
+	cutRange(state, { top: 0, bottom: 0, start: 5.2, end: 5.5 });
+	setSentenceSettings(state, sentence.id, new Set([4]), { usesWords: false }, voices);
+	check("Parts which were cut out don't come back", describe(state, sentence).startsWith("5.0-5.2 5.5-5.7"), describe(state, sentence));
+	({ state, sentence } = create());
+	removeClips(state, new Set([getSentenceClips(state, sentence.id)[1].id]));
+	setSentenceSettings(state, sentence.id, null, { cuts: 50 }, voices);
+	check("Deleted clips don't come back", getSentenceClips(state, sentence.id).length === 1);
+
+	// Choosing by hand
+	({ state, sentence } = create());
+	const all = new Set(state.clips.map((clip) => clip.id));
+	const select = (start, end) => getSelection(state, sentence, { start, end }, all);
+	const list = (selection) => finish(getAlternatives(state, sentence, selection, voices, 10));
+	const describeRuns = ({ runs }) => runs.map((run) => `${run[0].recording.id}:${run.map((unit) => unit.key).join(" ")}`).join(" | ");
+	let options = list(select(5, 5.5));
+	check("Alternatives are for everything selected, together", options[0].isCurrent && describeRuns(options[0]) === "words0:my dog" && options.every(({ chosen }) => chosen[0].length > 0 && chosen[1].length > 0 && chosen[2].every((piece) => piece.isHeld)) && options.some((option) => describeRuns(option) === "words0:my | words1:dog"), options.map(describeRuns).join(" / "));
+	check("Alternatives are all different", new Set(options.map(describeRuns)).size === options.length);
+	options = list(select(5.2, 5.5));
+	const slow = options.find(({ runs }) => runs.length === 1 && runs[0][0].type === "word" && runs[0][0].recording.id === "words1");
+	applyAlternative(state, sentence.id, slow, voices);
+	check("Using an alternative moves the rest along", near(getPartSpans(state, sentence).get(sentence.words[2].parts[0].id).start, 5.8) && isTidy(state, sentence), describe(state, sentence));
+	setSentenceSettings(state, sentence.id, null, { usesWords: false }, voices);
+	check("Alternatives stay when the rest changes", sentence.words[1].parts.length === 1 && near(sentence.words[1].parts[0].end - sentence.words[1].parts[0].start, 0.6) && isTidy(state, sentence) && sentence.words[0].parts.length === 2);
+	setSentenceSettings(state, sentence.id, new Set([1]), { cuts: 50 }, voices);
+	check("Changing the settings of an alternative chooses it again", sentence.words[1].parts.length === 3);
+	// The middle phoneme of "dog", while it's still one clip
+	({ state, sentence } = create());
+	const phoneme = getSelection(state, sentence, { start: 5.31, end: 5.39 }, new Set());
+	options = list(phoneme);
+	check("One phoneme of a whole word has its own alternatives", options.length > 1 && options.every(({ chosen }) => chosen[1].map((piece) => piece.isHeld).join() === "true,false,true"), options.map(describeRuns).join(" / "));
+	applyAlternative(state, sentence.id, options.find((option) => describeRuns(option) === "words1:AO"), voices);
+	check("The rest of its word stays the same", sentence.words[1].parts.map((part) => part.key).join() === "D,AO,G" && near(sentence.words[1].parts[1].end - sentence.words[1].parts[1].start, 0.2) && near(sentence.words[1].parts[0].start, 1.2) && isTidy(state, sentence), describe(state, sentence));
+	const typed = getTextAlternatives("bob blah HH", voices, 5);
+	check("Typed text has alternatives before it's added", typed.options.length > 0 && typed.unknown.join() === "blah");
+	const single = create("AO");
+	check("A single phoneme can be typed", single.sentence.words[0].parts.map((part) => `${part.type} ${part.said}`).join() === "phone AO" && getSentenceClips(single.state, single.sentence.id).length === 1);
+	const option = getTextAlternatives("my dog", voices, 5).options[1];
+	const added = addSentence(single.state, "my dog", single.state.tracks[1].id, 0, voices, { chosen: option.chosen });
+	check("Any of them can be added", added.words.flatMap((word) => word.parts).map((part) => part.start).join() === option.chosen.flat().map((piece) => piece.unit.start).join());
+
+	({ state, sentence } = create());
+	setPronunciation(state, sentence.id, 0, ["B", "AA", "B"], voices);
+	check("A word can be given other phonemes", sentence.words[0].parts.map((part) => part.said).join() === "B,AA,B" && getWordStatus(sentence.words[0]) === "found");
+	setPronunciation(state, sentence.id, 0, null, voices);
+	check("Words know if they only sound similar", getWordStatus(addSentence(state, "the", state.tracks[1].id, 0, voices).words[0]) !== "found");
+
+	// Everywhere else
+	({ state, sentence } = create());
+	const spans = getPartSpans(state, sentence);
+	check("Words know where they are", near(spans.get(sentence.words[1].parts[0].id).start, 5.2) && near(spans.get(sentence.words[4].parts[0].id).end, 6.4));
+	setTempo(state, 240);
+	check("The tempo moves a sentence as a whole", isTidy(state, sentence) && near(getSentenceClips(state, sentence.id)[0].start, 2.5));
+	const pasted = pasteClips(state, structuredClone(getSentenceClips(state, sentence.id)), 20);
+	check("Copies are separate sentences", state.sentences.length === 2 && pasted.every((clip) => clip.sentence === state.sentences[1].id) && setSentenceText(state, pasted[0].sentence, "jeff", voices) && getSentenceClips(state, sentence.id).length === 2);
+	const [part] = pasteClips(state, structuredClone(getSentenceClips(state, sentence.id).slice(0, 1)), 30);
+	check("Copies of part of a sentence are ordinary clips", part.sentence === undefined && part.parts === undefined);
+	const elsewhere = createState();
+	useGroup(elsewhere, { name: "First", files: { audio: "z" }, duration: 3 });
+	pasteOnRow(elsewhere, copyClips(state, getSentenceClips(state, sentence.id)), 0, 0);
+	check("Sentences can be pasted into other sessions", setSentenceText(elsewhere, elsewhere.sentences[0].id, "my dog is named bob", voices) && isTidy(elsewhere, elsewhere.sentences[0]) && elsewhere.clips.every((clip) => elsewhere.groups.some((group) => group.id === clip.group)));
+	separateClips(state, sentence.id);
+	check("The clips of a sentence can be separated", state.sentences.every((other) => other.id !== sentence.id) && !state.clips.some((clip) => clip.sentence === sentence.id));
+}
+
+// Clips which were imported instead of typed. This one starts with a second of music, and has a pause in the middle
+function checkClips(check, symbols) {
+	const voices = createVoices(symbols, ["my:M,AY dog:D,AO,G is:IH,Z | named:N,EY,M,D jeff:JH,EH,F", "dog:D,AO,G*2 | is:IH,Z*2 | bob:B,AA,B"]);
+	const create = function() {
+		const state = createState();
+		addTrack(state);
+		const group = useGroup(state, voices.getSource("words0"));
+		const add = (start, offset, duration) => {
+			const clip = { id: state.nextId++, group: group.id, track: state.tracks[0].id, start: start, offset: offset, duration: duration, volume: -3, pan: 0 };
+			state.clips.push(clip);
+			return clip;
+		};
+		const read = (id) => {
+			const { files } = state.groups.find((group) => group.id === id);
+			return { recording: voices.corpus.recordings.get(files.transcript), key: files.transcript, symbols: symbols };
+		};
+		const join = (...clips) => joinClips(state, new Set(clips.map(({ id }) => id)), read);
+		return { state, add, join };
+	};
+	// What's heard, as the start of each clip and the part of the recording it plays
+	const describe = (state) => [...state.clips].sort((a, b) => a.start - b.start).map(({ start, offset, duration }) => `${start.toFixed(1)}:${offset.toFixed(1)}-${(offset + duration).toFixed(1)}`).join(" ");
+	const swap = (state, sentence, start, end, find) => {
+		const option = finish(getAlternatives(state, sentence, getSelection(state, sentence, { start, end }, new Set()), voices, 10)).find(({ runs }) => find(runs));
+		return applyAlternative(state, sentence.id, option, voices);
+	};
+	const isSlow = (runs) => runs.length === 1 && runs[0][0].recording.id === "words1" && runs[0][0].type === "word";
+
+	let { state, add, join } = create();
+	let clip = add(10, 0, 4);
+	const next = add(14, 20, 1);
+	const later = add(16, 20, 1);
+	let sentence = join(clip);
+	check("An imported clip is a sentence", sentence.text === "my dog is named jeff" && describe(state) === "10.0:0.0-4.0 14.0:20.0-21.0 16.0:20.0-21.0" && sentence.sources.join() === "words0", sentence.text);
+	setSentenceSettings(state, sentence.id, null, {}, voices);
+	check("Nothing in it changes until something has to", state.clips.length === 3 && describe(state).startsWith("10.0:0.0-4.0 "), describe(state));
+	swap(state, sentence, 11.2, 11.5, isSlow);
+	check("Swapping a word keeps everything else, and moves touching clips along", describe(state) === "10.0:0.0-1.2 11.2:1.0-1.6 11.8:1.5-4.0 14.3:20.0-21.0 16.0:20.0-21.0", describe(state));
+	check("The pieces keep the clip's volume", state.clips.every(({ volume }) => volume === -3) && near(next.start, 14.3) && near(later.start, 16));
+	resetWords(state, sentence.id, new Set([...sentence.words.keys()].filter((i) => sentence.words[i].key === "dog")), voices);
+	check("Resetting it puts the clip back", describe(state) === "10.0:0.0-4.0 14.0:20.0-21.0 16.0:20.0-21.0", describe(state));
+	swap(state, sentence, 11.5, 11.7, isSlow);
+	check("Words beside a pause leave it there", describe(state).startsWith("10.0:0.0-1.5 11.5:2.6-3.0 11.9:1.7-4.0 "), describe(state));
+
+	// Trimming by hand afterwards
+	const last = getSentenceClips(state, sentence.id)[2];
+	trimEnd(state, last, last.start + 1.4);
+	sentence = join(last);
+	check("Trimming a sentence changes what it says", sentence.text === "my dog is named" && getTitle(state, sentence) === "my dog is named", sentence.text);
+	const before = describe(state);
+	swap(state, sentence, 11.2, 11.5, isSlow);
+	check("What was trimmed doesn't come back", describe(state).split(" ").length === before.split(" ").length + 1 && describe(state).includes(":1.7-3.1 "), `${before} / ${describe(state)}`);
+
+	// Half of a word, and clips which touch
+	({ state, add, join } = create());
+	clip = add(0, 1.3, 0.4);
+	check("Cut words are read as phonemes", join(clip).text === "AO G is" || join(clip).text === "dog is", join(clip).text);
+	({ state, add, join } = create());
+	const halves = [add(0, 1, 0.5), add(0.5, 1.5, 1.6)];
+	sentence = join(...halves);
+	check("Touching clips are one sentence, but stay separate", sentence.text === "my dog is named" && setSentenceSettings(state, sentence.id, null, { cuts: 50 }, voices) && describe(state) === "0.0:1.0-1.5 0.5:1.5-3.1", describe(state));
+	({ state, add, join } = create());
+	check("Others aren't joined", join(add(0, 1, 0.5), add(2, 1.5, 0.2)).text === "my dog");
+
+	// Changing the text
+	({ state, add, join } = create());
+	sentence = join(add(10, 0, 4));
+	const named = sentence.words.findIndex(({ key }) => key === "named");
+	setSentenceText(state, sentence.id, "is", voices, { indexes: new Set([named]) });
+	check("Part of the text can be replaced", sentence.text === "my dog is is jeff" && /^10.0:0.0-2.7 12.7:\S+ \S+:3.1-4.0$/.test(describe(state)), `${sentence.text} ${describe(state)}`);
+	({ state, add, join } = create());
+	sentence = join(add(10, 0, 4));
+	setSentenceText(state, sentence.id, "my dog named jeff", voices);
+	check("Deleting a word keeps the rest and the music", describe(state) === "10.0:0.0-1.5 11.5:2.7-4.0", describe(state));
+	({ state, add, join } = create());
+	sentence = join(add(10, 0, 4));
+	const other = { ...voices, corpus: new Corpus([{ id: "words1", tiers: createTiers("dog:D,AO,G*2 | is:IH,Z*2 | bob:B,AA,B") }], symbols) };
+	setSentenceText(state, sentence.id, "dog is", other, { sources: ["words1"] });
+	check("Another pack replaces all of it", sentence.sources.join() === "words1" && describe(state) === "10.0:1.0-1.6 10.6:2.6-3.0", describe(state));
+
+	// Editing can remove the pause between two words, which changes the positions of the rest
+	({ state, add, join } = create());
+	sentence = join(add(10, 0, 4));
+	const mixing = { hold: Mixing.prototype.hold, getHeldWords: Mixing.prototype.getHeldWords };
+	const find = (...keys) => new Set(keys.map((key) => sentence.words.findIndex((word) => word.key === key)));
+	mixing.hold({ sentence: sentence, words: find("is", "named") });
+	const count = sentence.words.length;
+	sentence.words = sentence.words.filter((word, i) => isSpoken(word) || i === 0 || i === count - 1);
+	check("The same words stay selected when a pause goes", sentence.words.length < count && [...mixing.getHeldWords(sentence)].join() === [...find("is", "named")].join());
+	mixing.hold({ sentence: sentence, words: null });
+	check("All of them stay selected too", mixing.getHeldWords(sentence) === null);
+
+	({ state, add, join } = create());
+	sentence = join(add(10, 0, 4));
+	setSentenceText(state, sentence.id, "my dog dog is is named jeff jeff", voices);
+	check("Repeated words are only added once", sentence.words.filter(isSpoken).map(({ key }) => key).join(" ") === "my dog dog is is named jeff jeff" && new Set(sentence.words.flatMap((word) => word.parts.map(({ id }) => id))).size === sentence.words.flatMap((word) => word.parts).length);
+}
+
+// Two voices can have transcripts with the same name
+function checkSources(check) {
+	const library = new Library(null);
+	const [first, second] = ["my:M,AY", "dog:D,AO,G"].map((text, i) => {
+		const audio = library.add("audio", `${i}.wav`, { isListed: true });
+		const transcript = Object.assign(library.addTranscript("words.json", createTiers(text)), { isListed: true });
+		library.group([audio, transcript]);
+		return transcript;
+	});
+	const mixing = { library: library, getRecordings: Mixing.prototype.getRecordings };
+	const find = (key) => mixing.getRecordings([key]).map(({ transcript }) => transcript.id).join();
+	const key = getTranscriptKey(first);
+	check("Transcripts with the same name aren't mixed up", find(key) === first.id && find(getTranscriptKey(second)) === second.id, key);
+	first.tiers = createTiers("bob:B,AA,B");
+	check("They're still found after changing their timing, or importing them again", find(key) === first.id && getTranscriptKey({ path: "words.json", importedTiers: createTiers("my:M,AY") }) === key);
+	const link = "https://example.com/words.json";
+	check("Transcripts from presets are found by their link", getTranscriptKey({ path: link, importedTiers: [] }) === link);
+}
+
+async function checkSaving(check, symbols) {
+	const voices = createVoices(symbols, ["my:M,AY dog:D,AO,G is:IH,Z"]);
+	const state = createState();
+	addTrack(state);
+	addSentence(state, "my dog", state.tracks[0].id, 1, voices);
+	const unused = addSentence(state, "is", state.tracks[0].id, 5, voices);
+	removeClips(state, new Set(getSentenceClips(state, unused.id).map((clip) => clip.id)));
+	const tiers = createTiers("my:M,AY dog:D,AO,G is:IH,Z");
+	const library = { get: (id) => id === "audio0" ? { kind: "audio", name: "a.wav", path: "a.wav", duration: 30 } : { kind: "transcript", name: "a.json", path: "a.json", duration: 3, tiers: tiers, importedTiers: tiers } };
+	const saved = await readProjectFile(createProjectFile(state, library));
+	check("Sentences are saved, without those which have no clips", JSON.stringify(saved.state.sentences) === JSON.stringify(state.sentences.slice(0, 1)) && saved.state.clips[0].sentence === state.sentences[0].id);
+	const sentence = saved.state.sentences[0];
+	check("Saved sentences can still be changed", setSentenceText(saved.state, sentence.id, "my dog is", { ...voices, getSource: () => ({ name: "a", files: saved.state.groups[0].files, duration: 30 }) }) && getSentenceClips(saved.state, sentence.id).length === 1);
+	const clip = { id: state.nextId++, group: state.groups[0].id, track: state.tracks[0].id, start: 10, offset: 0, duration: 2.5, volume: 0, pan: 0 };
+	state.clips.push(clip);
+	const imported = joinClips(state, new Set([clip.id]), () => ({ recording: voices.corpus.recordings.get("words0"), key: "a.json", symbols: symbols }));
+	const reopened = await readProjectFile(createProjectFile(state, library));
+	check("Imported clips which were changed are saved too", imported.words.some((word) => !isSpoken(word)) && JSON.stringify(reopened.state.sentences.find(({ id }) => id === imported.id)) === JSON.stringify(imported));
+	state.sentences[0].settings.cuts = "lots";
+	const error = await readProjectFile(createProjectFile(state, library)).catch((error) => error);
+	check("Damaged sentences are refused", error instanceof Error);
+}
+
+// The real dictionary and a real transcript
+async function checkFiles(check, symbols) {
+	const dictionary = new Dictionary(await (await fetch(new URL("../../data/mixing/cmudict.dict", import.meta.url))).text());
+	check("The whole dictionary only uses known phonemes", dictionary.words.size > 125000 && [...dictionary.words.values()].flat(2).every((phone) => phone.replace(/\d$/, "") in symbols.substitutes), dictionary.words.size);
+	const load = async (name) => readTranscript(name, await (await fetch(new URL(`../formats/${name}`, import.meta.url))).blob());
+	const gentle = new Corpus([{ id: "a", tiers: await load("gentle/rosen.json") }], symbols);
+	const maus = new Corpus([{ id: "a", tiers: await load("textgrid/rosen-long.TextGrid") }], symbols);
+	// The TextGrid was made from a table which had the vowel in an Australian "last" as the one Americans say there, so those two count as the same
+	const list = (corpus) => corpus.recordings.get("a").phone.map(({ key }) => key === "AE" ? "AA" : key).join(" ");
+	check("Different aligners match each other", gentle.recordings.get("a").phone.length === 270 && list(gentle) === list(maus), list(maus).slice(0, 60));
+}

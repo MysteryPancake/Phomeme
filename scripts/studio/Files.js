@@ -11,7 +11,7 @@ import { getFileUses, getLeadKind } from "./Recordings.js";
 import { count, getElement } from "./Page.js";
 import { isUnsaved } from "./Project.js";
 import { getSessionFileIds, getHistory, getNextOrder } from "./Tab.js";
-import { findRecording, isTranscript, readTranscript } from "./Transcripts.js";
+import { findRecording, isTranscript, readEmbedded, readTranscript } from "./Transcripts.js";
 import { isVideo, readVideo } from "./Video.js";
 
 const PROBLEMS = { audio: "the browser doesn't recognise it as audio", video: "the browser can't play it" };
@@ -73,6 +73,7 @@ export class Files {
 		setTimeout(() => {
 			this.isQueued = false;
 			this.list.update();
+			this.studio.mixing.panel.checkRecordings();
 		}, 60);
 	}
 
@@ -163,6 +164,7 @@ export class Files {
 		const known = new Set(this.library.listed);
 		const added = new Map(blobs.map((blob) => [blob, []]));
 		const problems = [];
+		const pairs = []; // Audio with the transcript which was inside it
 		// Videos are last, as their sound might be one of the other files
 		for (const blob of [...blobs].sort((a, b) => isVideo(a) - isVideo(b))) {
 			this.studio.setStatus(`Importing ${blob.name}...`);
@@ -172,17 +174,32 @@ export class Files {
 				this.list.update();
 			} catch (error) {
 				problems.push(`Couldn't read ${blob.name}: ${isTranscript(blob.name) ? error.message : PROBLEMS.audio}`);
+				continue;
+			}
+			if (isTranscript(blob.name) || isVideo(blob)) continue;
+			// One which was chosen along with it is used instead of the one inside
+			if (findRecording(blob.name, blobs.filter((other) => isTranscript(other.name)))) continue;
+			const [audio] = added.get(blob);
+			try {
+				const transcript = await this.addEmbedded(audio, blob, pairs);
+				if (transcript) added.get(blob).push(transcript);
+			} catch (error) {
+				problems.push(`Couldn't read the transcript inside ${blob.name}: ${error.message}`);
 			}
 		}
 		const files = [...new Set([...added.values()].flat())];
 		const isNew = (file) => file.isListed && !known.has(file);
-		this.studio.fileHistory.record("importing", () => this.finishImport(files, files.filter(isNew), tab, place), files.filter(isNew));
+		this.studio.fileHistory.record("importing", () => this.finishImport(files, files.filter(isNew), tab, place, pairs), files.filter(isNew));
 		this.studio.update();
 		this.studio.setStatus(problems.length > 0 ? problems.join(". ") : `Imported ${[...new Set(files.map((file) => file.name))].join(", ")}`, problems.length > 0);
 	}
 
 	// Groups what was imported and puts it on the timeline
-	finishImport(files, added, tab, place) {
+	finishImport(files, added, tab, place, pairs = []) {
+		for (const pair of pairs) {
+			if (this.library.getGroupProblem(pair) === null) this.library.group(pair);
+		}
+		if (pairs.length > 0) this.studio.fileGroups.apply();
 		this.studio.fileGroups.groupSameNames(added);
 		// A transcript which was grouped with something already listed doesn't need a clip of its own
 		const leads = new Set(files.filter((file) => file.kind !== "transcript" || files.includes(this.library.getLead(file.id))).map((file) => this.library.getLead(file.id)));
@@ -192,7 +209,7 @@ export class Files {
 			if (tab === this.studio.tabs.current) {
 				this.studio.editing.place(sources, place.row, place.start);
 			} else if (this.studio.tabs.sessions.includes(tab)) {
-				if (tab.session.state.clips.length === 0) Object.assign(tab.view, { scroll: 0, showsAll: true, lastWidth: null, lastLength: 0 });
+				if (tab.session.state.clips.length === 0 && tab.view.showsAll) tab.view.lastWidth = null; // Keeps showing all of it, see createViewState
 				this.studio.tabs.getProject(tab).change((state) => placeSources(state, sources, place.row, place.start));
 			}
 		}
@@ -202,6 +219,21 @@ export class Files {
 	addTranscript(name, tiers) {
 		const existing = this.library.listed.find((file) => file.kind === "transcript" && file.name === name && areSameTiers(file.importedTiers, tiers));
 		return existing || this.add(this.library.addTranscript(name, tiers));
+	}
+
+	// Lists the transcript inside some audio as its own file, and adds both to the pairs. Returns null if there isn't one, or if the
+	// audio already has a transcript
+	async addEmbedded(audio, blob, pairs) {
+		if (this.library.getGroupFiles(audio.id).transcript || pairs.some((pair) => pair[0] === audio)) return null;
+		const tiers = await readEmbedded(blob);
+		if (!tiers) return null;
+		const name = `${removeExtension(blob.name)}.vdat`;
+		const same = this.addTranscript(name, tiers);
+		// The same one can be inside different audio, but each needs its own
+		const isUsed = this.library.getGroup(same.id) || pairs.some((pair) => pair[1] === same);
+		const transcript = isUsed ? this.add(this.library.addTranscript(name, tiers)) : same;
+		pairs.push([audio, transcript]);
+		return transcript;
 	}
 
 	// Lists some audio, unless exactly the same file is already there. Throws if it isn't audio.

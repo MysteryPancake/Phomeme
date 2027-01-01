@@ -9,6 +9,9 @@ export class PresetWindow {
 	constructor(dialog, storage, storageKey, onAdd) {
 		Object.assign(this, { dialog, storage, storageKey, onAdd });
 		this.list = dialog.querySelector(".presets");
+		this.builtInList = dialog.querySelector(".builtIn");
+		this.customList = dialog.querySelector(".custom");
+		this.none = dialog.querySelector(".none");
 		this.message = dialog.querySelector(".message");
 		this.link = dialog.querySelector(".link");
 		this.addButton = dialog.querySelector(".add");
@@ -65,6 +68,8 @@ export class PresetWindow {
 		this.opened.clear();
 		this.update();
 		this.dialog.showModal();
+		this.list.focus(); // Otherwise it could be a remove button, as rows are disabled while they load
+		this.list.scrollTop = 0;
 		await this.ready;
 		this.update();
 		for (const preset of this.presets) {
@@ -106,7 +111,7 @@ export class PresetWindow {
 			this.link.value = "";
 			this.message.textContent = index.skipped > 0 ? `${index.skipped} of its recordings can't be used.` : "";
 			this.update();
-			this.list.lastElementChild.scrollIntoView({ block: "nearest" });
+			this.list.scrollTop = this.list.scrollHeight; // It's the last one
 		} catch (error) {
 			this.message.textContent = `Couldn't add this link: ${error.message}.`;
 		}
@@ -118,8 +123,11 @@ export class PresetWindow {
 	remove(preset) {
 		this.added = this.added.filter((other) => other !== preset);
 		this.picked.delete(preset.url);
+		this.opened.delete(preset.url);
 		this.save();
 		this.update();
+		this.message.textContent = `Removed ${preset.name}.`;
+		this.list.focus({ preventScroll: true }); // As the button which had it is gone
 	}
 
 	getRecordings(url) {
@@ -152,7 +160,9 @@ export class PresetWindow {
 		// Rebuilding would lose the keyboard's place
 		const focused = this.list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
 		const top = this.list.scrollTop;
-		this.list.replaceChildren(...this.presets.map((preset) => this.buildPreset(preset)));
+		this.builtInList.replaceChildren(...this.builtIn.map((preset) => this.buildPreset(preset)));
+		this.customList.replaceChildren(...this.added.map((preset) => this.buildPreset(preset, true)));
+		this.none.hidden = this.added.length > 0;
 		this.list.scrollTop = top;
 		if (focused) {
 			const element = [...this.list.querySelectorAll("[data-key]")].find((element) => element.dataset.key === focused);
@@ -183,7 +193,21 @@ export class PresetWindow {
 		return { row, box };
 	}
 
-	buildPreset({ url, name, author, description }) {
+	buildRemoveButton(preset) {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "icon remove";
+		button.dataset.key = `${preset.url} remove`;
+		button.title = "Remove from list";
+		button.setAttribute("aria-label", `Remove ${preset.name} from list`);
+		button.innerHTML = `<span class="picture close"></span>`;
+		button.addEventListener("click", () => this.remove(preset));
+		return button;
+	}
+
+	// Only custom presets can be removed
+	buildPreset(preset, isCustom = false) {
+		const { url, name, author, description } = preset;
 		const item = document.createElement("li");
 		item.dataset.url = url;
 		const index = this.indexes.get(url);
@@ -211,6 +235,7 @@ export class PresetWindow {
 		const top = document.createElement("div");
 		top.className = "preset";
 		top.append(arrow, row);
+		if (isCustom) top.append(this.buildRemoveButton(preset));
 		item.append(top);
 		if (isOpen) {
 			item.append(...recordings.map((recording) => {

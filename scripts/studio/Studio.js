@@ -18,6 +18,7 @@ import { watchMouseKeys, isMouseKey } from "./MouseBindings.js";
 import { Menus } from "./Menus.js";
 import { Meter, MeterGroup } from "./Meter.js";
 import { Metronome } from "./Metronome.js";
+import { Mixing } from "./Mixing.js";
 import { MissingSearch } from "./MissingSearch.js";
 import { addCloseButton, getElement, isTyping } from "./Page.js";
 import { Playback } from "./Playback.js";
@@ -43,7 +44,7 @@ const DEFAULT_LAYOUT = {
 		{ type: "tabs", panels: ["files"], active: "files", size: 320 },
 		{ type: "tabs", panels: ["timeline"], active: "timeline" },
 		{ type: "split", direction: "column", size: 250, children: [
-			{ type: "tabs", panels: ["clip"], active: "clip", size: 400 },
+			{ type: "tabs", panels: ["clip", "sentence"], active: "clip", size: 400 },
 			{ type: "tabs", panels: ["video"], active: "video", size: 200 }
 		] }
 	]
@@ -58,6 +59,7 @@ class Studio {
 		this.docking = new Docking(getElement("dock"), getElement("parked"), {
 			files: { title: "Files", element: getElement("filesPanel"), side: "left" },
 			clip: { title: "Clip", element: getElement("clipPanel"), side: "right" },
+			sentence: { title: "Sentence", element: getElement("sentencePanel"), side: "right", beside: "clip" },
 			video: { title: "Video", element: getElement("videoPanel"), side: "right" },
 			timeline: { title: "Timeline", element: getElement("timeline") }
 		}, "timeline", DEFAULT_LAYOUT, "phomeme-layout");
@@ -98,6 +100,7 @@ class Studio {
 		this.presets = new PresetFiles(this);
 		this.missing = new MissingSearch(this);
 		this.saving = new Saving(this);
+		this.mixing = new Mixing(this);
 		this.audioExport = new AudioExportWindow(this);
 		this.dropping = new Dropping(this);
 		this.menus = new Menus(this);
@@ -138,6 +141,7 @@ class Studio {
 		return new TimelineInput(this.view, this.project, {
 			select: (ids) => this.select(ids),
 			openClip: (clip, time) => this.tabs.openClip(clip, time),
+			openSentence: (clip, time) => this.mixing.editClip(clip, time),
 			renameLabel: (label) => this.timing.startRenaming(label),
 			selectGap: (track, time) => this.selectGap(track, time),
 			activateTrack: (id) => this.activateTrack(id),
@@ -173,6 +177,7 @@ class Studio {
 		this.files.addUsed();
 		this.files.list.update();
 		this.clipPanel.update();
+		this.mixing.panel.update();
 		this.videoPanel.update();
 		this.grid.showTempo();
 		this.tabs.showNames();
@@ -217,7 +222,7 @@ class Studio {
 			// Closing a menu returns the focus, but nobody clicked here. Delete would remove a file instead of a clip
 			if (!(e.relatedTarget && e.relatedTarget.closest(".menu"))) this.setArea("files");
 		});
-		getElement("clipPanel").addEventListener("pointerdown", () => this.setArea("clips"));
+		for (const id of ["clipPanel", "sentencePanel"]) getElement(id).addEventListener("pointerdown", () => this.setArea("clips"));
 		getElement("lanes").addEventListener("pointerdown", () => this.setArea("clips"));
 	}
 
@@ -238,6 +243,7 @@ class Studio {
 		this.view.gap = null;
 		if (ids.size > 0) this.setArea("clips");
 		this.clipPanel.update();
+		this.mixing.panel.update();
 		this.view.queueDraw();
 	}
 
@@ -290,6 +296,7 @@ class Studio {
 
 	setRange(range) {
 		this.view.range = range;
+		this.mixing.panel.update(); // A range can select part of a sentence
 		this.view.queueDraw();
 	}
 
@@ -421,6 +428,8 @@ class Studio {
 			}
 			const id = keys && this.shortcuts.find(keys);
 			if (!id) return;
+			// After Shift+Tab reaches a button, Tab carries on to the next one
+			if (keys === "Tab" && e.target.matches("button:focus-visible, input:focus-visible, select:focus-visible")) return;
 			const command = getCommand(id);
 			// Text boxes need most keys for themselves
 			if (isTyping(e.target) && !(WORKS_WHILE_TYPING.includes(id) && (e.ctrlKey || e.metaKey))) return;

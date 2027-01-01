@@ -15,6 +15,7 @@ export class Overview {
 		this.total = 0;
 		this.clips = [];
 		this.rows = 1;
+		this.drag = null; // { part, x, start, length, total }
 		this.picture = document.createElement("canvas");
 		this.addDragging();
 	}
@@ -56,7 +57,6 @@ export class Overview {
 	addDragging() {
 		const canvas = this.canvas;
 		const toX = (e) => e.clientX - canvas.getBoundingClientRect().left;
-		let drag = null;
 		const showCursor = (e) => {
 			canvas.style.cursor = { start: "ew-resize", end: "ew-resize", middle: "grab", outside: "pointer" }[this.findPart(toX(e))];
 		};
@@ -71,11 +71,12 @@ export class Overview {
 				this.onChange(start, this.length);
 				part = "middle";
 			}
-			drag = { part: part, x: x, start: start, length: this.length };
+			this.drag = { part: part, x: x, start: start, length: this.length, total: this.total };
 			canvas.setPointerCapture(e.pointerId);
 			if (part === "middle") canvas.style.cursor = "grabbing";
 		});
 		canvas.addEventListener("pointermove", (e) => {
+			const { drag } = this;
 			if (!this.total) return;
 			if (!drag) {
 				showCursor(e);
@@ -84,7 +85,7 @@ export class Overview {
 			const moved = (toX(e) - drag.x) / this.scale;
 			const end = drag.start + drag.length;
 			if (drag.part === "middle") {
-				this.onChange(drag.start + moved, drag.length);
+				this.onChange(Math.min(this.total - drag.length, drag.start + moved), drag.length);
 			} else if (drag.part === "start") {
 				// The other end stays still
 				const start = Math.max(0, Math.min(end - 1, drag.start + moved));
@@ -93,8 +94,9 @@ export class Overview {
 				this.onChange(drag.start, Math.max(1, Math.min(this.total - drag.start, drag.length + moved)));
 			}
 		});
-		const finish = function(e) {
-			drag = null;
+		const finish = (e) => {
+			this.drag = null;
+			if (this.latest) this.draw(...this.latest);
 			showCursor(e);
 		};
 		canvas.addEventListener("pointerup", finish);
@@ -139,14 +141,16 @@ export class Overview {
 	}
 
 	draw(start, length, total, playhead) {
-		Object.assign(this, { start, length, total });
+		this.latest = [start, length, total, playhead];
+		// The total gets smaller while scrolling back from past the end, but that would move the box away from the mouse
+		Object.assign(this, { start, length, total: this.drag ? Math.max(total, this.drag.total) : total });
 		const ratio = window.devicePixelRatio || 1;
 		const context = this.context;
 		this.width = this.canvas.clientWidth;
 		const height = this.canvas.clientHeight;
 		this.canvas.width = Math.round(this.width * ratio);
 		this.canvas.height = Math.round(height * ratio);
-		if (!total || !this.canvas.width || !this.canvas.height) return;
+		if (!this.total || !this.canvas.width || !this.canvas.height) return;
 		this.drawPicture(height, ratio);
 		context.drawImage(this.picture, 0, 0);
 		context.setTransform(ratio, 0, 0, ratio, 0, 0);

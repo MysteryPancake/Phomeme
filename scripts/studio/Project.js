@@ -7,7 +7,7 @@
 // clips: { id, group, track, start, offset, duration, volume, pan }, where the offset is how far into the recording it begins.
 // Linked timeline clips share a numeric link ID.
 // Reversed clips also have "reversed", and play the same part of the recording backwards
-
+// sentences: see Sentences.js. Clips which belong to one also have its ID, as "sentence", and "parts"
 
 export const UNDO_LIMIT = 200;
 export const DEFAULT_TEMPO = 120;
@@ -27,7 +27,7 @@ export function getLastOrder(stack) {
 }
 
 export function createState() {
-	return { nextId: 1, bpm: DEFAULT_TEMPO, ...DEFAULT_SIGNATURE, groups: [], tracks: [], clips: [] };
+	return { nextId: 1, bpm: DEFAULT_TEMPO, ...DEFAULT_SIGNATURE, groups: [], tracks: [], clips: [], sentences: [] };
 }
 
 // Everything belonging to one open project: its state, its history and what was last saved

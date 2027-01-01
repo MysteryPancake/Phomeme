@@ -3,6 +3,17 @@ Simple sentence mixing tool.
 
 https://mysterypancake.github.io/Phomeme
 
+## How to use
+1. Import a recording and its transcript (Gentle JSON or a Praat TextGrid), or add a preset voice
+2. Press Tab, type a sentence and press Enter
+3. Select any part of it, or of any clip with a transcript, to change how it's chosen or pick an alternative in the Sentence panel
+
+Sentences stay editable, even after saving and reopening.
+
+This is a new editor and it's still in progress. The [old mixer](https://mysterypancake.github.io/Phomeme/old-mixer.html) can also copy the timing of another recording, and export to Adobe Audition.
+
+To run it yourself, use `run.bat` on Windows or `sh run.sh` on Mac and Linux. Both need Python.
+
 ## Experiments
 
 These were all made using the old version of Phomeme from around 2017.
@@ -11,3 +22,16 @@ These were all made using the old version of Phomeme from around 2017.
 [![See D Again](https://img.youtube.com/vi/MHPQJgmPjko/mqdefault.jpg)](https://youtu.be/MHPQJgmPjko)
 [![Bon Appétit](https://img.youtube.com/vi/oEyb8g7Ze-w/mqdefault.jpg)](https://youtu.be/oEyb8g7Ze-w)
 [![Pitch Aligned](https://img.youtube.com/vi/aPsaWqvyO6E/mqdefault.jpg)](https://youtu.be/aPsaWqvyO6E)
+
+## Credits
+Used by Phomeme:
+- [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) for pronunciations
+- [Gentle](https://github.com/lowerquality/gentle) for aligning transcripts in the old mixer, and its JSON format
+- [Praat](https://www.praat.org) for the TextGrid format, which [WebMAUS](https://clarin.phonetik.uni-muenchen.de/BASWebServices/interface/WebMAUSBasic) can export
+
+Only used for inspiration:
+- [TD-PSOLA](https://github.com/sannawag/TD-PSOLA) by sannawag for pitch shifting
+- [OpenUtau](https://github.com/openutau/OpenUtau) for pitch detection
+- [PocketSphinx](https://github.com/cmusphinx/pocketsphinx) and [Kaldi](https://kaldi-asr.org) (used by Gentle) for transcript alignment
+- [Source SDK](https://github.com/ValveSoftware/source-sdk-2013) by Valve for reading FacePoser transcripts
+- [Audacity](https://www.audacityteam.org), [FL Studio](https://www.image-line.com/fl-studio) and [Adobe Audition](https://www.adobe.com/products/audition.html) for design

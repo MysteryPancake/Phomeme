@@ -56,8 +56,8 @@
 		<!-- The panels wait here until they're docked, and return here when closed -->
 		<div id="parked" hidden>
 			<div id="filesPanel">
-				<input type="file" id="audioFiles" accept="audio/*,video/*,.json,.TextGrid" multiple tabindex="-1" aria-label="Audio, videos and transcripts">
-				<input type="file" id="transcriptFile" accept=".json,.TextGrid" tabindex="-1" aria-label="Transcript">
+				<input type="file" id="audioFiles" accept="audio/*,video/*,.json,.TextGrid,.vdat" multiple tabindex="-1" aria-label="Audio, videos and transcripts">
+				<input type="file" id="transcriptFile" accept=".json,.TextGrid,.vdat" tabindex="-1" aria-label="Transcript">
 				<div id="fileColumns" role="group" aria-label="Columns"></div>
 				<ul id="files" role="listbox" aria-label="Files" aria-multiselectable="true" tabindex="0"></ul>
 			</div>
@@ -72,6 +72,19 @@
 					<label class="field">Start <input type="text" id="clipStart" class="time" autocomplete="off" spellcheck="false"></label>
 					<label class="field">Length <input type="text" id="clipLength" class="time" autocomplete="off" spellcheck="false"></label>
 					<label class="tick"><input type="checkbox" id="clipReversed">Reverse</label>
+				</div>
+			</div>
+			<div id="sentencePanel" class="panel">
+				<div id="sentenceSettings" class="settings" hidden>
+					<label class="field" title="How much it matters that the same sounds come before">Before <input type="text" id="sentenceBefore" class="time" autocomplete="off" spellcheck="false"></label>
+					<label class="field" title="How much it matters that the same sounds come after">After <input type="text" id="sentenceAfter" class="time" autocomplete="off" spellcheck="false"></label>
+					<label class="field" title="How much it matters that the length is normal">Duration <input type="text" id="sentenceDuration" class="time" autocomplete="off" spellcheck="false"></label>
+					<label class="field" title="How much to avoid cutting between recordings">Fewer cuts <input type="text" id="sentenceCuts" class="time" autocomplete="off" spellcheck="false"></label>
+					<label class="tick"><input type="checkbox" id="sentenceWholeWords">Whole words</label>
+					<label class="tick"><input type="checkbox" id="sentenceSimilar">Similar phonemes</label>
+					<label class="field">Say as <input type="text" id="sentenceSay" autocomplete="off" spellcheck="false"></label>
+					<div id="sentenceAlternatives" class="alternatives" role="listbox" aria-label="Alternatives" hidden></div>
+					<p class="message" role="status"></p>
 				</div>
 			</div>
 			<div id="timeline">
@@ -137,7 +150,7 @@
 							<dt>Split out a word or phoneme</dt><dd>Hold Shift and drag it. Anywhere in a word works, or drag a phoneme by its label</dd>
 							<dt>Split out the selected time</dt><dd>Hold Shift and drag inside it</dd>
 							<dt>Select all of a clip</dt><dd>Double click between words</dd>
-							<dt>Open a recording in single view</dt><dd>Double click a clip’s title bar or the recording in the Files panel</dd>
+							<dt>Open a recording in single view</dt><dd>Double click it in the Files panel, or right click a clip</dd>
 							<dt>Export audio</dt><dd>Choose File &gt; Export audio... to save the session or a time selection as WAV or MP3</dd>
 							<dt>Preview video</dt><dd>Play or drag the playhead with the Video panel open. If it’s closed, choose Video in the Window menu</dd>
 							<dt>Open only its audio, transcript or video</dt><dd>Double click that file inside its group in the Files panel. Each has its own tab</dd>
@@ -146,6 +159,8 @@
 							<dt>Link clips across tracks</dt><dd>Select the clips, then right click and choose Link. Choose Unlink to edit them separately</dd>
 							<dt>Fix the timing of a word or phoneme</dt><dd>Drag a boundary in single view. This updates every clip using the transcript</dd>
 							<dt>Change the text of a word or phoneme</dt><dd>Double click its label in single view. This also updates every clip using the transcript</dd>
+							<dt>Move or select a whole sentence</dt><dd>Drag or click its title. Double click it to change its text or pack</dd>
+							<dt>Change words or phonemes in a clip</dt><dd>Select them, then use the Sentence panel. Click an alternative to use it</dd>
 							<dt>Select the gap between clips</dt><dd>Double click it</dd>
 							<dt>Clear the range</dt><dd>Click a track, or Escape</dd>
 							<dt>Resize a track</dt><dd>Drag its bottom edge, double click to reset</dd>
@@ -182,17 +197,37 @@
 			<div class="window">
 				<h2 id="addPresetTitle">Add preset</h2>
 				<div class="windowBody">
-					<ul class="presets"></ul>
+					<div class="presets" tabindex="-1">
+						<h3 id="builtInPresets">Built-in</h3>
+						<ul class="builtIn" aria-labelledby="builtInPresets"></ul>
+						<h3 id="customPresets">Custom</h3>
+						<ul class="custom" aria-labelledby="customPresets"></ul>
+						<p class="none">Presets you add by link will appear here.</p>
+					</div>
+					<form>
+						<input type="text" class="link" placeholder="Link to a GitHub repository or index.json" aria-label="Link to another preset" autocomplete="off" spellcheck="false" required>
+						<button type="submit">Add link</button>
+					</form>
 				</div>
-				<form>
-					<input type="text" class="link" placeholder="Link to a GitHub repository or index.json" aria-label="Link to another preset" autocomplete="off" spellcheck="false" required>
-					<button type="submit">Add link</button>
-				</form>
 				<div class="windowEnd">
 					<button class="add primary">Add</button>
 					<p class="message" role="status"></p>
 				</div>
 			</div>
+		</dialog>
+		<dialog id="sentenceWindow" aria-labelledby="sentenceTitle">
+			<form class="window">
+				<h2 id="sentenceTitle"></h2>
+				<div class="windowBody">
+					<input type="text" id="sentenceText" placeholder="Type a sentence, word or phoneme" aria-label="Sentence" aria-controls="sentenceOptions" autocomplete="off">
+					<label id="sentenceUse">Use <select id="sentenceSources"></select></label>
+					<div id="sentenceOptions" class="alternatives" role="listbox" aria-label="Alternatives" hidden></div>
+				</div>
+				<div class="windowEnd">
+					<button type="submit" class="primary"></button>
+					<p class="message" role="status"></p>
+				</div>
+			</form>
 		</dialog>
 		<dialog id="exportAudio" aria-labelledby="audioTitle">
 			<form class="window">
