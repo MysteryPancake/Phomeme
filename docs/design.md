@@ -82,7 +82,7 @@ This is only possible when the recording's next label matches the one being repl
 ## The editor
 A multitrack audio editor with tools specific to phonetics.
 - Loads audio with any supported alignment, or creates the alignment itself
-- Dragging a clip's edge trims it, Shift+dragging the edge stretches it. On edges and boundaries, the author wants Shift to always mean stretching. Inside a clip it splits instead
+- Dragging a clip's edge trims it, Shift+dragging the edge stretches it. Where two clips touch, both change so the outer ends stay still, unless Ctrl is held. Clips which carry on from each other look like one clip with a dotted line, and J joins them. On edges and boundaries, the author wants Shift to always mean stretching. Inside a clip it splits instead
 - All editing is nondestructive: clips store settings, and the source audio is never changed
 - Settings have "reset to defaults" buttons
 - Processing is optional. pitch correction, stretching, alignment to labels and so on are each switched on separately. Most are off unless they make sense for the task. A clip with nothing switched on plays the original audio untouched

@@ -29,6 +29,7 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 - `scripts/audio/Resample.js`: interpolation and sample rate conversion shared by the studio audio exporter and PSOLA
 - `scripts/audio/Spectrum.js`: draws spectrograms, for `scripts/studio/Spectrogram.js`. Single view has one below the waveform
 - `scripts/psola/`: pitch, stretch and formant shifting library. `scripts/studio/VoiceWorker.js` runs it in a worker, for `Shifter.js`, which makes the sound of clips whose pitch, length or formants were changed, and `PitchLines.js`, which finds the peaks and pitch to draw. Pitch detection settings belong to recordings, see "Peaks, pitch lines and detection" in `docs/studio.md`. Read `docs/psola.md` before changing it
+- `scripts/studio/Neighbours.js`: clips which touch share their edge, and can be joined if the recording carries on between them, which is drawn as a dotted line. See "Neighbouring clips" in `docs/studio.md`
 - `scripts/studio/Crossfades.js`: clips which overlap on a track fade into each other, with `scripts/psola/Joins.js` lining up their peaks. So do clips which touch in a sentence, and single clips can fade in and out. The ends of every clip also get a tiny hidden fade, so they don't pop. See "Crossfades" and "Softened ends" in `docs/studio.md`
 - `presets.json`: list of hosted voices, see below
 - `tools/lookup/lookup.json`: maps aligner-specific phoneme symbols to general ones. Loaded by `old-mixer.html`. Generated from the text files beside it by `tools/generate-lookup.js`

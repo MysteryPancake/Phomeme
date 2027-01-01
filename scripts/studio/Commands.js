@@ -40,6 +40,7 @@ export const COMMANDS = [
 	{ id: "paste", group: "Editing", label: "Paste at playhead", keys: ["Ctrl+V"], dragging: "edit", run: (studio) => studio.editing.paste(), canRun: (studio) => studio.editing.copied.clips.length > 0 },
 	{ id: "duplicate", group: "Editing", label: "Duplicate", keys: ["Ctrl+D"], dragging: "edit", run: (studio) => studio.editing.duplicate(), canRun: (studio) => studio.selected.length > 0 },
 	{ id: "delete", group: "Editing", label: "Delete", keys: ["Delete", "Backspace"], usesFiles: true, dragging: "edit", run: (studio) => studio.editing.delete(), canRun: (studio) => studio.editing.canDelete },
+	{ id: "deleteWhole", group: "Editing", label: "Delete whole clips", keys: ["Ctrl+Delete", "Ctrl+Backspace"], dragging: "edit", run: (studio) => studio.editing.deleteWhole(), canRun: (studio) => studio.editing.wholeClips.size > 0 },
 	{ id: "selectAll", group: "Editing", label: "Select all", keys: ["Ctrl+A"], where: "open", usesFiles: true, dragging: "edit", run: (studio) => studio.selectAll(), canRun: (studio) => studio.canSelectAll },
 	{ id: "addSentence", group: "Editing", label: "Add sentence", name: "Add sentence...", keys: ["Tab"], once: true, dragging: "never", run: (studio) => studio.mixing.window.show() },
 	{ id: "addTrack", group: "Editing", label: "Add track", keys: ["T"], once: true, hasButton: true, dragging: "edit", run: (studio) => studio.editing.addTrack() },
@@ -49,6 +50,7 @@ export const COMMANDS = [
 	{ id: "rippleTool", group: "Tools", label: "Ripple edit tool", keys: ["E"], hasButton: true, run: (studio) => studio.editing.setTool("ripple") },
 
 	{ id: "split", group: "Clips", label: "Split at playhead", keys: ["C", "K"], dragging: "edit", run: (studio) => studio.editing.split(), canRun: (studio) => studio.editing.canSplit },
+	{ id: "join", group: "Clips", label: "Join", keys: ["J"], once: true, dragging: "edit", run: (studio) => studio.editing.join(), canRun: (studio) => studio.editing.joinable.size > 0 },
 	{ id: "moveStart", group: "Clips", label: "Move start to playhead", keys: ["["], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(true) },
 	{ id: "moveEnd", group: "Clips", label: "Move end to playhead", keys: ["]"], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(false) },
 	{ id: "trimStart", group: "Clips", label: "Trim start to playhead", keys: ["Ctrl+["], dragging: "edit", run: (studio) => studio.editing.trimToPlayhead(true), canRun: (studio) => studio.editing.canTrimToPlayhead(true) },
@@ -59,7 +61,7 @@ export const COMMANDS = [
 	{ id: "group", group: "Files", label: "Group", keys: ["Ctrl+G"], usesFiles: true, once: true, dragging: "never", run: (studio) => studio.fileGroups.group(studio.files.getSelected()), canRun: (studio) => studio.area === "files" && studio.files.getSelected().length > 1 && studio.files.getSelected().some((file) => !studio.library.getGroup(file.id)) },
 	{ id: "ungroup", group: "Files", label: "Ungroup", keys: ["Ctrl+Shift+G"], usesFiles: true, once: true, dragging: "never", run: (studio) => studio.fileGroups.ungroup(studio.files.getSelected()), canRun: (studio) => studio.area === "files" && studio.files.getSelected().some((file) => studio.library.getGroup(file.id)) },
 
-	{ id: "rippleDelete", group: "Ripple", label: "Ripple delete", keys: ["Shift+Delete", "Ctrl+Delete", "Ctrl+Backspace"], dragging: "edit", run: (studio) => studio.editing.rippleDelete(), canRun: (studio) => studio.editing.canRippleDelete },
+	{ id: "rippleDelete", group: "Ripple", label: "Ripple delete", keys: ["Shift+Delete", "Shift+Backspace"], dragging: "edit", run: (studio) => studio.editing.rippleDelete(), canRun: (studio) => studio.editing.canRippleDelete },
 	{ id: "rippleCut", group: "Ripple", label: "Ripple cut", keys: ["Ctrl+Shift+X"], dragging: "edit", run: (studio) => studio.editing.rippleCut(), canRun: (studio) => studio.copyable.length > 0 },
 	{ id: "ripplePaste", group: "Ripple", label: "Ripple paste at playhead", keys: ["Ctrl+Shift+V"], dragging: "edit", run: (studio) => studio.editing.paste(true), canRun: (studio) => studio.editing.copied.clips.length > 0 },
 	{ id: "rippleDuplicate", group: "Ripple", label: "Ripple duplicate", keys: ["Ctrl+Shift+D"], dragging: "edit", run: (studio) => studio.editing.duplicate(true), canRun: (studio) => studio.selected.length > 0 },

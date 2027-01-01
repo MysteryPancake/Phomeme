@@ -53,6 +53,7 @@ import { addTap, getTappedTempo, TempoTapper } from "../../scripts/studio/TempoT
 import { followTiming } from "../../scripts/studio/ClipTiming.js";
 import { Timing } from "../../scripts/studio/Timing.js";
 import { TimelineView } from "../../scripts/studio/TimelineView.js";
+import { carriesOn, findContinued, findJoinable, mergeClips, moveEdge, splitJunction } from "../../scripts/studio/Neighbours.js";
 import { createInterpolator } from "../../scripts/audio/Resample.js";
 import { planAudio, renderAudio } from "../../scripts/studio/AudioExport.js";
 import { createWav } from "../../scripts/studio/Wav.js";
@@ -147,6 +148,80 @@ function checkStretching() {
 	controls.show(state.clips[0].pitch, 1, state.clips[0].formants);
 	check("Pitch and formants stop at four octaves", controls.pitch.number.value === "+48 st" && controls.formants.number.value === "-48 st" && controls.pitch.limit(100) === 48 && controls.formants.limit(-100) === -48);
 	check("Reads typed pitches and stretches", parsePitch("-3.5 st") === -3.5 && parsePitch(formatPitch(7)) === 7 && parsePitch("up") === null && parseStretch("80%") === -20 && parseStretch(formatStretch(5)) === 5 && parseStretch("-5") === null);
+}
+
+// Clips which touch: moving the edge they share, and joining them
+function checkNeighbours() {
+	// The recording is 10 seconds, from 1 to 11, and it's split at 5
+	const create = (edit = () => {}) => {
+		const state = createExample();
+		edit(state);
+		splitClips(state, idsOf([state.clips[0]]), 5);
+		return state;
+	};
+	const describe = (state) => [...state.clips].sort((a, b) => a.track - b.track || a.start - b.start).map((clip) => [clip.start, clipEnd(clip), clip.offset, getSourceEnd(clip)].map((value) => Number(value.toFixed(4))).join(" ")).join(", ");
+	const move = (state, time, isStart, options) => {
+		moveEdge(state, state.clips.find((clip) => isClose(isStart ? clip.start : clipEnd(clip), 5)), time, isStart, options);
+		return describe(state);
+	};
+	const expect = (name, found, wanted) => check(name, found === wanted, found);
+	expect("Dragging a shared edge trims both clips, from either side", [move(create(), 7, false), move(create(), 3, true)].join(" / "), "1 7 0 6, 7 11 6 10 / 1 3 0 2, 3 11 2 10");
+	expect("Stretching a shared edge stretches both, and keeps the outer ends", [move(create(), 7, false, { isStretching: true }), move(create(), 3, true, { isStretching: true })].join(" / "), "1 7 0 4, 7 11 4 10 / 1 3 0 4, 3 11 4 10");
+	expect("Either clip can be changed by itself", [move(create(), 4, false, { isAlone: true }), move(create(), 7, false, { isStretching: true, isAlone: true })].join(" / "), "1 4 0 3, 5 11 4 10 / 1 7 0 4, 5 11 4 10");
+	expect("Shared edges stop before either clip disappears", move(create(), 20, false), "1 10.999 0 9.999, 10.999 11 9.999 10");
+	expect("Stretching a shared edge stops at the limit of either clip", move(create(), 20, false, { isStretching: true }), "1 10.4 0 4, 10.4 11 4 10");
+	const uneven = create();
+	move(uneven, 7, false, { isStretching: true });
+	moveEdge(uneven, uneven.clips[0], 4, false);
+	expect("Dragging a shared edge never repeats or skips part of a recording", describe(uneven), "1 4 0 4, 4 11 4 10");
+	const whole = createExample();
+	addClip(whole, whole.groups[0], whole.tracks[0].id, 11);
+	moveEdge(whole, whole.clips[0], 8, false);
+	expect("A clip beside a whole recording can still be trimmed", describe(whole), "1 8 0 7, 11 21 0 10");
+	const linked = create((state) => {
+		state.clips.push({ ...state.clips[0], id: state.nextId++, track: state.tracks[1].id });
+		linkClips(state, idsOf(state.clips));
+	});
+	expect("Linked clips on other tracks share their edges too", move(linked, 7, false, { isStretching: true }), "1 7 0 4, 7 11 4 10, 1 7 0 4, 7 11 4 10");
+	expect("Joining linked clips joins those on every track", (mergeClips(linked, idsOf([linked.clips[0], linked.clips[2]])), `${describe(linked)} ${linked.clips[0].link === linked.clips[1].link}`), "1 11 0 10, 1 11 0 10 true");
+
+	const plain = create();
+	const before = JSON.stringify(createExample().clips);
+	mergeClips(plain, idsOf(plain.clips));
+	check("Joining undoes a split exactly", JSON.stringify(plain.clips) === before, JSON.stringify(plain.clips));
+	const backwards = create((state) => { state.clips[0].reversed = true; });
+	check("Reversed clips carry on from each other too", findContinued(backwards).size === 1);
+	mergeClips(backwards, idsOf(backwards.clips));
+	expect("Reversed clips can be joined", describe(backwards), "1 11 0 10");
+	const different = create();
+	move(different, 9, false, { isStretching: true });
+	Object.assign(different.clips[0], { pitch: 2, volume: -6, fadeIn: 0.5, fadeOut: 0.5 });
+	const [joined] = mergeClips(different, idsOf(different.clips));
+	check("Joining uneven clips keeps both ends, and uses the settings of the longest", describe(different) === "1 11 0 10" && joined.stretch === undefined && joined.pitch === 2 && joined.volume === -6 && joined.fadeIn === 0.5 && joined.fadeOut === undefined, JSON.stringify(joined));
+	const moved = create();
+	const right = idsOf([moved.clips[1]]);
+	moveClips(moved, right, 1, 0);
+	const isApart = findJoinable(moved, idsOf(moved.clips)).length === 0 && findContinued(moved).size === 0;
+	moveClips(moved, right, -1, 0);
+	check("Moving a clip away separates it, and putting it back continues it", isApart && findContinued(moved).has([...right][0]));
+	slipClips(moved, right, 1);
+	check("Clips which play something else can't be joined", !carriesOn(...moved.clips) && mergeClips(moved, idsOf(moved.clips)).length === 0 && moved.clips.length === 2);
+
+	const unsplit = createExample();
+	const junction = { clip: unsplit.clips[0], start: 3, time: 5, end: 6, isStart: false };
+	moveEdge(unsplit, splitJunction(unsplit, junction), 4, false, { isStretching: true });
+	expect("Stretching between two words only changes those", describe(unsplit), "1 3 0 2, 3 4 2 4, 4 6 4 5, 6 11 5 10");
+	check("They fade into each other once their lengths are different", findFades(unsplit).filter((fade) => fade.isJoin).length === 3 && findFades(create()).length === 0);
+
+	// A sentence whose clip was split between its parts
+	const spoken = createExample();
+	Object.assign(spoken.clips[0], { sentence: 50, parts: [1, 2] });
+	spoken.sentences.push({ id: 50, words: [{ parts: [{ id: 1, joins: false }] }, { parts: [{ id: 2, joins: false }] }] });
+	splitClips(spoken, idsOf(spoken.clips), 5);
+	Object.assign(spoken.clips[0], { parts: [1] });
+	Object.assign(spoken.clips[1], { parts: [2] });
+	mergeClips(spoken, idsOf(spoken.clips));
+	check("Joining a sentence keeps what it says", spoken.clips[0].sentence === 50 && spoken.clips[0].parts.join() === "1,2" && spoken.sentences[0].words[1].parts[0].joins);
 }
 
 function checkSpectrogram() {
@@ -2565,6 +2640,39 @@ function checkEdgeClicks() {
 	check("Clicking an edge of a clip moves the playhead to it", click(102, 60) === "1" && click(1098, 60) === "11" && view.selection.has(clip.id));
 	check("Clicking a clip's name only selects it", click(500, 5) === "" && view.selection.has(clip.id));
 	check("Clicking an edge to select several clips leaves the playhead", click(102, 60, { shiftKey: true }) === "" && click(102, 60, { ctrlKey: true }) === "", calls.join());
+	const keeps = (x, keys) => {
+		const range = { top: 0, bottom: 0, start: 2, end: 4 };
+		Object.assign(view, { range, selection: new Set([clip.id]), isRangeSelected: true, gap: null });
+		const time = click(x, 60, keys);
+		return `${time} ${view.range === range} ${view.selection.has(clip.id)}`;
+	};
+	const kept = [keeps(600, { ctrlKey: true }), keeps(600, { shiftKey: true }), keeps(600, {})];
+	check("Clicking inside a clip with Ctrl or Shift moves the playhead and keeps the time selection", kept.join() === "6 true true,6 true true,6 false false", kept.join());
+	Object.assign(view, { range: null, selection: new Set([clip.id]), isRangeSelected: false });
+
+	// Deleting whole clips, whether the time selection is active or dimmed
+	const deleting = new Project(createSession(createExample()));
+	const ids = () => deleting.state.clips.map((item) => item.id);
+	const first = deleting.state.clips[0];
+	const all = ids();
+	const others = all.filter((id) => id !== first.id).join();
+	const editing = Object.assign(Object.create(ClipEditing.prototype), { project: deleting, view, studio: { area: "clips", get selected() { return deleting.state.clips.filter((item) => view.selection.has(item.id)); } } });
+	const time = { top: 0, bottom: 0, start: first.start + 0.5, end: first.start + 1 };
+	const deleted = [[true, new Set()], [false, new Set([first.id])]].map(([isRangeSelected, selection]) => {
+		Object.assign(view, { range: time, isRangeSelected, selection, gap: null });
+		editing.deleteWhole();
+		const isRight = ids().join() === others && view.range === time;
+		deleting.undo();
+		return isRight && ids().join() === all.join();
+	});
+	check("Deleting whole clips ignores the time selection, keeps it, and is one undo", deleted.every(Boolean), deleted.join());
+	view.selection = new Set([first.id]);
+	editing.studio.area = "tracks";
+	editing.deleteWhole();
+	check("Deleting whole clips does nothing if tracks were clicked last", ids().join() === all.join());
+	Object.assign(view, { range: null, selection: new Set([clip.id]), isRangeSelected: false });
+
+	checkNeighbourDrags(project, library, lanes);
 
 	// Dragging the playhead past the edge, which waits for the next frame before scrolling
 	const nextFrame = window.requestAnimationFrame;
@@ -2661,6 +2769,54 @@ function checkEdgeClicks() {
 	check("Clicking inside a word moves the playhead to the mouse", click(300, 8) === "3", calls.join());
 	project.state.clips[0].reversed = true;
 	check("Edges of reversed words are where they're drawn", click(602, 8) === "6", calls.join());
+}
+
+// The same as the mouse, on a clip from 1 to 11 which says "yes" from 3 to 5
+function checkNeighbourDrags(example, library, lanes) {
+	const project = new Project(createSession(structuredClone(example.state)));
+	const view = Object.assign(Object.create(TimelineView.prototype), { project, library, edges: new Map(), matches: new Map(), mixes: new Map(), lanes, scroll: 0, zoom: 0.01, scroller: { scrollTop: 0 }, queueDraw() {}, isClipMissing: () => false, range: null, selection: new Set(), playhead: 0 });
+	const actions = {
+		activateRow() {}, activateTrack() {}, seek() {}, finishRange() {},
+		clearRange: () => { view.range = null; }, setRange: (range) => { view.range = range; }, selectRange: (range) => { view.range = range; },
+		select: (ids) => { view.selection = ids; }, join: (ids) => project.change((state) => mergeClips(state, ids))
+	};
+	const input = Object.assign(Object.create(TimelineInput.prototype), { project, view, actions, chosenTool: "select", snapsTo: {}, canSnap: false, drag: null, rulerDrag: null });
+	input.scrollNearEdges = () => {};
+	const spans = () => [...project.state.clips].sort((a, b) => a.start - b.start).map((clip) => `${Number(clip.start.toFixed(2))}-${Number(clipEnd(clip).toFixed(2))}`).join(" ");
+	const send = (x, keys = {}) => ({ button: 0, clientX: x, clientY: 60, pointerId: 1, ...keys });
+	const drag = (from, to, keys, end = () => input.release()) => {
+		input.press(send(from, keys));
+		input.move(send(to, keys));
+		end();
+		return spans();
+	};
+	const shift = { shiftKey: true };
+	const both = { shiftKey: true, ctrlKey: true };
+	const cancelled = drag(302, 402, shift, () => input.cancel());
+	check("Escape puts back a clip which was split by stretching its words", cancelled === "1-11" && project.undoStack.length === 0, cancelled);
+	input.press(send(302, shift));
+	input.release();
+	check("Clicking a boundary without dragging doesn't split it", spans() === "1-11");
+	const stretched = drag(302, 402, shift);
+	check("Shift+dragging between words splits them out and stretches both", stretched === "1-4 4-5 5-11" && project.undoStack.length === 1, stretched);
+	check("The middle of a word is still split out", input.findPiece({ ...input.getPoint(send(450, shift)) }) !== null && input.findJunction(input.getPoint(send(450, shift))) === null);
+	const edges = (keys) => { input.hover = input.getPoint(send(398, keys)); const { edges } = input.findTrimEdge(); input.hover = null; return edges.length; };
+	check("Both sides of a shared edge have brackets, unless only one would change", edges({}) === 2 && edges({ ctrlKey: true }) === 1 && edges(shift) === 2);
+	const results = [drag(498, 448, {}), (project.undo(), drag(495, 445, { ctrlKey: true })), (project.undo(), drag(402, 442, both))];
+	project.undo();
+	check("Ctrl only moves the edge which was pressed", results.join() === "1-4 4-4.5 4.5-11,1-4 4-4.5 5-11,1-4 4.4-5 5-11", results.join());
+	input.press(send(398));
+	input.move(send(348));
+	input.interrupt(() => project.change((state) => splitClips(state, idsOf(state.clips), 2)));
+	input.move(send(298));
+	input.release();
+	check("Splitting while dragging a shared edge keeps hold of it", spans() === "1-2 2-3 3-5 5-11", spans());
+	while (project.undoStack.length > 1) project.undo();
+	input.doubleClick(send(401));
+	check("Double clicking the line between two clips joins them", spans() === "1-5 5-11", spans());
+	view.range = { top: 0, bottom: 0, start: 1, end: 5 };
+	const followed = drag(498, 598, shift);
+	check("A range on a shared edge follows it", followed === "1-6 6-11" && isClose(view.range.end, 6), followed);
 }
 
 // "ab" and "cd" touch at 2, and "ef" is after a gap
@@ -3471,6 +3627,7 @@ checkEdgeClicks();
 checkReversing();
 checkCutting();
 checkStretching();
+checkNeighbours();
 checkDetection();
 checkSpectrogram();
 await checkShifting();

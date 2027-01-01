@@ -174,6 +174,7 @@ class Studio {
 		return new TimelineInput(this.view, this.project, {
 			select: (ids) => this.select(ids),
 			openClip: (clip, time) => this.tabs.openClip(clip, time),
+			join: (ids) => this.editing.join(ids),
 			openSentence: (clip, time) => this.mixing.editClip(clip, time),
 			renameLabel: (label) => this.timing.startRenaming(label),
 			selectGap: (track, time) => this.selectGap(track, time),

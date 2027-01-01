@@ -2,8 +2,9 @@
 // The sound of each fade is made when it's played or drawn, and remembered
 
 import { clipEnd, getSound, getSourceEnd, getSpare, isShifted, MIN_DURATION, SILENT, toRecordingTime, trimLinked } from "./Clips.js";
+import { carriesOn } from "./Neighbours.js";
 import { PitchLines } from "./PitchLines.js";
-import { readFades } from "./Sentences.js";
+import { readFades, USUAL_SETTINGS } from "./Sentences.js";
 import { findRuns } from "./Shifter.js";
 import { alignVoices } from "../psola/Joins.js";
 
@@ -23,18 +24,24 @@ function isSameSound(first, second) {
 	return describe(first) === describe(second) && Math.abs(gap) < 1e-6;
 }
 
+// Clips in a sentence, or which carry on from each other with different settings, fade without being asked to
+function isUsuallyFaded(first, second) {
+	return Boolean(second.sentence && second.sentence === first.sentence) || carriesOn(first, second);
+}
+
 function isTouching(first, second) {
 	return Math.abs(second.start - clipEnd(first)) < TOUCHING;
 }
 
 // Clips which touch can only fade by using some of the recording they hide. "lead" is how much earlier than its start the second clip is heard, and
-// "tail" is how much later than its end the first one is. Until the user changes them, clips in a sentence have the same amount of each, and others have none.
+// "tail" is how much later than its end the first one is. Until the user changes them, clips from isUsuallyFaded have the same amount of each, and others have none.
 // getFade is from readFades in Sentences.js
 function findJoin(state, first, second, getFade) {
 	if (isSameSound(first, second)) return null;
 	const [tailSpare, leadSpare] = [getSpare(state, first, false), getSpare(state, second, true)];
 	const isSentence = second.sentence && second.sentence === first.sentence;
-	const usual = isSentence ? Math.min(getFade(first, second) / 2, first.duration / 2, second.duration / 2, tailSpare, leadSpare) : 0;
+	const fade = isSentence ? getFade(first, second) : USUAL_SETTINGS.fade;
+	const usual = isUsuallyFaded(first, second) ? Math.min(fade / 2, first.duration / 2, second.duration / 2, tailSpare, leadSpare) : 0;
 	const lead = Math.min(second.lead ?? usual, leadSpare, first.duration);
 	const tail = Math.min(first.tail ?? usual, tailSpare, second.duration);
 	return lead + tail < SHORTEST ? null : { first: first, second: second, start: second.start - lead, end: second.start + tail, isJoin: true };
@@ -197,9 +204,9 @@ export function getNaturalMiddle(match) {
 export const LOWEST_MIDDLE = 0;
 export const HIGHEST_MIDDLE = 1;
 
-// Clips in a sentence fade unless they have a length of 0, so that's kept
-function setLength(clip, name, length, isSentence = false) {
-	if (length < SHORTEST && !isSentence) delete clip[name];
+// Some clips fade unless they have a length of 0, so that's kept
+function setLength(clip, name, length, isUsual = false) {
+	if (length < SHORTEST && !isUsual) delete clip[name];
 	else clip[name] = length < SHORTEST ? 0 : length;
 }
 
@@ -218,7 +225,7 @@ export function moveFade(state, id, isStart, time) {
 	const beside = other || state.clips.find((next) => next !== clip && next.track === clip.track && next.volume > SILENT && (isStart ? isTouching(next, clip) : isTouching(clip, next)));
 	const canJoin = beside && !isSameSound(...(isStart ? [beside, clip] : [clip, beside])) && getSpare(state, beside, !isStart) >= SHORTEST;
 	const length = Math.min(clip.duration, Math.max(0, isStart ? time - clip.start : clipEnd(clip) - time));
-	if (other || canJoin) setLength(beside, isStart ? "tail" : "lead", length, Boolean(clip.sentence) && clip.sentence === beside.sentence);
+	if (other || canJoin) setLength(beside, isStart ? "tail" : "lead", length, isUsuallyFaded(...(isStart ? [beside, clip] : [clip, beside])));
 	else setLength(clip, isStart ? "fadeIn" : "fadeOut", length);
 }
 

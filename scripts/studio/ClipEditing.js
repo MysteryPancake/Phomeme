@@ -1,7 +1,8 @@
 // Editing what's on the timeline: clips, ranges, gaps and tracks. The edits themselves are in Clips.js and
 // this module decides what they're done to
 
-import { addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, closeGap, copyClips, linkClips, unlinkClips, cutRange, findById, moveClips, pasteClips, pasteOnRow, placeSources, removeClips, removeTrack, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart } from "./Clips.js";
+import { addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, closeGap, copyClips, getRangeClips, linkClips, unlinkClips, cutRange, findById, moveClips, pasteClips, pasteOnRow, placeSources, removeClips, removeTrack, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart } from "./Clips.js";
+import { findJoinable, mergeClips } from "./Neighbours.js";
 import { count, getElement } from "./Page.js";
 
 const RIPPLE_KEY = "phomeme-ripple-all-tracks"; // Where the browser remembers it
@@ -84,6 +85,20 @@ export class ClipEditing {
 		} else {
 			this.studio.select(selection.size > 0 ? new Set([...selection, ...this.view.selection]) : selection);
 		}
+	}
+
+	// What joining would affect, as IDs. That's the clips on both sides of the edge under the mouse, or those which are selected
+	get joinable() {
+		const ids = this.input.hover && this.input.findContinuedClips(this.input.hover);
+		if (ids) return ids;
+		const { selection } = this.view;
+		return this.studio.area === "clips" && findJoinable(this.project.state, selection).length > 0 ? selection : new Set();
+	}
+
+	// Only clips which carry on from each other in the recording can be joined
+	join(ids = this.joinable) {
+		if (ids.size > 0) this.changeAndSelect((state) => mergeClips(state, ids));
+		else this.studio.setStatus("Only clips with a dotted line between them can be joined");
 	}
 
 	moveToPlayhead(isStart) {
@@ -249,6 +264,19 @@ export class ClipEditing {
 
 	deleteClips() {
 		this.project.change((state) => removeClips(state, this.view.selection));
+	}
+
+	// The clips which are selected or touched by the range, as IDs. Undoing can bring back clips in the range without selecting them
+	get wholeClips() {
+		if (this.studio.area !== "clips") return new Set();
+		const clips = this.view.isRangeActive ? getRangeClips(this.project.state, this.view.range) : this.studio.selected;
+		return new Set(clips.map((clip) => clip.id));
+	}
+
+	// Deletes all of each clip, even if only part is in the range. The range stays, so it can still loop
+	deleteWhole() {
+		const ids = this.wholeClips;
+		if (ids.size > 0) this.project.change((state) => removeClips(state, ids));
 	}
 
 	get canLink() {

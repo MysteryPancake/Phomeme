@@ -114,6 +114,7 @@ export class Menus {
 			this.studio.getItem("paste"),
 			this.studio.getItem("duplicate"),
 			this.studio.getItem("delete"),
+			this.studio.getItem("deleteWhole"),
 			this.studio.getItem("selectAll"),
 			null,
 			this.studio.getItem("rippleCut"),
@@ -123,6 +124,7 @@ export class Menus {
 			this.studio.getItem("rippleAll"),
 			null,
 			this.studio.getItem("split"),
+			this.studio.getItem("join"),
 			this.studio.getItem("reverse"),
 			...this.getGroupingOrLinkingItems(),
 			null,
@@ -197,6 +199,7 @@ export class Menus {
 				this.studio.getItem("loop"),
 				{ label: "Clear range", action: () => this.studio.clearRange() },
 				this.studio.getItem("delete", { label: "Delete range", action: () => this.studio.editing.deleteRange() }),
+				this.studio.getItem("deleteWhole"),
 				this.studio.getItem("rippleDelete", { label: "Ripple delete range" })
 			];
 		}
@@ -226,6 +229,7 @@ export class Menus {
 		if (sentence && this.view.isInBar(e.clientY - box.top)) this.studio.select(this.input.getHitIds(hit));
 		else if (!this.view.selection.has(hit.clip.id)) this.studio.select(new Set([hit.clip.id]));
 		const audio = this.studio.files.getClipAudio(hit.clip);
+		const continued = this.input.findContinuedClips({ x: e.clientX - box.left, y: e.clientY - box.top }); // The mouse won't be there once the menu is used
 		return [
 			...this.getLocateItems(this.view.getFiles(hit.clip)),
 			...this.getSentenceItems(),
@@ -236,6 +240,7 @@ export class Menus {
 			this.studio.getItem("duplicate"),
 			null,
 			this.studio.getItem("split"),
+			this.studio.getItem("join", continued ? { disabled: false, action: () => this.studio.editing.join(continued) } : {}),
 			this.studio.getItem("trimStart"),
 			this.studio.getItem("trimEnd"),
 			this.studio.getItem("reverse"),

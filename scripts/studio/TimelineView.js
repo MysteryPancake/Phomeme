@@ -8,6 +8,7 @@ import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { findSnapSize, formatBeats, getBand, getBar, getTicks } from "./Grid.js";
 import { findEdge, isLabelInside } from "./Labels.js";
 import { findRuns } from "./Shifter.js";
+import { findContinued } from "./Neighbours.js";
 import { getClipFiles, KINDS } from "./Recordings.js";
 import { Overview } from "./Overview.js";
 import { getScaleLines, toHeight } from "../audio/Spectrum.js";
@@ -25,6 +26,7 @@ const RIPPLE_COLOR = "rgba(255, 154, 60, 0.65)";
 const TRIM_WIDTH = 2;
 const TRIM_GAP = 3; // Pixels around them
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
+const DOT_SPACING = 3; // Pixels for each dot between clips, and each space
 const GLIDE_TIME = 40; // Milliseconds to cover most of the distance
 const MOST_SAMPLES = 30; // For each pixel, before the dots on peaks would run together
 const LONGEST_PIXEL = 0.05; // Seconds in each pixel, before the pitch line would scribble over itself
@@ -131,7 +133,7 @@ export class TimelineView {
 		this.isCentring = false; // If it's happening now. Scrolling away pauses it
 		this.glide = null; // Target zoom and the point to keep in view, see startGlide
 		this.onGlide = () => {};
-		this.getTrimEdge = () => null; // Which edge has brackets: { ids, isStart, isRipple }
+		this.getTrimEdge = () => null; // Which edges have brackets, from findTrimEdge
 		this.onRetime = () => {}; // Gets how much longer each beat became
 		this.preview = []; // Where dragged files would land: { row, start, duration }
 		this.snapLine = null;
@@ -614,6 +616,7 @@ export class TimelineView {
 		const lanes = new Map(state.tracks.map((track, i) => [track.id, { track: track, y: rowToY(state.tracks, i) - top, height: getHeight(track) - LANE_GAP }]));
 		this.runs = findRuns(state);
 		this.edges = findEdges(findFades(state));
+		this.continued = findContinued(state);
 		this.library.pitchLines.begin();
 		this.library.spectrogram.begin();
 		const { spectrogramHeight } = this;
@@ -690,12 +693,11 @@ export class TimelineView {
 		}
 	}
 
-	// A [ or ] just inside the edge which is being trimmed, so it's clear which clip that is when two touch
+	// A [ or ] just inside each edge which is being moved, so it's clear which clip that is when two touch
 	drawTrimEdge(context, lanes) {
-		const edge = this.getTrimEdge();
-		if (!edge) return;
-		for (const clip of this.project.state.clips) {
-			if (!edge.ids.has(clip.id)) continue;
+		const moving = this.getTrimEdge();
+		if (!moving) return;
+		for (const { clip, isStart } of moving.edges) {
 			// Floats inside the clip below its name, or it would run into the name when that's white
 			const lane = lanes.get(clip.track);
 			const width = clip.duration / this.zoom;
@@ -703,12 +705,12 @@ export class TimelineView {
 			const top = lane.y + this.nameHeight + TRIM_GAP;
 			const height = lane.height - this.nameHeight - TRIM_GAP * 2;
 			const arm = Math.max(TRIM_WIDTH, Math.min(12, Math.floor(width / 2)));
-			const x = Math.round(this.toX(edge.isStart ? clip.start + gap * this.zoom : clipEnd(clip) - gap * this.zoom));
-			context.fillStyle = edge.isRipple ? RIPPLE_COLOR : TRIM_COLOR;
+			const x = Math.round(this.toX(isStart ? clip.start + gap * this.zoom : clipEnd(clip) - gap * this.zoom));
+			context.fillStyle = moving.isRipple ? RIPPLE_COLOR : TRIM_COLOR;
 			// The parts can't overlap, as they're see-through
-			context.fillRect(edge.isStart ? x : x - TRIM_WIDTH, top, TRIM_WIDTH, height);
+			context.fillRect(isStart ? x : x - TRIM_WIDTH, top, TRIM_WIDTH, height);
 			for (const y of [top, top + height - TRIM_WIDTH]) {
-				context.fillRect(edge.isStart ? x + TRIM_WIDTH : x - arm, y, arm - TRIM_WIDTH, TRIM_WIDTH);
+				context.fillRect(isStart ? x + TRIM_WIDTH : x - arm, y, arm - TRIM_WIDTH, TRIM_WIDTH);
 			}
 		}
 	}
@@ -863,8 +865,22 @@ export class TimelineView {
 		}
 		// A dark line at the start separates clips which touch. Those which fade only have it beside their names
 		context.fillStyle = "#07090c";
-		if (width > 3) context.fillRect(start, y, 1, isFollowing ? this.nameHeight : clipHeight);
+		if (width > 3) {
+			if (this.continued.has(clip.id)) this.drawDots(context, Math.round(start), y, clipHeight);
+			else context.fillRect(start, y, 1, isFollowing ? this.nameHeight : clipHeight);
+		}
 		context.globalAlpha = 1;
+	}
+
+	// The line between clips which carry on from each other, so they look like one. It has to show over the lines between words
+	drawDots(context, x, y, height) {
+		for (let top = 0; top < height; top += DOT_SPACING * 2) {
+			context.fillStyle = "#07090c";
+			context.fillRect(x, y + top, 1, Math.min(DOT_SPACING, height - top));
+			if (top < this.nameHeight || top + DOT_SPACING >= height) continue;
+			context.fillStyle = "rgba(255, 255, 255, 0.8)";
+			context.fillRect(x, y + top + DOT_SPACING, 1, Math.min(DOT_SPACING, height - top - DOT_SPACING));
+		}
 	}
 
 	// A waveform, a transcript, or both together. In single view there's also a spectrogram below them

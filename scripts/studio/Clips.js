@@ -211,7 +211,7 @@ export function unlinkClips(state, ids) {
 }
 
 // Removing a track or splitting unequal lengths can leave a member on its own.
-function dropSingleLinks(clips) {
+export function dropSingleLinks(clips) {
 	const counts = new Map();
 	for (const clip of clips) if (clip.link) counts.set(clip.link, (counts.get(clip.link) || 0) + 1);
 	for (const clip of clips) if (counts.get(clip.link) === 1) delete clip.link;
@@ -356,7 +356,7 @@ function setRatio(clip, name, value) {
 }
 
 // The start stays where it is
-function changeStretch(clip, stretch) {
+export function changeStretch(clip, stretch) {
 	const length = clip.duration / getStretch(clip);
 	setRatio(clip, "stretch", clamp(stretch, Math.max(SHORTEST_STRETCH, Math.min(1, MIN_DURATION / length)), LONGEST_STRETCH));
 	clip.duration = length * getStretch(clip);

@@ -39,6 +39,8 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- Option types a symbol there, so `readKeys` doesn't recognise Alt+N or Alt+W
 
 ## Pitch and stretching
+- [ ] Making clips which carry on from each other in one piece, with the stretch changing partway
+	- Each is made separately and they fade where they meet, which nobody has listened to with a real voice
 - [ ] Hearing alternatives for a sentence with the pitch, stretch and formants they'll have
 - [ ] Listen to shifted clips from real recordings
 	- Nobody has listened yet. Searching 9 seconds of Rosen in word-sized pieces found the same pitch as searching it whole, apart from 1 period in 432. Rougher voices could be worse
