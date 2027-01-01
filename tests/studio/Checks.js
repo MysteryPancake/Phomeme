@@ -213,6 +213,29 @@ function checkNeighbours() {
 	expect("Stretching between two words only changes those", describe(unsplit), "1 3 0 2, 3 4 2 4, 4 6 4 5, 6 11 5 10");
 	check("They fade into each other once their lengths are different", findFades(unsplit).filter((fade) => fade.isJoin).length === 3 && findFades(create()).length === 0);
 
+	// Ripple stretching, with a clip on another track from 1 to 11 as well
+	const ripple = (time, isStart, allTracks, edit = () => {}) => {
+		const state = create((state) => { addClip(state, state.groups[0], state.tracks[1].id, 1); });
+		edit(state);
+		rippleEdit(state, state.clips.find((clip) => clip.track === state.tracks[0].id && isClose(isStart ? clip.start : clipEnd(clip), 5)), time, isStart, allTracks, true);
+		return `${describe(state)} ${findContinued(state).size}`;
+	};
+	expect("Ripple stretching the end moves what's after it, which still carries on", ripple(7, false, false), "1 7 0 4, 7 13 4 10, 1 11 0 10 1");
+	expect("Ripple stretching the start keeps the clip where it is", ripple(8, true, false), "1 5 0 4, 5 8 4 10, 1 11 0 10 1");
+	expect("It adds or cuts time on every track if they all ripple", [ripple(7, false, true), ripple(3, false, true)].join(" / "), "1 7 0 4, 7 13 4 10, 1 5 0 4, 7 13 4 10 1 / 1 3 0 4, 3 9 4 10, 1 3 0 2, 3 9 4 10 1");
+	expect("Ripple stretching stops at the limit", ripple(1.1, false, false), "1 1.4 0 4, 1.4 7.4 4 10, 1 11 0 10 1");
+	const linkedRipple = create((state) => {
+		state.clips.push({ ...state.clips[0], id: state.nextId++, track: state.tracks[1].id });
+		linkClips(state, idsOf(state.clips));
+	});
+	const splitLinked = JSON.stringify(linkedRipple);
+	const rippled = [false, true].map((allTracks) => {
+		const state = JSON.parse(splitLinked);
+		trimLinked(state, state.clips[0], 7, false, true, allTracks, true);
+		return describe(state);
+	});
+	check("Linked clips ripple stretch together", rippled.every((found) => found === "1 7 0 4, 7 13 4 10, 1 7 0 4, 7 13 4 10"), rippled.join(" / "));
+
 	// A sentence whose clip was split between its parts
 	const spoken = createExample();
 	Object.assign(spoken.clips[0], { sentence: 50, parts: [1, 2] });
@@ -2816,7 +2839,60 @@ function checkNeighbourDrags(example, library, lanes) {
 	check("Double clicking the line between two clips joins them", spans() === "1-5 5-11", spans());
 	view.range = { top: 0, bottom: 0, start: 1, end: 5 };
 	const followed = drag(498, 598, shift);
-	check("A range on a shared edge follows it", followed === "1-6 6-11" && isClose(view.range.end, 6), followed);
+	const followedEnd = view.range.end;
+	project.undo();
+	view.range = { top: 0, bottom: 0, start: 1, end: 5 };
+	const within = drag(495, 595, shift);
+	check("Shift+dragging an edge stretches it even inside the selected time", within === "1-6 6-11", within);
+	project.undo();
+
+	// The ripple edit tool
+	view.range = null;
+	while (project.undoStack.length > 0) project.undo();
+	Object.assign(input, { chosenTool: "ripple", ripplesAllTracks: false });
+	const moved = [drag(298, 398, shift), (project.undo(), drag(302, 402, shift)), (project.undo(), drag(498, 598, shift))];
+	project.undo();
+	check("Ripple stretching a word moves the rest of its clip along", moved.join() === "1-4 4-12,1-3 3-4 4-10,1-3 3-6 6-12", moved.join());
+	input.hover = input.getPoint(send(298, shift));
+	const bracket = input.findTrimEdge();
+	input.hover = null;
+	project.change((state) => splitClips(state, idsOf(state.clips), 5));
+	const alone = ["select", "ripple"].map((tool) => {
+		input.chosenTool = tool;
+		const found = [drag(495, 395, { ctrlKey: true }), (project.undo(), drag(495, 595, both)), (project.undo(), drag(298, 398, both))];
+		project.undo();
+		return found.join();
+	});
+	check("Ctrl only changes one clip with the ripple edit tool, the same as the select tool", alone[0] === "1-4 5-11,1-6 5-11,1-4 3-5 5-11" && alone[0] === alone[1], alone.join(" / "));
+	input.press(send(495));
+	input.move(send(395));
+	const rippling = spans();
+	input.move(send(395, { ctrlKey: true }));
+	const held = spans();
+	input.move(send(395));
+	check("Ctrl can be pressed and let go of while rippling", rippling === "1-4 4-10" && held === "1-4 5-11" && spans() === rippling, `${rippling}, ${held}, ${spans()}`);
+	input.cancel();
+	const places = [[495, 60], [503, 60], [300, 60], [450, 60], [110, 20], [490, 20], [450, 8]].flatMap(([x, y]) => [{}, shift, { ctrlKey: true }, both].flatMap((keys) => [null, { top: 0, bottom: 0, start: 1, end: 5 }, { top: 0, bottom: 0, start: 2, end: 4.96 }].map((range) => ({ x, y, keys, range }))));
+	const differences = places.filter(({ x, y, keys, range }) => {
+		view.range = range;
+		const [select, ripple] = ["select", "ripple"].map((tool) => {
+			input.chosenTool = tool;
+			const point = input.getPoint({ ...send(x, keys), clientY: y });
+			const { hit, fade, isShared } = input.findTarget(point);
+			return JSON.stringify([hit && hit.clip.id, hit && hit.part, fade && fade.part, isShared, input.getRangeEnd(x, y), Boolean(input.findPiece(point)), Boolean(input.findJunction(point))]);
+		});
+		return select !== ripple;
+	});
+	view.range = null;
+	input.chosenTool = "ripple";
+	check("The ripple edit tool grabs the same things as the select tool everywhere", differences.length === 0, JSON.stringify(differences));
+	input.hover = input.getPoint({ ...send(110), clientY: 30 });
+	const fadeClips = input.findFadeClips().length;
+	input.hover = null;
+	check("Fades have handles with the ripple edit tool", fadeClips === 1, fadeClips);
+	check("Ripple stretching has one orange bracket", bracket.isRipple && bracket.edges.length === 1 && !bracket.edges[0].isStart);
+	input.chosenTool = "select";
+	check("A range on a shared edge follows it", followed === "1-6 6-11" && isClose(followedEnd, 6), followed);
 }
 
 // "ab" and "cd" touch at 2, and "ef" is after a gap

@@ -300,13 +300,13 @@ export function trimEnd(state, clip, time) {
 	Object.assign(clip, getPart(clip, clip.start, clip.start + duration));
 }
 
-// Trim linked edges by the same distance, limited by the shortest available handle.
-export function trimLinked(state, held, time, isStart, ripple = false, allTracks = false) {
+// Trim linked edges by the same distance, limited by the shortest available handle. Ripple edits can stretch them instead
+export function trimLinked(state, held, time, isStart, ripple = false, allTracks = false, isStretching = false) {
 	const members = held.link ? state.clips.filter((clip) => clip.link === held.link) : [held];
 	const edge = (clip) => isStart ? clip.start : clipEnd(clip);
-	const trim = isStart ? trimStart : trimEnd;
+	const trim = isStretching ? (state, clip, time) => stretchTo(clip, time, isStart) : isStart ? trimStart : trimEnd;
 	if (members.length === 1) {
-		if (ripple) rippleEdit(state, held, time, isStart, allTracks);
+		if (ripple) rippleEdit(state, held, time, isStart, allTracks, isStretching);
 		else trim(state, held, time);
 		return;
 	}
@@ -319,7 +319,7 @@ export function trimLinked(state, held, time, isStart, ripple = false, allTracks
 	if (ripple && allTracks) {
 		// Apply the ripple once to the other tracks. Linked clips get the same trim at their own edges.
 		state.clips = state.clips.filter((clip) => clip === held || !members.includes(clip));
-		rippleEdit(state, held, edge(held) + delta, isStart, true);
+		rippleEdit(state, held, edge(held) + delta, isStart, true, isStretching);
 		for (const clip of members) {
 			if (clip === held) continue;
 			const start = clip.start;
@@ -330,7 +330,7 @@ export function trimLinked(state, held, time, isStart, ripple = false, allTracks
 		return;
 	}
 	for (const clip of members) {
-		if (ripple) rippleEdit(state, clip, edge(clip) + delta, isStart);
+		if (ripple) rippleEdit(state, clip, edge(clip) + delta, isStart, false, isStretching);
 		else trim(state, clip, edge(clip) + delta);
 	}
 }
@@ -360,6 +360,13 @@ export function changeStretch(clip, stretch) {
 	const length = clip.duration / getStretch(clip);
 	setRatio(clip, "stretch", clamp(stretch, Math.max(SHORTEST_STRETCH, Math.min(1, MIN_DURATION / length)), LONGEST_STRETCH));
 	clip.duration = length * getStretch(clip);
+}
+
+// Moves one end of a clip to a time, as close as its stretch can get
+function stretchTo(clip, time, isStart) {
+	const end = clipEnd(clip);
+	changeStretch(clip, getStretch(clip) * Math.max(0, isStart ? end - time : time - clip.start) / clip.duration);
+	if (isStart) clip.start = end - clip.duration;
 }
 
 // Uses another part of the recording, stretched to fill the same time on the timeline
@@ -716,11 +723,13 @@ export function rippleTrim(state, ids, time, isStart, allTracks = false) {
 	closeRemoved(state, removed, allTracks);
 }
 
-// Trims or extends one end of a clip, and moves everything after it to match. Trimming the start changes
+// Trims, extends or stretches one end of a clip, and moves everything after it to match. Trimming the start changes
 // what the clip begins with, but leaves it where it is
-export function rippleEdit(state, clip, time, isStart, allTracks = false) {
+export function rippleEdit(state, clip, time, isStart, allTracks = false, isStretching = false) {
 	const [start, end] = [clip.start, clipEnd(clip)];
-	if (isStart) {
+	if (isStretching) {
+		stretchTo(clip, time, isStart);
+	} else if (isStart) {
 		const hidden = getSpare(state, clip, true);
 		Object.assign(clip, getPart(clip, clamp(time, start - hidden, end - MIN_DURATION), end));
 	} else {

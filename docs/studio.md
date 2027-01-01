@@ -8,7 +8,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 - Exporting the session or a time selection as stereo or mono WAV or MP3
 - Recording from a chosen microphone, while hearing the other tracks
 - Sliding the recording inside a clip, with the slip tool
-- Trimming a clip and moving the ones after it, with the ripple edit tool
+- Trimming or stretching a clip and moving the ones after it, with the ripple edit tool
 - Moving the edge between two clips which touch, stretching words against each other, and joining clips, see "Neighbouring clips"
 - Reversing clips, from the Clip panel, the menus or with Shift+R
 - Changing the pitch, length and formants of clips separately, from the Clip panel. Shift+dragging the edge of a clip stretches it, see "Pitch and stretching"
@@ -214,7 +214,7 @@ Clips which change their pitch or length play sound made by the PSOLA library, s
 - If something changes while playing, what's playing carries on until the new sound is ready. Clips are silent if playing starts before theirs is, then join in
 - Clips which carry straight on from each other with the same settings are made in one piece by `findRuns`. Otherwise splitting a clip would restart its grains, which could be heard as a click
 - Exporting waits for everything it needs, and keeps it until it's done
-- Shift+dragging an edge uses `moveEdge` in `Neighbours.js`, and Shift can be pressed or let go of halfway. The ripple edit tool only trims. The Clip panel uses `stretchClips`, which keeps clips which touch together
+- Shift+dragging an edge uses `moveEdge` in `Neighbours.js`, and Shift can be pressed or let go of halfway. The ripple edit tool uses `rippleEdit`, which moves later clips too. The Clip panel uses `stretchClips`, which keeps clips which touch together
 - Waveforms show the sound which was made, from `getWaves` in `TimelineView.js`. Sounds are also made while dragging, as the author asked, like on the PSOLA test page. The worker makes one at a time and skips to the latest change, taking turns if there are several clips, so long clips follow the mouse less often. Until a sound is ready, its clip shows the last one which was finished, stretched to fit. Playback waits until the mouse is let go of. The recording is used if there wasn't one, if it was forgotten, and for any part of the clip which the last sound didn't have. `view.lastSounds` only has keys, so it never keeps sounds in memory. The overview always does, as it's too small to see the difference
 - Listening to alternatives for a sentence plays them unchanged
 - Videos play faster or slower to match
@@ -590,7 +590,9 @@ Clips which touch on the same track share their edge. The author wanted to swap 
 - Shift+dragging the line beside a word inside a clip (`findJunction`) splits out what's on both sides, up to the next word boundaries, and stretches them against each other. It only splits once it's dragged, and it's one undo. Shift+dragging the middle of a word still splits it out. Inside the selected time, only its ends do this
 - Clips which carry on from each other with different stretches always stretch when their edge is dragged, see `mustStretch`. Trimming them would repeat or skip some of the recording
 - If the clip beside has no more recording to reveal, it stays still and only the pressed one is trimmed. Otherwise a clip beside a whole recording could never be made shorter
-- `findSharedEdges` brings in linked clips on other tracks, and what those touch. The ripple edit tool, the Clip panel and trimming to the playhead only change one side
+- `findSharedEdges` brings in linked clips on other tracks, and what those touch. The Clip panel and trimming to the playhead only change one side
+- The ripple edit tool also only changes one side, as what's beside it moves along instead. Shift stretches the clip, or the word on the side of the line which was pressed, and the rest still carries on from it. `rippleEdit` does both. Trimming a dotted edge cuts out or repeats some of the recording, so that line becomes solid
+- Holding Shift on an edge stretches even if the selected time ends there, such as after double clicking a word. Anywhere else inside the selected time, it moves what's selected
 
 Where an end of the range is on the edge of a clip, such as after double clicking it, dragging moves both, as the author asked. That's how Audacity does it. `findSharedEdge` finds the clip, and `findFollowing` decides which ends of the range move. Any other end stays still. Like other ranges, it isn't part of undo.
 
@@ -645,7 +647,7 @@ Anything which would do nothing should be greyed out. `canSplit`, `canTrim` and 
 ### Tools
 The tools are in the top bar, so nothing moves when the track list is resized or hidden. They're disabled for recordings. The button to add a track fills the empty row below the last track, in the track list. It's hidden with the list, but adding tracks is still in the Edit menu, in the right click menu and on a shortcut. Below 150 pixels, tracks hide their volume and panning. When hidden, the list only has no width, as its height is what makes the tracks scroll. The tools have shortcuts like any other command: Q, W and E, in the same order as the buttons. S turns the grid's snapping on or off, the same as Premiere Pro.
 - **Select** does everything described above
-- **Ripple edit** trims or extends a clip and moves everything after it. Only dragging the edges of clips is different from the select tool, and it only changes the clip being held. Dragging the start leaves the clip where it is, so later clips move instead. That snaps to the clip's own words and phonemes, or trims in whole steps of the grid
+- **Ripple edit** trims or extends a clip, or stretches it with Shift, and moves everything after it. The author wants it to be the same as the select tool everywhere else, including fades, the selected time and every key, so only check for it where later clips move (`isRippling`). Ctrl changes one clip by itself and moves nothing else, the same as it does with the select tool. Dragging the start leaves the clip where it is, so later clips move instead. That snaps to the clip's own words and phonemes, or trims in whole steps of the grid
 - **Slip** changes which part of the recording a clip plays, without moving its ends, the same as in FL Studio. Dragging anywhere on a clip slides every selected clip, each as far as its own recording goes. A clip which uses its whole recording can't slide. Clicking, and dragging over empty space, are the same as with the select tool
 
 `input.tool` is the current one. To add another, add a button to `#tools` and a command, then decide what it does in `press` and `start` in `TimelineInput.js`.
