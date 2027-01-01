@@ -2729,6 +2729,7 @@ function checkEdgeClicks() {
 		return project.state.clips[0];
 	};
 	const corner = view.getFadeHandles(clip).find((handle) => !handle.isStart);
+	check("Corners are right below the title of clips with a transcript, above the curve", corner.y === view.nameHeight && corner.top > corner.y, `${corner.y} ${corner.top}`);
 	const faded = structuredClone(drag([corner.x + 1, corner.y + 2], [corner.x - 199, corner.y + 2]));
 	check("Dragging a corner fades the clip out, even from just outside it", isClose(faded.fadeOut, 2) && faded.duration === clip.duration, JSON.stringify(faded));
 	const findShown = (point, drag = null) => { Object.assign(input, { hover: point, drag: drag }); return input.findFadeClips().length; };

@@ -5,7 +5,7 @@
 
 import { changeParts, detectionDefaults, getSharedSettings, methods } from "../psola/Detection.js";
 import { getSourceEnd } from "./Clips.js";
-import { toggleMenu } from "./Menu.js";
+import { groupByQuality, toggleMenu } from "./Menu.js";
 import { addNumberEditing } from "./NumberEditing.js";
 import { getElement } from "./Page.js";
 
@@ -132,13 +132,9 @@ export class PitchDetection {
 
 	/* The Clip panel */
 
-	// Best first, with a line between each quality
 	getMethodMenu() {
 		const { method } = this.getSettings();
-		return [...methods].reverse().flatMap(({ id, name, quality }, i, all) => [
-			...(i > 0 && all[i - 1].quality !== quality ? [null] : []),
-			{ label: name, shortcut: quality, checked: id === method, action: () => this.change({ method: id }) }
-		]);
+		return groupByQuality(methods, ({ id, name }) => ({ label: name, checked: id === method, action: () => this.change({ method: id }) }));
 	}
 
 	addNumber(name) {

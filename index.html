@@ -251,7 +251,10 @@
 				<h2 id="sentenceTitle"></h2>
 				<div class="windowBody">
 					<input type="text" id="sentenceText" placeholder="Type a sentence, word or phoneme" aria-label="Sentence" aria-controls="sentenceOptions" autocomplete="off">
-					<label id="sentenceUse">Use <select id="sentenceSources"></select></label>
+					<div id="sentenceChoices">
+						<label id="sentenceUse">Use <select id="sentenceSources"></select></label>
+						<label class="tick" title="Plays the result as you type. Pointing at an alternative always plays it"><input type="checkbox" id="sentencePreview">Preview</label>
+					</div>
 					<div id="sentenceOptions" class="alternatives" role="listbox" aria-label="Alternatives" hidden></div>
 				</div>
 				<div class="windowEnd">

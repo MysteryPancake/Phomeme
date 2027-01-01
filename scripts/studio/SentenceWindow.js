@@ -1,5 +1,5 @@
 // The window for typing a sentence, which Tab opens. Enter adds it at the playhead. It lists different ways to say it, and is also where
-// the text or the pack of an existing sentence is changed, or of any clip with a transcript. The result plays while it's typed
+// the text or the pack of an existing sentence is changed, or of any clip with a transcript. The result plays while it's typed if Preview is on
 
 import { AlternativeList, LISTEN_DELAY } from "./AlternativeList.js";
 import { addCloseButton, getElement } from "./Page.js";
@@ -8,6 +8,7 @@ import { describeGuesses } from "./Sentences.js";
 const LIMIT = 8; // How many ways to list
 const TYPING_DELAY = 150; // Milliseconds after typing before it searches
 const PLAY_DELAY = 200; // Milliseconds after searching before it plays, so it waits for a pause in the typing
+const PREVIEW_KEY = "phomeme-sentence-preview"; // Where the browser remembers whether typing plays the result
 
 export class SentenceWindow {
 	constructor(mixing) {
@@ -28,6 +29,7 @@ export class SentenceWindow {
 		this.options = [];
 		this.chosen = 0;
 		this.searched = ""; // What the options are for
+		this.result = []; // What typing plays, as runs
 		this.heard = ""; // What played last, so it only plays again if the result changes
 		addCloseButton(this.dialog);
 		this.dialog.addEventListener("close", () => {
@@ -54,6 +56,29 @@ export class SentenceWindow {
 			this.play(this.options[this.chosen].runs, LISTEN_DELAY);
 		});
 		this.select.addEventListener("change", () => this.search());
+		this.addPreview();
+	}
+
+	// Without it, only pointing at an alternative or choosing one with the arrow keys plays it
+	addPreview() {
+		this.previews = getElement("sentencePreview");
+		try {
+			this.previews.checked = window.localStorage.getItem(PREVIEW_KEY) === "true";
+		} catch (error) {
+			// The browser doesn't allow storage, so it stays off
+		}
+		// Clicking it returns the focus to the text box, so typing can carry on and Enter still works. Space counts as a click with no detail
+		this.previews.addEventListener("click", (e) => {
+			if (e.detail > 0) this.input.focus();
+		});
+		this.previews.addEventListener("change", () => {
+			try {
+				window.localStorage.setItem(PREVIEW_KEY, this.previews.checked);
+			} catch (error) {
+				// It still works until the page is closed
+			}
+			this.playResult(this.result);
+		});
 	}
 
 	get sources() {
@@ -75,6 +100,7 @@ export class SentenceWindow {
 		this.select.replaceChildren(...choices.map(({ name }) => new Option(name)));
 		this.select.selectedIndex = index;
 		this.showOptions([], "");
+		this.result = [];
 		this.heard = "";
 		this.dialog.showModal();
 		this.input.focus();
@@ -146,7 +172,7 @@ export class SentenceWindow {
 	play(runs, delay) {
 		clearTimeout(this.listenTimer);
 		this.listenTimer = setTimeout(() => {
-			this.heard = this.describe(runs);
+			this.heard = this.mixing.canListen ? this.describe(runs) : "";
 			this.mixing.listen(runs);
 		}, delay);
 	}
@@ -157,7 +183,8 @@ export class SentenceWindow {
 
 	// For what's been typed. Adding a space or half of a word doesn't change anything, so what's playing carries on
 	playResult(runs) {
-		if (runs.length === 0) this.stop();
+		this.result = runs;
+		if (runs.length === 0 || !this.previews.checked) this.stop();
 		else if (this.describe(runs) !== this.heard) this.play(runs, PLAY_DELAY);
 	}
 

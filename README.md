@@ -23,14 +23,20 @@ These were all made using the old version of Phomeme from around 2017.
 [![Bon Appétit](https://img.youtube.com/vi/oEyb8g7Ze-w/mqdefault.jpg)](https://youtu.be/oEyb8g7Ze-w)
 [![Pitch Aligned](https://img.youtube.com/vi/aPsaWqvyO6E/mqdefault.jpg)](https://youtu.be/aPsaWqvyO6E)
 
+## License
+Phomeme is under the [GNU General Public License, version 3](LICENSE). Libraries in `scripts/lib` have their own licenses.
+
 ## Credits
 Used by Phomeme:
 - [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) for pronunciations
 - [Gentle](https://github.com/lowerquality/gentle) for aligning transcripts in the old mixer, and its JSON format
 - [Mediabunny](https://mediabunny.dev) by Vanilagy for reading videos
 - [lamejs](https://www.npmjs.com/package/@breezystack/lamejs), a version of [LAME](https://lame.sourceforge.io), for exporting MP3s
-- [Praat](https://www.praat.org) for the TextGrid format, which [WebMAUS](https://clarin.phonetik.uni-muenchen.de/BASWebServices/interface/WebMAUSBasic) can export
+- [Praat](https://www.praat.org) by Paul Boersma and David Weenink for four pitch detection methods, translated from [its code](https://github.com/praat/praat.github.io) under GPL v3, and for the TextGrid format, which [WebMAUS](https://clarin.phonetik.uni-muenchen.de/BASWebServices/interface/WebMAUSBasic) can export
 - [pYIN](https://doi.org/10.1109/ICASSP.2014.6853678) by Matthias Mauch and Simon Dixon for pitch detection
+- [YIN](https://doi.org/10.1121/1.1458024) by Alain de Cheveigné and Hideki Kawahara for pitch detection
+- [MPM](http://hdl.handle.net/2027/spo.bbp2372.2005.107) by Philip McLeod and Geoff Wyvill for pitch detection
+- [DIO](https://github.com/mmorise/World) by Masanori Morise, Hideki Kawahara and Haruhiro Katayose for pitch detection
 - [Signal-Matched Power-Complementary Cross-Fading and Dry-Wet Mixing](https://dafx.de/paper-archive/details/gUO-U6xEDk0Z_m4S-PivJQ) by Marco Fink, Martin Holters and Udo Zölzer for the shape of crossfades
 
 Only used for inspiration:

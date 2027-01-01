@@ -68,6 +68,7 @@ export class Recording {
 		const names = new Set(this.library.listed.map((file) => file.name));
 		let number = 1;
 		while (names.has(`Recording ${number}.wav`)) number++;
+		this.studio.mixing.stopListening();
 		this.recorder.start();
 		this.longest = range ? range.end - this.studio.playback.cursor : Infinity;
 		this.view.recording = {

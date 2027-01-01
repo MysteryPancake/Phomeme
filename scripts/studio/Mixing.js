@@ -476,9 +476,15 @@ export class Mixing {
 		};
 	}
 
+	// Listening to a sentence would play over the timeline, or be recorded
+	get canListen() {
+		return !this.engine.playing && !this.studio.recording.isOn;
+	}
+
 	// Plays an alternative by itself, before it's used
 	async listen(runs) {
 		this.stopListening();
+		if (!this.canListen) return;
 		const request = { sources: [] };
 		this.preview = request;
 		const files = runs.map(([{ recording }]) => this.library.get(this.library.getGroupFiles(recording.id).audio));

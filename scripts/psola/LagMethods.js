@@ -1,53 +1,15 @@
 // The classic ways to find a pitch. Each slides the audio against itself, and looks for the distance ("lag") where it repeats.
-// They only disagree on how to measure that, so everything else is shared.
+// They only disagree on how to measure that, so everything else is shared. pYIN has its own file, as it chooses the pitch in its own way.
 //
 // Each method turns one moment of audio into a cost for every lag, where 0 is a perfect repeat
 
 const HOP = 0.005; // Seconds between measurements
-const WINDOW = 1.5; // Audio to compare each time, in periods of the lowest pitch. Methods can have their own
+const WINDOW = 1.5; // Audio to compare each time, in periods of the lowest pitch
 const MAX_CANDIDATES = 8;
 
 // "voicing" is the cost of deciding there's no pitch, so lower is stricter.
-// "judge" can set all the costs itself, and returns the cost of no pitch.
 // "octaveCost" is a preference for short periods, as every multiple of a period also repeats
 export const lagMethods = {
-	// Mauch and Dixon, 2014. YIN has to pick one threshold for what counts as a repeat, so this tries many and
-	// lets them vote. The votes become probabilities, which also decide if there's a pitch at all
-	pyin: {
-		window: 1, // Any longer and it loses voices whose pitch changes quickly
-		octaveCost: 0,
-		jumpCost: 0.5,
-		switchCost: 0.2,
-		bias: 4, // How much more likely a voice is than the votes suggest, as speech is rarely a perfect repeat
-		strictness: 8, // Higher means more of the votes go to low thresholds
-		scale: 0.03, // Makes the probabilities comparable to the other costs
-		measure: function(frame, costs, minLag, maxLag) {
-			lagMethods.yin.measure(frame, costs, minLag, maxLag);
-		},
-		judge: function(dips) {
-			const votes = dips.map(() => 0);
-			const lowest = dips.reduce((best, dip, i) => dip.cost < dips[best].cost ? i : best, 0);
-			let total = 0;
-			for (let threshold = 0.01; threshold < 1; threshold += 0.01) {
-				const vote = threshold * Math.pow(1 - threshold, this.strictness - 1);
-				total += vote;
-				const first = dips.findIndex((dip) => dip.cost < threshold);
-				if (first >= 0) {
-					votes[first] += vote;
-				} else if (dips.length > 0) {
-					// Nothing was good enough, but leave a small chance that the best one is right
-					votes[lowest] += vote * 0.01;
-				}
-			}
-			const costOf = (probability) => -this.scale * Math.log(Math.max(1e-6, probability));
-			let voiced = 0;
-			dips.forEach(function(dip, i) {
-				dip.cost = costOf(votes[i] / total);
-				voiced += votes[i] / total;
-			});
-			return costOf(1 - voiced) + this.scale * this.bias;
-		}
-	},
 	// de Cheveigné and Kawahara, 2002. Compares each difference to the average of the shorter lags
 	yin: {
 		voicing: 0.6,
@@ -74,8 +36,11 @@ export const lagMethods = {
 		},
 		choose: function(candidates, costs) {
 			const best = [];
-			let previous = 0;
+			// Everything before the first crossing only repeats because it has barely moved
+			const first = costs.findIndex((cost) => cost > 1);
+			let previous = first;
 			for (const candidate of candidates) {
+				if (first < 0 || candidate.lag < first) continue;
 				let crossed = best.length === 0;
 				for (let lag = previous; lag < candidate.lag && !crossed; lag++) {
 					crossed = costs[lag] > 1;
@@ -140,7 +105,7 @@ export const lagMethods = {
 };
 
 // The audio around one moment
-class Frame {
+export class Frame {
 	constructor(samples, size, maxLag) {
 		this.samples = samples;
 		this.size = size;
@@ -205,7 +170,7 @@ class Frame {
 
 // Finds every dip in the costs. The real bottom is usually between two lags, so estimate it with a parabola or a V.
 // Ignoring that favours pitches which are an octave too low
-function findDips(costs, minLag, maxLag, pointed) {
+export function findDips(costs, minLag, maxLag, pointed) {
 	const dips = [];
 	for (let lag = minLag; lag < maxLag; lag++) {
 		const left = costs[lag - 1] - costs[lag];
@@ -263,19 +228,18 @@ export function trackLags(audio, method, options) {
 	const hop = HOP * audio.smallRate;
 	const minLag = Math.max(2, Math.floor(audio.smallRate / options.maxPitch));
 	const maxLag = Math.ceil(audio.smallRate / options.minPitch) + 1;
-	const frame = new Frame(samples, Math.round((method.window || WINDOW) * maxLag), maxLag);
+	const frame = new Frame(samples, Math.round(WINDOW * maxLag), maxLag);
 	const costs = new Float64Array(maxLag + 1);
 	const quietest = audio.smallLoudness * options.silence;
 	const moments = [];
 	for (let center = 0; center < samples.length; center += hop) {
 		frame.center = center;
-		const moment = [{ lag: 0, cost: method.voicing || 0 }];
+		const moment = [{ lag: 0, cost: method.voicing }];
 		if (frame.volume > quietest) {
 			costs.fill(1);
 			method.measure(frame, costs, minLag, maxLag);
 			let dips = findDips(costs, minLag, maxLag, method.pointed);
 			if (method.choose && dips.length > 0) dips = method.choose(dips, costs);
-			if (method.judge) moment[0].cost = method.judge(dips);
 			for (const dip of dips) {
 				dip.cost += method.octaveCost * Math.log2(dip.lag / minLag);
 			}
@@ -286,5 +250,5 @@ export function trackLags(audio, method, options) {
 		}
 		moments.push(moment);
 	}
-	return { hop: hop, periods: findPath(moments, method.jumpCost || options.trackJumpCost, method.switchCost || options.trackSwitchCost) };
+	return { hop: hop, periods: findPath(moments, options.trackJumpCost, options.trackSwitchCost) };
 }

@@ -623,10 +623,23 @@ header {
 	height: 40px;
 }
 
-#sentenceUse {
+#sentenceChoices, #sentenceUse {
 	align-items: center;
 	display: flex;
 	gap: 10px;
+}
+
+#sentenceChoices {
+	gap: 18px;
+}
+
+#sentenceChoices .tick {
+	margin-left: 0;
+}
+
+#sentenceUse {
+	flex: 1;
+	min-width: 0;
 }
 
 #sentenceUse select {
@@ -756,8 +769,18 @@ header {
 	color: inherit;
 }
 
+/* The name of a group */
+.menu .heading {
+	color: var(--dim);
+	font-size: 11px;
+	padding: 4px 10px;
+}
+
+/* A line between groups */
 .menu .gap {
-	height: 8px;
+	background-color: #505b63;
+	height: 1px;
+	margin: 4px 0;
 }
 
 /* Preferences */

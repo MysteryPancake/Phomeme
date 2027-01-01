@@ -1116,12 +1116,13 @@ export class TimelineView {
 		for (const piece of this.getShownWaves(clip, left, right)) this.drawPiece(context, piece, color, top, height);
 	}
 
-	// Where a clip's fades are drawn, which is around its waveform, as { top, height }
+	// Where a clip's fades are drawn, which is around its waveform, as { top, height, cornerTop }. The triangles are above any words, right below the title
 	getFadeArea(clip) {
 		const { tracks } = this.project.state;
 		const row = tracks.findIndex((track) => track.id === clip.track);
 		const margin = this.getFiles(clip).transcript && this.getShownTiers(clip, row).length > 0 ? TIER_HEIGHT : 0;
-		return { top: rowToY(tracks, row) - this.scroller.scrollTop + this.nameHeight + margin, height: getHeight(tracks[row]) - LANE_GAP - this.nameHeight - margin * 2 };
+		const cornerTop = rowToY(tracks, row) - this.scroller.scrollTop + this.nameHeight;
+		return { top: cornerTop + margin, height: getHeight(tracks[row]) - LANE_GAP - this.nameHeight - margin * 2, cornerTop };
 	}
 
 	// How loud a fade is halfway through, which is the second clip if there are two
@@ -1142,13 +1143,13 @@ export class TimelineView {
 	// Even clips which don't fade have corners, but only once there's enough room for them. A fade between two clips only has one dot, on the second
 	getFadeHandles(clip) {
 		if (this.isSingle || clip.id === null || clip.duration / this.zoom < SMALLEST_FADING || !this.getFiles(clip).audio || this.isClipMissing("audio", clip)) return [];
-		const { top, height } = this.getFadeArea(clip);
+		const { top, height, cornerTop } = this.getFadeArea(clip);
 		if (height < CORNER_SIZE * 2) return [];
 		const handles = [];
 		for (const isStart of [true, false]) {
 			const fade = (this.edges.get(clip.id) || {})[isStart ? "before" : "after"];
 			const time = isStart ? (fade ? fade.end : clip.start) : fade ? fade.start : clipEnd(clip);
-			handles.push({ clip, isStart, part: "corner", time, x: this.toX(time), y: top, top, height });
+			handles.push({ clip, isStart, part: "corner", time, x: this.toX(time), y: cornerTop, top, height });
 			if (!fade || (!isStart && fade.second) || (fade.end - fade.start) / this.zoom < SMALLEST_DOTTED) continue;
 			const middle = (fade.start + fade.end) / 2;
 			handles.push({ clip, isStart, part: "middle", time: middle, x: this.toX(middle), y: top + height * (1 - this.getMiddle(fade)), top, height });

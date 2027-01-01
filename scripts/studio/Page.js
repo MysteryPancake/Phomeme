@@ -34,7 +34,8 @@ export function createNameBox(name, label, onFinish) {
 	return input;
 }
 
-// The X in the corner of a window, which is the only button for closing or cancelling it. Escape should do the same as "onClose".
+// The X in the corner of a window, which is the only button for closing or cancelling it. Clicking the dark background outside the window
+// does the same, and Escape should do the same as "onClose" too.
 // It goes at the end, so opening the window focuses something more useful
 export function addCloseButton(dialog, onClose = () => dialog.close()) {
 	const button = document.createElement("button");
@@ -45,6 +46,13 @@ export function addCloseButton(dialog, onClose = () => dialog.close()) {
 	button.innerHTML = `<span class="picture close"></span>`;
 	button.addEventListener("click", onClose);
 	dialog.append(button);
+	// Everything in a window is inside another element, so only the background counts as the dialog itself. Dragging out of the window, such
+	// as while selecting text, ends with a click on it too, so it has to be pressed there as well
+	let isPressed = false;
+	dialog.addEventListener("pointerdown", (e) => isPressed = e.target === dialog);
+	dialog.addEventListener("click", (e) => {
+		if (isPressed && e.target === dialog && dialog.matches(":modal")) onClose(e);
+	});
 }
 
 export function count(number, noun) {

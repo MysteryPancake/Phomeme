@@ -2,6 +2,7 @@
 
 import { interpolations } from "../audio/Resample.js";
 import { renderDefaults } from "../psola/Psola.js";
+import { groupByQuality } from "./Menu.js";
 
 export class PlaybackSettings {
 	constructor(storage, storageKey) {
@@ -42,11 +43,7 @@ export class PlaybackSettings {
 		this.onChange();
 	}
 
-	// With a line between each quality
 	getMenuItems() {
-		return interpolations.flatMap(({ id, name, quality }, i) => [
-			...(i > 0 && interpolations[i - 1].quality !== quality ? [null] : []),
-			{ label: name, shortcut: quality, checked: id === this.interpolation, action: () => this.setInterpolation(id) }
-		]);
+		return groupByQuality(interpolations, ({ id, name }) => ({ label: name, checked: id === this.interpolation, action: () => this.setInterpolation(id) }));
 	}
 }

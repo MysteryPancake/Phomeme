@@ -3,11 +3,19 @@
 import { trackBands } from "./Dio.js";
 import { lagMethods, trackLags } from "./LagMethods.js";
 import { findPeaks } from "./PeakFinder.js";
+import { praatMethods, trackPraat } from "./Praat.js";
+import { trackPyin } from "./Pyin.js";
 import { trackCrossings } from "./ZeroCrossings.js";
 
 function useLags(id) {
 	return function(audio, options) {
 		return findPeaks(audio, options, trackLags(audio, lagMethods[id], options));
+	};
+}
+
+function usePraat(id) {
+	return function(audio, options) {
+		return findPeaks(audio, options, trackPraat(audio, praatMethods[id], options));
 	};
 }
 
@@ -25,7 +33,13 @@ export const methods = [
 		return findPeaks(audio, options, trackBands(audio, options));
 	} },
 	{ id: "amdf", quality: "High", name: "Average magnitude difference (AMDF)", find: useLags("amdf") },
-	{ id: "pyin", quality: "High", name: "Probabilistic YIN (pYIN)", find: useLags("pyin") }
+	{ id: "praat-cc", quality: "High", name: "Praat raw cross-correlation", find: usePraat("rawCc") },
+	{ id: "praat-ac", quality: "High", name: "Praat raw autocorrelation", find: usePraat("rawAc") },
+	{ id: "praat-filtered-cc", quality: "High", name: "Praat filtered cross-correlation", find: usePraat("filteredCc") },
+	{ id: "praat-filtered-ac", quality: "High", name: "Praat filtered autocorrelation", find: usePraat("filteredAc") },
+	{ id: "pyin", quality: "High", name: "Probabilistic YIN (pYIN)", find: function(audio, options) {
+		return findPeaks(audio, options, trackPyin(audio, options));
+	} }
 ];
 
 export const detectionDefaults = {
@@ -33,7 +47,7 @@ export const detectionDefaults = {
 	minPitch: 60, // Hz
 	maxPitch: 600, // Hz
 	silence: 0.01, // Volume which counts as silence, relative to the loud parts
-	trackJumpCost: 0.5, // Cost of moving by one octave between measurements. Some methods have their own
+	trackJumpCost: 0.5, // Cost of moving by one octave between measurements. pYIN, DIO and Praat have their own
 	trackSwitchCost: 0.1 // Cost of changing between pitched and unpitched
 };
 

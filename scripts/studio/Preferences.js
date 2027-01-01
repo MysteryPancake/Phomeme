@@ -91,13 +91,10 @@ export class Preferences {
 		});
 		this.playsOthers.addEventListener("change", () => this.recordingSettings.set("playsOthers", this.playsOthers.checked));
 		this.recordingSettings.onChange(() => this.showRecording());
-		// Pressing outside the window closes it. Only the dialog itself is there, as everything else is inside its form
 		dialog.addEventListener("pointerdown", (e) => {
 			if (this.waiting && !e.target.closest(".waiting, .noKeys")) {
 				this.stopWaiting();
 				this.show();
-			} else if (e.target === dialog) {
-				dialog.close();
 			}
 		});
 		dialog.addEventListener("close", () => this.stopWaiting());

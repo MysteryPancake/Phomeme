@@ -32,7 +32,9 @@ Both can also have `detection`, a list of parts like the one above, and each com
 | `Detection.js` | The list of methods, and which part of the recording uses which. Joins the voice where two methods meet |
 | `VoiceAudio.js` | Prepares a recording for detection, shared by every method |
 | `PeakFinder.js` | Finds the peaks of the voice, see below |
-| `LagMethods.js` | pYIN, AMDF, YIN, MPM, NCC and ACF |
+| `Pyin.js` | pYIN |
+| `Praat.js` | Praat's four methods |
+| `LagMethods.js` | AMDF, YIN, MPM, NCC and ACF |
 | `Dio.js` | DIO |
 | `ZeroCrossings.js` | ZCR |
 | `PitchMarks.js` | Puts marks on the peaks, and labels everything else as noise, silence or burst |
@@ -86,7 +88,7 @@ On 26 joins of 0.08 seconds between different vowels in "A Ball" by Rosen, the m
 Serve the root over HTTP and open `/tests/psola/`. "Run checks" tests it against made up voices with known answers. Run it after any change here, and listen to real speech too, as the checks can't judge how it sounds.
 
 ## How the methods compare
-Praat 6.1.55 (a speech analysis program, not used by Phomeme) was the answer key for real recordings. Made up voices have known answers. The score is how often the pitch was right within a semitone, out of every moment which either side counted as voice, so marking noise as voice lowers it:
+Praat 6.1.55 (a speech analysis program) was the answer key for real recordings. Made up voices have known answers. The score is how often the pitch was right within a semitone, out of every moment which either side counted as voice, so marking noise as voice lowers it:
 
 | Method | Real speech | Rosen (3 poems) | DK Rap | Made up high voice | Made up low voice |
 |---|---|---|---|---|---|
@@ -100,13 +102,14 @@ Praat 6.1.55 (a speech analysis program, not used by Phomeme) was the answer key
 | ACF | 76.1 | 75 to 79 | 74.4 | 92.3 | 61.6 |
 | ZCR | 17.9 | 12 to 15 | 31.6 | 35.1 | 0.0 |
 
-- This was before pYIN compared 1 period of the lowest pitch instead of 1.5
+- Praat's own methods were added later, and aren't here as Praat was the answer key. See "Praat" below
+- This was before pYIN was replaced with the original, and MPM and DIO were changed, see below
 - Real recordings are 40 seconds each. Settings were tuned on other recordings, though these were used while designing peak matching
 - The top four are too close on real speech to separate, so they are ordered by how well they cope with everything else. YIN to ACF are just as close
 - The made up voices have a weak lowest harmonic, unlike most real voices. DIO relies on it, so expect it to fail on thin recordings such as phone calls. It was tuned on real speech only for this reason
 - pYIN did best on the DK Rap, which has music. Peak matching makes the most octave mistakes there
 - DIO marks the least noise as voice, but misses the most quiet voice. YIN, MPM and NCC are the opposite
-- pYIN needed a strong bias towards voice. Without it, it treated about half of the speech as noise
+- Our old pYIN needed a strong bias towards voice. Without it, it treated about half of the speech as noise
 - ZCR counts harmonics as extra crossings. Lowering the highest pitch to just above the voice helps it
 - Peak matching was still the best on the made up low voice. Lowering the lowest pitch, or trying YIN, may help very low voices
 
@@ -118,9 +121,67 @@ Before removing peak matching, both were compared on 40 seconds of 5 Rosen poems
 | pYIN | 2.9% | 1.8% | 134 | 11 ms |
 
 - YIN, MPM and NCC missed nearly nothing, but that's partly because they are so alike, and they mark the most noise as voice
-- Comparing 1.5 periods of the lowest pitch, pYIN lost 30% of a voice sweeping between 100 and 400 Hz in under half a second. With 1 it loses none, and real speech barely changed
-- Raising `bias` from 4 to 5 misses less than half as much, but marks more noise as voice and gets more pitches wrong
+- Comparing 1.5 periods of the lowest pitch, our old pYIN lost 30% of a voice sweeping between 100 and 400 Hz in under half a second. With 1 it loses none, and real speech barely changed
 - Praat isn't always right, so treat this as a comparison, not a score to maximise
+
+### pYIN
+`Pyin.js` follows the original by Mauch and Dixon, with three settings changed so it skips less. The author asked for this, as our own version read parts of "faster" and "stronger" in the DK Rap an octave wrong. That version had the same votes, but chose the path with the search in `LagMethods.js`, which allows any jump for a price. It also had a strong bias towards voice, and compared less audio. Every pYIN score above is from it.
+
+What matters is the tracker: the pitch moves at most 2.4 semitones between measurements (1 in the original), even while there's no voice, so it can't jump an octave for a moment. "stronger" repeats almost perfectly at 140 Hz for 60 ms in the middle of 290 Hz, and every other lag method reads that. This leaves a gap there instead.
+
+"Octave high" and "low" are out of every moment where DIO and AMDF agreed. "Missed" is how many of those had no pitch:
+
+| | DK Rap: octave high | Octave low | Missed | Rosen (5 poems): octave high | Octave low | Missed |
+|---|---|---|---|---|---|---|
+| Our old version | 1.35% | 0.00% | 0.51% | 0.05% | 0.00% | 1.08% |
+| The original | 0.00% | 0.00% | 5.29% | 0.00% | 0.01% | 3.82% |
+| `REACH` of 12 instead of 5 | 0.00% | 0.00% | 0.82% | 0.04% | 0.01% | 1.44% |
+| And `UNVOICED` at 0.6 instead of 1 | 0.00% | 0.00% | 0.73% | 0.04% | 0.06% | 0.77% |
+| And `WINDOW` of 0.02 instead of 0.023, which is used | 0.00% | 0.00% | 0.89% | 0.04% | 0.07% | 0.71% |
+| Votes from their program instead of the paper | 0.00% | 1.92% | 4.60% | 0.00% | 0.31% | 3.14% |
+| Votes and settings from librosa | 0.00% | 0.17% | 6.73% | 0.00% | 0.06% | 8.55% |
+
+- Their program differs from their paper: each threshold votes for every period under it, not only the shortest. Every multiple of a period repeats equally well in a clean voice, so made up vowels were read at a third of their pitch
+- `REACH` made the biggest difference. At 15 or more, "stronger" can drop an octave again, and made up voices get worse
+- `UNVOICED` finds more quiet and rough voice, such as the last syllable of "faster". It marks more noise as voice: 5.7% in Rosen, where the original marks 2.1% and YIN 18%
+- Lowering `STRICTNESS` to 8 or 5 brought back octave mistakes in the DK Rap. Raising `LEAST_VOTE` or `TRUST` found less voice for the same amount of noise
+- `WINDOW` only matters for very fast changes. The original lost about 5% of a voice sweeping between 100 and 400 Hz in 0.4 seconds. Any shorter than 0.02 read more pitches wrong in Rosen
+- Still different from the original: the audio is the same filtered copy every method uses, the lowest and highest pitch are settings, and quiet parts are decided by the Silence setting instead of a fixed volume
+
+### Praat
+`Praat.js` has the four methods from Praat, translated from its code. Phomeme became GPL for this. They use Praat's default costs, but the highest and lowest pitch are our settings. Raw autocorrelation is the one most people know as Praat's pitch, and filtered autocorrelation is what Praat now recommends for intonation.
+
+Judged the same way as pYIN above, where DIO and AMDF agreed. "Noise" is how many of the moments where neither found a pitch were marked as voice:
+
+| | DK Rap: octave low | Missed | Noise | Rosen (5 poems): octave low | Missed | Noise |
+|---|---|---|---|---|---|---|
+| Filtered autocorrelation | 0.18% | 7.34% | 0.91% | 0.00% | 1.92% | 0.75% |
+| Filtered cross-correlation | 0.19% | 4.87% | 1.07% | 0.00% | 1.23% | 1.27% |
+| Raw autocorrelation | 0.30% | 0.22% | 1.83% | 0.07% | 0.34% | 2.10% |
+| Raw cross-correlation | 0.46% | 0.03% | 2.87% | 0.09% | 0.15% | 2.98% |
+| pYIN | 0.00% | 0.79% | 1.80% | 0.07% | 0.71% | 5.67% |
+| YIN | 0.04% | 0.09% | 4.46% | 0.06% | 0.12% | 12.64% |
+
+- None read an octave too high. The raw ones read "stronger" and "faster" in the DK Rap an octave low for a moment, like our other lag methods. The filtered ones don't
+- The filtered ones miss quiet and high voices in music, as the bass is louder after muffling. Lowering the Silence setting helps: a third of it missed 0.84% of the DK Rap instead of 20.82%, before the change for loud moments below
+- Praat itself wasn't available to compare with, so they were only checked against the other methods and made up voices
+
+What's different from Praat:
+- They search the same copy every method uses, which has nothing above 2000 Hz and fewer samples. Searching the full recording took about 10 times longer. In 10 seconds of each recording, it gave nearly the same answers for the filtered methods. The raw ones missed more voice (1.7% instead of 0.3% in Rosen for autocorrelation) and marked about half as much noise
+- Volume is compared to the loudest moment, but the loudest 2% of seconds are ignored. One moment in the DK Rap is over twice as loud as anything else, so without this the filtered ones missed about 20% of it. Recordings under 50 seconds are the same as Praat
+- The Silence setting scales Praat's silence threshold, so its default of 1% gives 3% for the raw methods and 9% for the filtered ones, the same as Praat
+- Cross-correlation is centered on each moment. Praat's only looks forwards from a fixed place, so its pitch was early, and 5% of the DK Rap was wrong while the pitch was moving
+- Muffling adds up the samples directly instead of using an FFT, and is the same curve. How loud the whole recording is after muffling is only measured for four highest pitches, and blended for others
+- Autocorrelation measures every 0.01 seconds and cross-correlation every 0.005. Praat decides this from the lowest pitch, which gives 0.0125 and 0.0042 for 60 Hz
+
+### The other methods
+These were compared with the originals too: DIO with WORLD by its author, MPM with TarsosDSP and another program, YIN with aubio, and AMDF with TarsosDSP. Missed, wrong and noise are judged against where pYIN and one other method agree.
+
+- DIO only counts sound which is loud enough after filtering, which WORLD doesn't do. `quiet` was 0.07, which missed 19.2% of the DK Rap and 8.4% of Rosen. At 0.02 it's 6.5% and 4.7%. It marks more noise in Rosen as voice, 11.4% instead of 6.5%, and reads 0.9% an octave too high instead of 0.1%. At 0, made up voices were read an octave too low
+- WORLD follows the pitch over time in four steps instead of using `findPath`. Copying them made little difference
+- MPM used to count repeats from before the first crossing, where the sound has barely moved. Noise marked as voice in the DK Rap went from 19.9% to 18.6% without them
+- Choosing one period for each moment, as YIN and MPM do in their papers, makes more octave mistakes than keeping them all for `findPath`. For YIN in the DK Rap it was 1.4% instead of 0.3%
+- Correcting ACF for having less to compare at long lags didn't help
 
 ## Where marks land in each period
 Marks should be on the same part of every period, or peaks won't line up when clips are joined. This measured it on the first 40 seconds (after the first 5) of 8 Rosen poems, against where the vocal cords close. That was estimated from the LPC residual, which was within 0.05 periods of the answer on made up vowels. Real speech has no answer key, so only compare the rows:

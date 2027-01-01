@@ -28,7 +28,14 @@ export class AudioExportWindow {
 		for (const rate of new Set([native, 44100, 48000, 96000])) {
 			this.rate.add(new Option(String(rate), rate));
 		}
-		for (const method of interpolations) this.quality.add(new Option(method.name, method.id));
+		// Best first, like the menus
+		const best = [...interpolations].reverse();
+		for (const quality of new Set(best.map((method) => method.quality))) {
+			const group = document.createElement("optgroup");
+			group.label = quality;
+			group.append(...best.filter((method) => method.quality === quality).map((method) => new Option(method.name, method.id)));
+			this.quality.append(group);
+		}
 		this.quality.value = "sinc64";
 		this.dialog.addEventListener("change", () => this.update());
 		this.dialog.querySelector("form").addEventListener("submit", (e) => {

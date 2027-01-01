@@ -28,6 +28,7 @@ These notes are for AI tools. `README.md` is for people: don't edit it unless as
 - `styles/theme.css`: the look of the new pages, shared by `index.html` and the test pages
 - `scripts/audio/Resample.js`: interpolation and sample rate conversion shared by the studio audio exporter and PSOLA
 - `scripts/audio/Spectrum.js`: draws spectrograms, for `scripts/studio/Spectrogram.js`. Single view has one below the waveform
+- `LICENSE`: GPL v3. It was MIT until January 2027, and the author changed it to use code from Praat, which is GPL v3 or later. `scripts/psola/Praat.js` is translated from Praat, so keep the notice at the top of it. Code under licences which don't allow GPL v3 can't be added
 - `scripts/psola/`: pitch, stretch and formant shifting library. `scripts/studio/VoiceWorker.js` runs it in a worker, for `Shifter.js`, which makes the sound of clips whose pitch, length or formants were changed, and `PitchLines.js`, which finds the peaks and pitch to draw. Pitch detection settings belong to recordings, see "Peaks, pitch lines and detection" in `docs/studio.md`. Read `docs/psola.md` before changing it
 - `scripts/studio/Neighbours.js`: clips which touch share their edge, and can be joined if the recording carries on between them, which is drawn as a dotted line. See "Neighbouring clips" in `docs/studio.md`
 - `scripts/studio/Crossfades.js`: clips which overlap on a track fade into each other, with `scripts/psola/Joins.js` lining up their peaks. So do clips which touch in a sentence, and single clips can fade in and out. The ends of every clip also get a tiny hidden fade, so they don't pop. See "Crossfades" and "Softened ends" in `docs/studio.md`
@@ -104,6 +105,9 @@ Parts of `scripts/editor/Editor.js` are placeholders:
 
 ## Enter and Escape
 In `index.html`, Enter should confirm and Escape should cancel or close, in every window, menu and text box where that makes sense. Check both when adding one. See "Enter and Escape" in `docs/studio.md`.
+
+## Closing windows
+In `index.html`, every window with a dark background behind it must be dismissed by clicking that background, the same as its X and Escape. `addCloseButton` in `scripts/studio/Page.js` does this, so call it for every new `dialog`. See "Closing windows" in `docs/studio.md`.
 
 ## Style
 The existing code uses tabs, double quotes, semicolons, `function` callbacks, no frameworks. Prefer no build step. Browser scripts are named in PascalCase, everything else in kebab-case.

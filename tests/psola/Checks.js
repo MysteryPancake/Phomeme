@@ -2,6 +2,10 @@
 
 import { Psola, windowNames } from "../../scripts/psola/Psola.js";
 import { changeParts, detectionDefaults, getSharedSettings, methods } from "../../scripts/psola/Detection.js";
+import { lagMethods } from "../../scripts/psola/LagMethods.js";
+import { findLoudest, praatMethods, trackPraat } from "../../scripts/psola/Praat.js";
+import { VoiceAudio } from "../../scripts/psola/VoiceAudio.js";
+import { findLikelyPath } from "../../scripts/psola/Pyin.js";
 import { createInterpolator, interpolations } from "../../scripts/audio/Resample.js";
 import { alignVoices, findChains } from "../../scripts/psola/Joins.js";
 import { Kind } from "../../scripts/psola/PitchMarks.js";
@@ -221,6 +225,33 @@ function checkRegions(check) {
 	const wanted = whole.detection.findChains().flat().filter(isUsed);
 	const kept = dragged.getSearched(detectionDefaults).flatMap(({ chains }) => chains.flat()).filter(isUsed);
 	check("Making a clip longer a little at a time keeps its peaks in place", kept.length === wanted.length && kept.every((peak, i) => Math.abs(peak - wanted[i]) < 2), `${kept.length} of ${wanted.length}`);
+
+	// "stronger" in the DK Rap repeats at half its pitch for a moment, and used to be read an octave too low there
+	const voice = Array.from({ length: 80 }, (_, i) => [{ lag: i >= 40 && i < 50 ? 80 : 40, probability: 0.9 }]);
+	const followed = [...findLikelyPath(voice, 18, 185)];
+	check("pYIN can't jump an octave for a moment", followed.every((lag, i) => lag === (i >= 40 && i < 50 ? 0 : 40)), [...new Set(followed)].join());
+
+	const costs = Float64Array.from({ length: 100 }, (_, lag) => lag > 25 && lag < 60 ? 1.2 : 0.5);
+	const chosen = lagMethods.mpm.choose([{ lag: 18, cost: 0.05 }, { lag: 80, cost: 0.04 }], costs).map(({ lag }) => lag);
+	check("MPM ignores repeats from before the sound has moved", chosen.join() === "80", chosen.join());
+
+	const song = new Float32Array(60000).fill(0.1);
+	song[30500] = 1;
+	check("One loud moment doesn't make a long recording count as silence", Math.abs(findLoudest(song, 1000) - 0.1) < 1e-6 && findLoudest(song.subarray(20000, 40000), 1000) === 1);
+
+	// A vowel whose second harmonic is much louder than its first, in noise, and then only the noise
+	const hiss = createNoise();
+	const noisy = new VoiceAudio(Float32Array.from({ length: sampleRate }, (_, i) => {
+		const phase = 2 * Math.PI * 120 * i / sampleRate;
+		return 0.02 * hiss() + (i < sampleRate / 2 ? 0.1 * Math.sin(phase) + 0.3 * Math.sin(2 * phase) + 0.1 * Math.sin(3 * phase) : 0);
+	}), sampleRate);
+	for (const id in praatMethods) {
+		const { hop, periods } = trackPraat(noisy, praatMethods[id], detectionDefaults);
+		const pitches = [...periods].map((period) => period > 0 ? noisy.smallRate / period : 0);
+		const between = (start, end) => pitches.filter((_, i) => i * hop / noisy.smallRate > start && i * hop / noisy.smallRate < end);
+		const furthest = Math.max(...between(0.05, 0.45).map((pitch) => Math.abs(pitch - 120)));
+		check(`Praat ${id} reads the pitch and not a harmonic, and ignores noise`, furthest < 1 && between(0.55, 0.95).every((pitch) => pitch === 0), `Furthest: ${furthest.toFixed(2)} Hz`);
+	}
 
 	const yin = { ...detectionDefaults, method: "yin" };
 	const parts = changeParts(changeParts([{ start: 0, end: glide.length, settings: detectionDefaults }], yin, 60000, 80000), { maxPitch: 400 }, 70000, glide.length);

@@ -16,7 +16,7 @@ export const dioDefaults = {
 	octaveCost: 0.01, // Preference for short periods
 	jumpCost: 0.6, // Cost of moving by one octave between measurements
 	switchCost: 0.1, // Cost of changing between pitched and unpitched
-	quiet: 0.07 // How loud the filtered sound must be, relative to the loud parts. Filtered noise also looks like a wave
+	quiet: 0.02 // How loud the filtered sound must be, relative to the loud parts. Filtered noise also looks like a wave, but the lowest harmonic of a voice can be quiet
 };
 
 // Returns the spacing between events at every hop, or 0 where there aren't any on both sides

@@ -28,7 +28,16 @@ function positionMenu(element, x, y) {
 	element.style.top = `${Math.max(0, Math.min(y, window.innerHeight - element.offsetHeight - 4))}px`;
 }
 
-// Items have an action or a submenu. A null item separates groups.
+// Puts options which have a quality under a heading for each one, best first. They're sorted from worst to best, and getItem turns one into an item
+export function groupByQuality(options, getItem) {
+	return [...options].reverse().flatMap((option, i, all) => [
+		...(i > 0 && all[i - 1].quality !== option.quality ? [null] : []),
+		...(i === 0 || all[i - 1].quality !== option.quality ? [{ heading: option.quality }] : []),
+		getItem(option)
+	]);
+}
+
+// Items have an action or a submenu. A null item separates groups, and one with only a heading names the group below it.
 function createMenu(items, back = null) {
 	const element = document.createElement("div");
 	element.className = "menu";
@@ -47,6 +56,13 @@ function createMenu(items, back = null) {
 			gap.className = "gap";
 			gap.setAttribute("role", "separator");
 			element.append(gap);
+			continue;
+		}
+		if (item.heading) {
+			const heading = document.createElement("div");
+			heading.className = "heading";
+			heading.textContent = item.heading;
+			element.append(heading);
 			continue;
 		}
 		const button = document.createElement("button");
