@@ -1,5 +1,6 @@
 // Checks for mixing: symbols, the dictionary, choosing recordings and editing sentences
 
+import { editBoundaries, isJoined } from "../../scripts/studio/Neighbours.js";
 import { Corpus, getWordKey } from "../../scripts/mixing/Corpus.js";
 import { Dictionary } from "../../scripts/mixing/Dictionary.js";
 import { Guesser, readNumber } from "../../scripts/mixing/Guesser.js";
@@ -192,6 +193,14 @@ function checkSentences(check, symbols) {
 	let { state, sentence } = create();
 	check("A run is one clip", describe(state, sentence) === "5.0-5.7 5.7-6.4", describe(state, sentence));
 	check("Nothing is added if nothing can be said", addSentence(createState(), "xyz", 1, 0, voices) === null);
+
+	const separate = create();
+	const pair = getSentenceClips(separate.state, separate.sentence.id);
+	editBoundaries(separate.state, new Set(pair.map(({ id }) => id)), "separate");
+	setSentenceSettings(separate.state, separate.sentence.id, new Set([1]), { usesWords: false }, voices);
+	const rebuilt = getSentenceClips(separate.state, separate.sentence.id);
+	const edge = rebuilt.findIndex((clip) => clip.joinIn < 0);
+	check("Remixing a sentence preserves a manual separation", edge > 0 && rebuilt[edge - 1].joinOut === rebuilt[edge].joinIn && !isJoined(rebuilt[edge - 1], rebuilt[edge]));
 
 	// Correcting the timing of a recording which a sentence uses
 	const timed = create();

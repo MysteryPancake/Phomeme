@@ -5,9 +5,10 @@ import { clipEnd, findById, fromRecordingTime, getRangeTracks, getSourceEnd, TRA
 import { addSplitDragging } from "./Controls.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { NoteEditing } from "./NoteEditing.js";
-import { carriesOn } from "./Neighbours.js";
+import { touches } from "./ClipJoins.js";
+import { canJoin, isJoined } from "./Neighbours.js";
 import { PADDING } from "../psola/VoiceRegions.js";
-import { createMove, createShift, findChange, findNotes, findUnpitched, getMedian, getRatio, toNumber } from "./Notes.js";
+import { attachSounds, noteSpan, createMove, createShift, findChange, findNotes, findUnpitched, getMedian, getRatio, toNumber } from "./Notes.js";
 import { getElement } from "./Page.js";
 import { PianoKeys } from "./PianoKeys.js";
 import { Spinners } from "./Spinners.js";
@@ -35,7 +36,7 @@ const LOUDNESS_WINDOW = 0.016; // Seconds, or the outlines of notes would follow
 const LOUDNESS_STEPS = 5;
 const TALLEST_NOTE = 1.5; // Rows from the middle of the loudest notes to their edge
 const THINNEST_NOTE = 2; // Pixels, the same way
-const QUIETEST = 0.004; // Sounds without a pitch are hidden below this
+const QUIETEST = 0.004; // Draw quiet attachments as a thin dashed line
 const TAPER = 5; // Pixels, so notes which touch look separate
 const LONGEST_PIXEL = 0.015; // Seconds in each pixel, before the pitch line would hide the notes
 const LINE_THICKNESS = 1.25;
@@ -390,18 +391,20 @@ export class PianoRoll {
 	}
 
 	// Everything known so far about a recording, as { notes, unpitched } in its own time
-	getNotes(file, labels, edges) {
+	getNotes(file, labels, edges, corrections) {
 		const { pieces } = this.studio.library.pitchLines.getLine(file);
 		if (!this.known.has(pieces)) this.known.set(pieces, new Map());
 		const known = this.known.get(pieces);
-		const key = edges ? JSON.stringify(edges) : "";
+		const key = edges || corrections ? JSON.stringify([edges, corrections]) : "";
 		const last = known.get(key);
 		if (last && last.labels === labels) return last;
 		if (known.size >= MOST_KNOWN) known.clear();
 		const boundaries = [...new Set(labels.flatMap(({ start, end }) => [start, end]))].sort((a, b) => a - b);
-		const found = pieces.map(({ times, pitches, start, end }, piece) => {
+		const found = pieces.map(({ times, pitches, start, end, silence, bursts }, piece) => {
 			const notes = findNotes(times, pitches, boundaries, edges).map((note) => ({ ...note, piece: piece }));
-			return { notes: notes, unpitched: findUnpitched(notes, start, end) };
+			const unpitched = findUnpitched(notes, start, end, labels, silence, corrections, bursts);
+			attachSounds(notes, unpitched, silence, corrections);
+			return { notes, unpitched };
 		});
 		const all = { labels: labels, notes: found.flatMap(({ notes }) => notes), unpitched: found.flatMap(({ unpitched }) => unpitched) };
 		known.set(key, all);
@@ -416,7 +419,7 @@ export class PianoRoll {
 
 	// All the notes in the recording of a clip, even those which were trimmed off
 	getClipNotes(clip) {
-		return this.getNotes(this.getFile(clip), this.getLabels(clip), clip.noteEdges).notes;
+		return this.getNotes(this.getFile(clip), this.getLabels(clip), clip.noteEdges, clip.soundEdges).notes;
 	}
 
 	// Keeps some notes of a clip at the same height until the drag is finished, given as a list of { start, end, pitch }. Every update of a drag makes new clips, so this has to be
@@ -431,12 +434,15 @@ export class PianoRoll {
 		if (!this.view.project.isChanging) this.held = null;
 		const held = this.held && this.held.get(clip) || [];
 		return list.map((note, index) => {
-			const change = findChange(clip.notes, note.middle ?? (note.start + note.end) / 2) || { shift: 1 };
+			const soundOnly = !this.isHeard(clip, note);
+			const owner = soundOnly && this.isHeard(clip, noteSpan(note)) && this.editing.edges && this.editing.edges.family(clip, note).find((part) => this.isHeard(part.clip, note))?.clip;
+			const source = owner || clip;
+			const change = findChange(source.notes, note.middle ?? (note.start + note.end) / 2) || { shift: 1 };
 			const { drift = 1 } = change;
 			const shift = getRatio(change, note.pitch); // It's different from what's stored if it was part of a longer note when its drift changed
 			const middle = note.middle ?? (note.start + note.end) / 2;
 			const still = held.find(({ start, end }) => middle >= start && middle <= end);
-			return { ...note, index: index, shift: shift, drift: drift, pitch: still ? still.pitch : note.pitch * (clip.pitch ?? 1) * shift };
+			return { ...note, soundOnly, owner, index: index, shift: shift, drift: drift, pitch: still ? still.pitch : note.pitch * (source.pitch ?? 1) * shift };
 		});
 	}
 
@@ -444,7 +450,7 @@ export class PianoRoll {
 	getHeardNotes(clip) {
 		const { focus } = this;
 		if (!this.getFile(clip)) return [];
-		return this.addShifts(clip, this.getClipNotes(clip)).filter((note) => this.isHeard(clip, note) && this.isCovered(clip, note, focus));
+		return this.addShifts(clip, this.getClipNotes(clip)).filter((note) => this.isHeard(clip, noteSpan(note)) && this.isCovered(clip, noteSpan(note), focus));
 	}
 
 	// Every note of a track which can be heard and isn't a ghost, even off screen, as a list of { clip, note }
@@ -459,7 +465,7 @@ export class PianoRoll {
 		return get(isEmpty ? this.editable : [this.track]);
 	}
 
-	// What's on screen from a track, as a list of { clip, file, labels, left, right, notes, outside, unpitched }. The notes outside the focus are separate. Each note also has { from, to } in pixels, which can be outside of
+	// What's on screen from a track, as a list of { clip, file, labels, left, right, notes, outside }. The notes outside the focus are separate. Each note also has { from, to } in pixels, which can be outside of
 	// its clip if it was trimmed, and what addShifts gives it
 	getShown(track = this.track, focus = this.focus) {
 		const { view } = this;
@@ -471,14 +477,17 @@ export class PianoRoll {
 			const file = clip.track === track.id && right > left && this.getFile(clip);
 			if (!file) continue;
 			const labels = this.getLabels(clip);
-			const { notes, unpitched } = this.getNotes(file, labels, clip.noteEdges);
-			const place = (list) => this.addShifts(clip, list).map((note) => {
-				const [from, to] = [note.start, note.end].map((time) => view.toX(fromRecordingTime(clip, time))).sort((a, b) => a - b);
-				return { ...note, from: from, to: to };
-			}).filter((note) => note.to > left && note.from < right && this.isHeard(clip, note));
-			const isInside = (note) => this.isCovered(clip, note, focus);
-			const placed = place(notes);
-			shown.push({ clip, file, labels, left, right, notes: placed.filter(isInside), outside: placed.filter((note) => !isInside(note)), unpitched: place(unpitched).filter(isInside) });
+			const { notes } = this.getNotes(file, labels, clip.noteEdges, clip.soundEdges);
+			const pixels = ({ start, end }) => {
+				const [from, to] = [start, end].map((time) => view.toX(fromRecordingTime(clip, time))).sort((a, b) => a - b);
+				return { from, to };
+			};
+			const placed = this.addShifts(clip, notes).filter((note) => this.isHeard(clip, noteSpan(note))).map((note) => {
+				const sections = note.sections.map((part) => ({ ...part, ...pixels(part) }));
+				return { ...note, ...pixels(noteSpan(note)), sections };
+			}).filter((note) => note.to > left && note.from < right);
+			const isInside = (note) => this.isCovered(clip, noteSpan(note), focus);
+			shown.push({ clip, file, labels, left, right, notes: placed.filter(isInside), outside: placed.filter((note) => !isInside(note)) });
 		}
 		return shown;
 	}
@@ -536,7 +545,7 @@ export class PianoRoll {
 			const strength = isGhost ? GHOST_STRENGTH : shownTrack === track ? 1 : OTHER_STRENGTH;
 			context.globalAlpha = strength * (isSilenced(view.project.state, shownTrack) ? 0.4 : 1);
 			for (const item of items) this.drawClip(context, item, isGhost ? GHOST_COLOR : TRACK_COLORS[shownTrack.color].color, isGhost);
-			if (!isGhost) for (const { x, notes } of this.findClipCuts(items)) this.drawCut(context, x, notes.map(({ note }) => note));
+			if (!isGhost) for (const { x, notes, joined } of this.findClipCuts(items)) this.drawCut(context, x, notes.map(({ note }) => note), joined);
 		}
 		context.globalAlpha = 1;
 		this.editing.glides.draw(context);
@@ -666,8 +675,7 @@ export class PianoRoll {
 	// Ghosts are only shapes, or their lines and words would be in the way
 	drawClip(context, item, color, isGhost) {
 		const { view } = this;
-		const { clip, file, labels, left, right, notes, unpitched } = item;
-		const alpha = context.globalAlpha;
+		const { clip, file, labels, left, right, notes } = item;
 		context.save();
 		context.beginPath();
 		context.rect(left, 0, right - left, this.pianoRoll.clientHeight);
@@ -675,10 +683,7 @@ export class PianoRoll {
 		const waves = view.getWaves(clip, left, right);
 		const getLoudness = (x) => this.getLoudness(waves, x) * gainFromDecibels(clip.volume);
 		context.fillStyle = color;
-		context.globalAlpha = alpha * 0.22;
-		if (!isGhost) for (const sound of unpitched) this.drawBlob(context, sound, left, right, getLoudness, false);
-		context.globalAlpha = alpha;
-		const tops = notes.map((note) => this.drawBlob(context, note, left, right, getLoudness, true, !isGhost && this.editing.looksSelected(clip, note)));
+		const tops = notes.map((note) => this.drawBlob(context, note, left, right, getLoudness, !isGhost && this.editing.looksSelected(clip, note)));
 		if (!isGhost && view.zoom <= LONGEST_PIXEL) {
 			context.save();
 			// The line is for the whole clip, but some of its notes can be ghosts
@@ -692,16 +697,17 @@ export class PianoRoll {
 		context.restore();
 	}
 
-	// Where notes are cut because their clip was split, and the clips still carry on from each other. Takes what getShown gives for a track, and returns a list of
+	// Where clips touch at a note, whether joined or separate. Takes what getShown gives for a track, and returns a list of
 	// { x, time, ids, notes }, with the IDs of both clips and the notes which reach the cut, as { clip, note }
 	findClipCuts(items) {
 		const cuts = [];
 		for (const second of items) {
-			const first = items.find((other) => other !== second && carriesOn(other.clip, second.clip));
+			const touching = items.filter((other) => touches(other.clip, second.clip));
+			const first = touching.find((other) => isJoined(other.clip, second.clip)) || touching.at(-1);
 			if (!first) continue;
 			const x = this.view.toX(second.clip.start);
 			const notes = [first, second].flatMap(({ clip, notes }) => notes.filter(({ from, to }) => from <= x + CUT_REACH && to >= x - CUT_REACH).map((note) => ({ clip: clip, note: note })));
-			if (notes.length > 0) cuts.push({ x: x, time: second.clip.start, ids: [first.clip.id, second.clip.id], notes: notes });
+			if (notes.length > 0) cuts.push({ joined: isJoined(first.clip, second.clip), canJoin: canJoin(first.clip, second.clip), x: x, time: second.clip.start, ids: [first.clip.id, second.clip.id], notes: notes });
 		}
 		return cuts;
 	}
@@ -724,10 +730,15 @@ export class PianoRoll {
 	}
 
 	// A dotted line, like between clips which carry on from each other. Notes which were split without splitting the clip have none, as the author found it too busy, except while using the split tool. It reaches the notes on both sides if they were moved apart
-	drawCut(context, x, notes) {
+	drawCut(context, x, notes, joined = true) {
 		x = Math.round(x);
 		const heights = notes.map(({ pitch }) => this.toY(toNumber(pitch)));
 		const [top, bottom] = [Math.min(...heights) - this.noteHeight, Math.max(...heights) + this.noteHeight].map(Math.round);
+		if (!joined) {
+			context.fillStyle = "#07090c";
+			context.fillRect(x, top, 1, bottom - top);
+			return;
+		}
 		for (let y = top; y < bottom; y += DOT_SPACING * 2) {
 			context.fillStyle = "#ffffff";
 			context.fillRect(x, y, 1, Math.min(DOT_SPACING, bottom - y));
@@ -756,11 +767,12 @@ export class PianoRoll {
 	}
 
 	// A note shaped by how loud it is. Returns how high it goes on screen
-	drawBlob(context, { from, to, pitch }, left, right, getLoudness, isNote, isSelected = false) {
+	drawBlob(context, { from, to, pitch, sections }, left, right, getLoudness, isSelected = false) {
 		const y = this.toY(toNumber(pitch));
 		const tallest = this.noteHeight * TALLEST_NOTE;
 		if (y < -tallest || y > this.pianoRoll.clientHeight + tallest) return y;
-		const taper = isNote ? Math.min(TAPER, (to - from) / 3) : 0;
+		const taper = Math.min(TAPER, (to - from) / 3);
+		const stripes = sections.filter((part) => part.striped && part.to > left && part.from < right);
 		const [first, last] = [Math.max(left, from), Math.min(right, to)];
 		const points = [];
 		let most = 0;
@@ -768,9 +780,10 @@ export class PianoRoll {
 			const place = Math.max(first, Math.min(last, x));
 			const loudness = getLoudness(Math.min(x, Math.ceil(right) - 1));
 			// Quiet sounds would be too thin to see otherwise
-			let size = loudness < QUIETEST && !isNote ? 0 : tallest * Math.sqrt(Math.min(1, loudness));
-			if (isNote) size = Math.max(THINNEST_NOTE, size);
+			const striped = stripes.some((part) => place >= part.from && place <= part.to);
+			let size = Math.max(THINNEST_NOTE, tallest * Math.sqrt(Math.min(1, loudness)));
 			if (taper > 0) size *= Math.sqrt(Math.max(0, Math.min(1, (place - from) / taper, (to - place) / taper)));
+			if (striped && loudness < QUIETEST) size = 1.5;
 			most = Math.max(most, size);
 			points.push([place, size]);
 		}
@@ -783,6 +796,17 @@ export class PianoRoll {
 			context.globalAlpha *= SELECTED_LIGHTNESS;
 			context.fillStyle = "#ffffff";
 			context.fill();
+			context.restore();
+		}
+		if (stripes.length) {
+			context.save();
+			context.clip();
+			context.fillStyle = "rgba(7, 9, 12, 0.75)";
+			for (const part of stripes) {
+				const low = Math.round(Math.max(first, part.from));
+				const high = Math.min(last, part.to);
+				for (let x = low; x < high; x += 4) context.fillRect(x, y - tallest, Math.min(2, high - x), tallest * 2);
+			}
 			context.restore();
 		}
 		return y - most;

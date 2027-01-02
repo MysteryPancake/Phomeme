@@ -107,7 +107,7 @@ export class ClipDrawing {
 		this.mixes = new Map(); // What both clips of a fade sound like together, by their IDs, see getMixedWave
 		this.matches = new Map(); // How alike the clips of each fade were, by their IDs
 		this.recording = null; // The clip being recorded, which isn't in the project yet: { clip, name, sampleRate, peaks }
-		this.continued = new Set(); // Clips which carry on from the one before, from findContinued
+		this.continued = new Set(); // Clips with a dotted left edge, from findContinued
 		this.selection = new Set(); // Clip IDs
 		this.lastSounds = new Map(); // See createViewState in TimelineView.js
 		this.scroll = 0; // Seconds
@@ -265,12 +265,12 @@ export class ClipDrawing {
 		context.fillStyle = "#07090c";
 		if (width > 3) {
 			if (this.continued.has(clip.id)) this.drawDots(context, Math.round(start), y, clipHeight);
-			else context.fillRect(start, y, 1, isFollowing ? this.nameHeight : clipHeight);
+			else context.fillRect(start, y, 1, isFollowing && !before.isJoin ? this.nameHeight : clipHeight);
 		}
 		context.globalAlpha = 1;
 	}
 
-	// The line between clips which carry on from each other, so they look like one. It has to show over the lines between words
+	// The line between joined clips, so they look like one. It has to show over the lines between words
 	drawDots(context, x, y, height) {
 		for (let top = 0; top < height; top += DOT_SPACING * 2) {
 			context.fillStyle = "#07090c";
@@ -314,7 +314,9 @@ export class ClipDrawing {
 			const edge = clip.reversed ? from : to;
 			if (to <= from || (drawnTo !== null && Math.abs(edge - drawnTo) < 1)) continue;
 			drawnTo = edge;
-			visible.push({ from: from, to: to, label: labels[i].label, startsHere: start >= left, endsHere: end <= right, isSelected: range !== null && isLabelInside(labels[i], range) });
+			const selection = this.isSingle && this.labelSelection;
+			const active = selection && selection.tiers[selection.tier].labels === labels && i >= selection.index && i <= selection.last;
+			visible.push({ from: from, to: to, active, label: labels[i].label, startsHere: start >= left, endsHere: end <= right, isSelected: range !== null && isLabelInside(labels[i], range) });
 		}
 		return visible;
 	}
@@ -339,9 +341,14 @@ export class ClipDrawing {
 	drawLabels(context, rows, top, height, bottom) {
 		const lines = new Map(); // From pixels to { strength, lineTop }, as words and phonemes share some
 		for (const { labels, y, height: rowHeight, lineTop } of rows) {
-			for (const { from, to, label, startsHere, endsHere } of labels) {
+			for (const { from, to, label, startsHere, endsHere, active } of labels) {
 				const size = to - from;
 				if (size < SMALLEST_LABEL) continue;
+				if (active) {
+					context.strokeStyle = "#ffffff";
+					context.lineWidth = 1;
+					context.strokeRect(Math.round(from) + 0.5, y + 0.5, Math.max(1, Math.round(to) - Math.round(from) - 1), rowHeight - 1);
+				}
 				const strength = y === top ? 0.46 : 0.24;
 				for (const x of [startsHere && Math.round(from), endsHere && Math.round(to)]) {
 					if (x !== false && !(lines.has(x) && lines.get(x).strength >= strength)) lines.set(x, { strength: strength, lineTop: lineTop });
@@ -397,13 +404,24 @@ export class ClipDrawing {
 		if (newest === -1 || shifter.made.has(key)) return null;
 		const last = asked[newest];
 		const sound = shifter.made.get(last.key);
-		const { start, end, stretch, isReversed } = last.run;
+		const { isReversed, stretches } = last.run;
+		// Only reuse a part whose old waveform has a single rate.
+		const middle = (clip.offset + getSourceEnd(clip)) / 2;
+		const part = stretches?.find((span) => middle >= span.start && middle < span.end) || last.run;
+		if (stretches && part === last.run) return null;
+		const { start, end, stretch } = part;
+		let offset = 0;
+		if (stretches) {
+			for (const span of stretches) {
+				if (isReversed ? span.start >= end : span.end <= start) offset += (span.end - span.start) * span.stretch * sound.sampleRate;
+			}
+		}
 		const rate = sound.sampleRate * stretch; // Samples for each second of the recording
 		const [from, to] = [start, end].map((time) => fromRecordingTime(clip, time)).sort((a, b) => a - b);
 		return {
 			run: last.run, buffer: sound, peaks: shifter.getPeaks(sound), rate: rate / getStretch(clip), isBackwards: Boolean(clip.reversed) !== isReversed, marks: shifter.getMarks(sound), reaches: shifter.getReaches(sound), from: from, to: to, isSame: describeSettings(last.run) === describeSettings(run),
-			toSample: (time) => (isReversed ? end - toRecordingTime(clip, time) : toRecordingTime(clip, time) - start) * rate,
-			toTime: (sample) => fromRecordingTime(clip, isReversed ? end - sample / rate : start + sample / rate)
+			toSample: (time) => offset + (isReversed ? end - toRecordingTime(clip, time) : toRecordingTime(clip, time) - start) * rate,
+			toTime: (sample) => fromRecordingTime(clip, isReversed ? end - (sample - offset) / rate : start + (sample - offset) / rate)
 		};
 	}
 

@@ -24,8 +24,6 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- See "Merging at a boundary" in `design.md`
 
 ## Editing
-- [ ] Adding and deleting labels
-	- Only their timing and text can be changed so far
 - [ ] Changing the text of labels in the multitrack
 	- Only single view can, as the author asked to leave the multitrack for later. It has to be part of the session's undo, but transcripts aren't in its state
 - [ ] Track folders, which speech to speech needs
@@ -35,8 +33,6 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- Option types a symbol there, so `readKeys` doesn't recognise Alt+N or Alt+W
 
 ## Pitch and stretching
-- [ ] Making clips which carry on from each other in one piece, with the stretch changing partway
-	- Each is made separately and they fade where they meet, which nobody has listened to with a real voice
 - [ ] Hearing alternatives for a sentence with the pitch, stretch and formants they'll have
 - [ ] Saving pitch detection settings in presets
 - [ ] Settings for how easily the detected pitch can jump or switch off
@@ -44,8 +40,6 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 - [ ] Listening to moved notes with real voices
 	- The glide between notes which touch is a guess, see `GLIDE` in `Notes.js`
 	- So is how the recorded glides are measured, see `measureGlide`
-- [ ] Sliding the end of a note past noise or silence which became its own clip
-	- Changing the timing of notes makes those. The slip tool stops when that clip is as short as possible, so it can't reach the next note. Dragging the start of the next note the other way works
 - [ ] Maybe moving notes sideways on the piano roll
 	- Their edges can be dragged, but the author doesn't want this for now
 - [ ] Maybe separate tools for slow drift and fast vibrato, like Melodyne

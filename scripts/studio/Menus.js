@@ -147,6 +147,7 @@ export class Menus {
 			this.studio.getItem("delete"),
 			this.studio.getItem("selectAll"),
 			null,
+			...(!isList ? [...this.studio.timing.getAddItems(), this.studio.getItem("renameLabel"), this.studio.getItem("join")] : []),
 			this.studio.timing.getResetItem(),
 			null,
 			this.studio.getItem("preferences")
@@ -248,8 +249,8 @@ export class Menus {
 			ripplePaste,
 			this.studio.getItem("duplicate"),
 			null,
-			this.studio.getItem("split", { label: "Split here", disabled: cut.clips.length === 0, action: () => this.studio.editing.split(cut) }),
-			this.studio.getItem("join", continued ? { disabled: false, action: () => this.studio.editing.join(continued) } : {}),
+			this.studio.getItem("split", { label: cut.separate?.length ? "Separate clips" : "Split here", disabled: !cut.clips.length && !cut.separate?.length, action: () => this.studio.editing.split(cut) }),
+			this.studio.getItem("join", continued ? { disabled: !continued.size, action: () => this.studio.editing.join(continued) } : {}),
 			this.studio.getItem("trimStart"),
 			this.studio.getItem("trimEnd"),
 			this.studio.getItem("reverse"),
@@ -309,7 +310,9 @@ export class Menus {
 				this.studio.selectAll();
 			} }),
 			null,
+			...this.studio.timing.getAddItems(x, y),
 			...(rename ? [rename] : []),
+			...this.studio.timing.getEditItems(x, y),
 			...(reset ? [reset] : []),
 			...(tiers.length > 0 ? [this.studio.timing.getResetItem(), null] : []),
 			...(audio && this.studio.tabs.current.files.transcript ? [...this.studio.fileGroups.getTranscriptItems(audio), null] : []),

@@ -84,7 +84,7 @@ This is only possible when the recording's next label matches the one being repl
 ## The editor
 A multitrack audio editor with tools specific to phonetics.
 - Loads audio with any supported alignment, or creates the alignment itself
-- Dragging a clip's edge trims it, Shift+dragging the edge stretches it. Where two clips touch, both change so the outer ends stay still, unless Ctrl is held. A dotted edge stretches without Shift. Clips which carry on from each other look like one clip with a dotted line, and J joins them. On edges and boundaries, the author wants Shift to always mean stretching. Inside a clip it splits instead
+- Dragging a clip's edge trims it, Shift+dragging the edge stretches it. Trimming only changes the clip which is dragged, even if another touches it. A dotted line means the clips are joined, so Shift stretches both sides and keeps the outer ends still. Ctrl+Shift stretches one side. At a solid line Shift stretches only the side pressed. Notes on the piano roll work the same way. J joins touching clips, then merges them if the recording continues. K splits a clip, then separates the pieces. On edges and boundaries, the author wants Shift to always mean stretching. Inside a clip it splits instead
 - All editing is nondestructive: clips store settings, and the source audio is never changed
 - Settings have "reset to defaults" buttons
 - Processing is optional. pitch correction, stretching, alignment to labels and so on are each switched on separately. Most are off unless they make sense for the task. A clip with nothing switched on plays the original audio untouched
@@ -259,14 +259,13 @@ The author agreed to this plan for changing them:
 - Click or box select notes, and drag them up or down. Ghost notes can't be changed, but those of every selected clip can. They move by whole rows and keep their offset from them, unless that's turned off. Double clicking snaps them to rows, like Melodyne. The Pitch knob moves the whole clip on top of this
 - A drift tool, beside the others, changes how far the pitch strays from the middle of a note. 100% is the original, 0% is flat, more exaggerates it, and negative turns it upside down. It goes up to 1000% either way
 - A pitch glide tool, like Melodyne's, changes how long the pitch takes between notes. It works on one glide or those of every selected note. Between clips it changes how long the crossfade is. The author renamed it from pitch transition
-- Notes can be split and joined, without splitting the clip or changing the transcript
+- Splitting a note leaves two joined notes in one clip. Separating them splits the clip too. Neither changes the transcript
 - Deleting notes should feel like deleting clips, including ripple delete. It cuts them out of the clip. Cut and copy work on them too, and pasting makes clips
-- Dragging the edges of notes changes their timing with the same keys and tools as clips, and splits the clip to do it. Everything without a pitch between two notes is one piece, which is squashed or stretched as they change. Notes can't be moved sideways for now
+- Dragging the edges of notes changes their timing with the same keys and tools as clips, and splits the clip to do it. Unpitched sounds and recorded silence attach to notes and appear as stripes. Stretching the outer edge scales the entire note proportionally. The inner edges change the balance between sections. Copying or deleting the note includes its attachments. The split tool can detach them and J attaches them again. Notes can't be moved sideways for now
 
 **Suggestions:**
 - Moving a box up or down shifts the whole curve inside it, so the natural movement of the voice is kept. Flattening it towards the note would be a separate control, off by default
 - Keep boxes separate from labels. One word can glide over several notes, and one note can cover several phonemes. Starting from the label boundaries and splitting where the pitch settles somewhere new is one way to generate them
-- Sounds without a pitch, such as "s", have no height. They could be drawn faintly beside the note they belong to
 - Moving a box sideways or resizing it should be the same edit as moving or stretching the clip, not a second kind of timing
 
 ### Tuning systems

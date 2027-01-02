@@ -1,9 +1,10 @@
 // Selecting notes on the piano roll, moving them up or down, splitting, joining and deleting them, and changing how far their pitch drifts. Glides.js changes how long it takes between them, including crossfades. NoteEdges.js changes when they start and end. Only that, deleting notes and changing crossfades can change clips. What's stored is described at the end of Notes.js
 
-import { clipEnd, copyParts, findById, fromRecordingTime, removeParts, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
+import { editBoundaries } from "./Neighbours.js";
+import { canSplit, splitClips, clipEnd, copyParts, findById, fromRecordingTime, removeParts, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
 import { formatPitch } from "./MixControls.js";
 import { mouseMatches } from "./MouseBindings.js";
-import { applyChanges, changeEdges, findChange, findGlide, isSameEdge, planChanges, toNumber, WIDEST_DRIFT } from "./Notes.js";
+import { applyChanges, changeEdges, findChange, findGlide, isSameEdge, noteSpan, planChanges, toNumber, WIDEST_DRIFT } from "./Notes.js";
 import { count } from "./Page.js";
 import { Glides } from "./Glides.js";
 import { NoteEdges } from "./NoteEdges.js";
@@ -80,8 +81,8 @@ export class NoteEditing {
 
 	/* The selection */
 
-	isSelected(clip, { start, end }) {
-		return (this.selection.get(clip.id) || []).some((time) => time >= start && time < end);
+	isSelected(clip, { start, end, owner }) {
+		return (this.selection.get((owner || clip).id) || []).some((time) => time >= start && time < end);
 	}
 
 	// What to draw as selected, which can be behind what is
@@ -123,13 +124,15 @@ export class NoteEditing {
 	select(notes, added = new Map()) {
 		this.selection = new Map(added);
 		for (const { clip, note } of notes) {
-			if (!this.isSelected(clip, note)) this.selection.set(clip.id, [...(this.selection.get(clip.id) || []), getMiddle(note)]);
+			const id = (note.owner || clip).id;
+			if (!this.isSelected(clip, note)) this.selection.set(id, [...(this.selection.get(id) || []), getMiddle(note)]);
 		}
 		this.roll.view.queueDraw();
 	}
 
-	deselect(clip, { start, end }) {
-		this.selection = new Map(this.selection).set(clip.id, this.selection.get(clip.id).filter((time) => time < start || time >= end));
+	deselect(clip, { start, end, owner }) {
+		const id = (owner || clip).id;
+		this.selection = new Map(this.selection).set(id, this.selection.get(id).filter((time) => time < start || time >= end));
 		this.roll.view.queueDraw();
 	}
 
@@ -144,7 +147,16 @@ export class NoteEditing {
 	// Selected notes which can be changed, as { clip, note }. Those which became ghosts can't
 	get selected() {
 		if (this.selection.size === 0) return [];
-		return this.roll.editable.flatMap((track) => this.roll.getAllNotes(track)).filter(({ clip, note }) => this.isSelected(clip, note));
+		const selected = new Map();
+		for (const track of this.roll.editable) {
+			for (const { clip, note } of this.roll.getAllNotes(track)) {
+				if (!this.isSelected(clip, note)) continue;
+				const owner = note.owner || clip;
+				const key = owner.id + " " + note.start;
+				if (!note.owner || !selected.has(key)) selected.set(key, { clip: owner, note: note.owner ? { ...note, soundOnly: false } : note });
+			}
+		}
+		return [...selected.values()];
 	}
 
 	// Which tracks those are, as a list of IDs. Bringing another to the front some other way lets go of them
@@ -164,6 +176,7 @@ export class NoteEditing {
 		this.stopLingering();
 		const clips = new Map();
 		for (const { clip, note } of this.selected) {
+			if (note.soundOnly) continue;
 			if (!clips.has(clip.id)) clips.set(clip.id, { id: clip.id, all: this.roll.getClipNotes(clip), changes: clip.notes, notes: [] });
 			clips.get(clip.id).notes.push(note);
 		}
@@ -239,7 +252,7 @@ export class NoteEditing {
 
 	// The keys do nothing unless notes were used last
 	get canStep() {
-		return this.studio.area === "notes" && this.selected.length > 0;
+		return this.studio.area === "notes" && this.selected.some(({ note }) => !note.soundOnly);
 	}
 
 	// Puts every selected note on its closest key
@@ -284,7 +297,7 @@ export class NoteEditing {
 		});
 	}
 
-	/* Splitting and joining them. Nothing happens to the clip or its transcript */
+	/* Splitting and joining. Separating notes also splits their clip. */
 
 	// A note and the time in its recording to split it at, as { clip, note, time }, or null if it's too short there
 	checkCut({ clip, note }, time) {
@@ -302,15 +315,37 @@ export class NoteEditing {
 	}
 
 	findCut({ x, y }) {
+		const cut = this.findClipCut({ x, y });
+		if (cut) return cut.joined ? { clipCuts: [cut] } : null;
+		const attachment = this.findAttachment({ x, y });
+		if (attachment) return { edges: [attachment] };
+		const edges = this.findEdge({ x, y });
+		if (edges.length) return { edges };
 		const found = this.roll.findNote(x, y);
 		return found && this.checkCut(found, toRecordingTime(found.clip, this.roll.view.toTime(x)));
 	}
 
 	// What the split command would do. That's where the mouse is if it's over a note, or else the playhead. Selected notes come first there
 	get cut() {
-		if (this.hovered) return this.findCut(this.hover);
-		for (const item of this.atPlayhead) {
-			const cut = this.checkCut(item, toRecordingTime(item.clip, this.roll.view.playhead));
+		if (this.hover && (this.hovered || this.findClipCut(this.hover) || this.findEdge(this.hover).length)) return this.findCut(this.hover);
+		const boundary = this.clipCuts.find((cut) => this.atBoundary(cut));
+		if (boundary) return boundary.joined ? { clipCuts: [boundary] } : null;
+		const at = this.atPlayhead;
+		for (const item of at) {
+			const { clip, note } = item;
+			const time = toRecordingTime(clip, this.roll.view.playhead);
+			for (const part of note.sections.slice(1)) {
+				const at = fromRecordingTime(clip, part.start);
+				if (Math.abs(time - part.start) < 0.001 && canSplit(clip, at)) return { edges: [{ clip, notes: [note], time: at }] };
+			}
+			// A split lands on the nearest pitch peak, which can be just beside the playhead.
+			if (isSameEdge(time, noteSpan(note).start) || isSameEdge(time, noteSpan(note).end)) {
+				const notes = this.roll.getHeardNotes(clip);
+				const i = notes.findIndex((other) => other.start === note.start);
+				const pair = isSameEdge(time, noteSpan(note).start) ? notes.slice(Math.max(0, i - 1), i + 1) : notes.slice(i, i + 2);
+				if (pair.length === 2 && noteSpan(pair[0]).end === noteSpan(pair[1]).start) return { edges: [{ clip, notes: pair, time: fromRecordingTime(clip, noteSpan(pair[0]).end) }] };
+			}
+			const cut = this.checkCut(item, time);
 			if (cut) return cut;
 		}
 		return null;
@@ -325,7 +360,7 @@ export class NoteEditing {
 	findNotesAt(place) {
 		const isInside = ({ clip, note }) => {
 			const time = toRecordingTime(clip, place);
-			return place >= clip.start && place <= clipEnd(clip) && time >= note.start && time <= note.end;
+			return place >= clip.start && place <= clipEnd(clip) && time >= noteSpan(note).start && time <= noteSpan(note).end;
 		};
 		const notes = this.roll.editable.flatMap((track) => this.roll.getAllNotes(track)).filter(isInside);
 		const isSelected = ({ clip, note }) => this.isSelected(clip, note);
@@ -344,9 +379,32 @@ export class NoteEditing {
 			return;
 		}
 		this.studio.setArea("notes");
+		if (cut.edges || cut.clipCuts) {
+			this.separate(cut);
+			return;
+		}
 		const [halves] = this.cutNotes([cut]);
 		this.select([halves[0].clip.reversed ? halves[0] : halves.at(-1)]);
 		this.studio.setStatus("Split the note");
+	}
+
+	// A second split turns a note edge into two independent clip edges. Linked tracks split with it.
+	separate({ edges = [], clipCuts = [] }, toggle = false) {
+		const before = { state: this.project.state, clips: this.roll.view.selection, notes: this.selection };
+		this.project.change((state) => {
+			const ids = new Set(clipCuts.flatMap((cut) => cut.ids));
+			for (const { clip, notes, time = fromRecordingTime(clip, notes[0].end) } of edges) {
+				const left = findById(state.clips, clip.id);
+				if (!canSplit(left, time)) continue;
+				const halves = splitClips(state, new Set([left.id]), time);
+				ids.add(left.id);
+				for (const half of halves) ids.add(half.id);
+			}
+			editBoundaries(state, ids, toggle ? "toggle" : "separate");
+		});
+		if (edges.length) this.edges.followSelection(before);
+		this.studio.setArea("notes");
+		this.studio.setStatus(toggle && clipCuts[0] && !clipCuts[0].joined ? "Joined the clips" : "Separated the clips");
 	}
 
 	// Splits notes, given as a list of what checkCut gives. Returns a list of what each one became, as { clip, note }
@@ -372,17 +430,33 @@ export class NoteEditing {
 		this.studio.setStatus(`Split ${count(cuts.length, "note")}`);
 	}
 
+	// A stripe can be detached at either end without cutting the pitch into another note.
+	findAttachment({ x, y }) {
+		const found = this.roll.findNote(x, y);
+		if (!found) return null;
+		const { clip, note } = found;
+		for (const part of note.sections.slice(1)) {
+			const time = fromRecordingTime(clip, part.start);
+			const edge = this.roll.view.toX(time);
+			if (Math.abs(x - edge) <= JOIN_REACH && canSplit(clip, time) && edge - note.from >= 2 && note.to - edge >= 2) {
+				return { clip, notes: [note], time, from: edge, to: edge, isTouching: true };
+			}
+		}
+		return null;
+	}
+
 	// Two notes which touch, if a point is at the edge between them, as a list like in "joinable"
 	findEdge({ x, y }) {
 		const { view, rowHeight } = this.roll;
 		for (const { clip, notes } of this.roll.editable.flatMap((track) => this.roll.getShown(track).reverse())) {
 			for (const [i, first] of notes.entries()) {
 				const second = notes[i + 1];
-				if (!second || second.start !== first.end) continue;
-				const edge = view.toX(fromRecordingTime(clip, first.end));
+				if (!second || noteSpan(first).end !== noteSpan(second).start) continue;
+				const time = fromRecordingTime(clip, noteSpan(first).end);
+				const edge = view.toX(time);
 				const reach = Math.min(JOIN_REACH, ...[first, second].map(({ from, to }) => (to - from) / 4));
 				const heights = [first, second].map(({ pitch }) => this.roll.toY(toNumber(pitch)));
-				if (Math.abs(x - edge) <= reach && y >= Math.min(...heights) - rowHeight && y <= Math.max(...heights) + rowHeight) return [{ clip: clip, notes: [first, second] }];
+				if (Math.abs(x - edge) <= reach && y >= Math.min(...heights) - rowHeight && y <= Math.max(...heights) + rowHeight) return [{ clip: clip, notes: [first, second], time }];
 			}
 		}
 		return [];
@@ -405,6 +479,7 @@ export class NoteEditing {
 	// What the join command would do, as a list of { clip, notes }. Each becomes one note. That's the selected notes which are beside each other. If there
 	// are none, it's the note under the mouse, the only selected one or the one at the playhead, and whichever is beside it on the closest side
 	get joinable() {
+		if (this.hover && this.findClipCut(this.hover)) return [];
 		const lists = [];
 		for (const { clip, note } of this.selected) {
 			const last = lists.at(-1);
@@ -436,14 +511,20 @@ export class NoteEditing {
 		return this.roll.editable.flatMap((track) => this.roll.findClipCuts(this.roll.getShown(track)));
 	}
 
+	atBoundary({ time, notes }) {
+		return notes.some(({ clip }) => isSameEdge(toRecordingTime(clip, time), toRecordingTime(clip, this.roll.view.playhead)));
+	}
+
 	// Notes which are cut because their clip was split need the clips joined instead. That's every cut with both sides selected, or the one on the closest side
 	// of the note under the mouse. Returns what findClipCuts does
 	get joinableCuts() {
-		const cuts = this.clipCuts;
+		const pointed = this.hover && this.findClipCut(this.hover);
+		if (pointed) return pointed.canJoin ? [pointed] : [];
+		const cuts = this.clipCuts.filter((cut) => cut.canJoin);
 		const chosen = cuts.filter(({ notes }) => notes.length > 1 && notes.every(({ clip, note }) => this.isSelected(clip, note)));
 		if (chosen.length > 0) return chosen;
 		const { hovered, hover } = this;
-		if (!hovered) return [];
+		if (!hovered) return cuts.filter((cut) => this.atBoundary(cut));
 		const getDistance = ({ x }) => Math.abs(hover.x - x);
 		const isBeside = ({ clip, note }) => clip.id === hovered.clip.id && note.index === hovered.note.index;
 		const [closest] = cuts.filter(({ notes }) => notes.some(isBeside)).sort((a, b) => getDistance(a) - getDistance(b));
@@ -459,7 +540,17 @@ export class NoteEditing {
 
 	joinClips(cuts) {
 		const { selection, range, isRangeActive } = this.roll.view;
-		this.studio.editing.join(new Set(cuts.flatMap(({ ids }) => ids)));
+		const ids = new Set(cuts.flatMap((cut) => cut.ids));
+		this.studio.editing.join(ids, (state, clips) => {
+			// After merging clips, also remove the note edge at the original recording time.
+			for (const cut of cuts) {
+				if (!cut.joined || cut.notes.length !== 2) continue;
+				const [first, second] = cut.notes.map(({ note }) => note).sort((a, b) => a.start - b.start);
+				if (first.end !== second.start || !this.areBeside(first, second)) continue;
+				const clip = clips.find((clip) => clip.track === cut.notes[0].clip.track && clip.start < cut.time && clipEnd(clip) > cut.time);
+				if (clip) this.mergeNotes(clip, [first, second]);
+			}
+		});
 		this.studio.setArea("notes");
 		const clips = this.studio.selected;
 		this.select(cuts.flatMap(({ time }) => clips.filter((clip) => time > clip.start && time < clipEnd(clip) && this.roll.getFile(clip)).flatMap((clip) => {
@@ -488,26 +579,30 @@ export class NoteEditing {
 		this.project.change((state) => {
 			for (const { clip: { id }, notes } of lists) {
 				const clip = findById(state.clips, id);
-				this.setEdges(clip, notes.slice(1).reduce((edges, { start }, i) => changeEdges(edges, (notes[i].end + start) / 2, false), clip.noteEdges));
-				const all = this.roll.getClipNotes(clip);
-				const middle = getMiddle({ start: notes[0].start, end: notes.at(-1).end });
-				const note = all.find(({ start, end }) => middle >= start && middle < end);
-				joined.push({ clip: clip, note: note });
-				const describe = (note) => {
-					const { shift = 1, drift = 1, center = 0 } = findChange(clip.notes, getMiddle(note)) || {};
-					return [shift, drift, center].join();
-				};
-				const isTouching = notes.slice(1).every(({ start }, i) => start === notes[i].end); // Or what's between them hasn't been changed yet
-				const hasGlide = notes.slice(1).some(({ start }) => findGlide(clip.notes, start)); // There's no longer anything to glide between
-				if (isTouching && !hasGlide && notes.every((other) => describe(other) === describe(notes[0]))) continue;
-				const { shift, drift } = notes.reduce((best, other) => other.end - other.start > best.end - best.start ? other : best);
-				const changed = applyChanges(clip.notes, planChanges(all, clip.notes, new Map([[note, { shift, drift }]])));
-				if (changed) clip.notes = changed;
-				else delete clip.notes;
+				joined.push({ clip, note: this.mergeNotes(clip, notes) });
 			}
 		});
 		this.select(joined);
 		this.studio.setStatus(joined.length === 1 ? "Joined the notes" : `Joined them into ${joined.length} notes`);
+	}
+
+	mergeNotes(clip, notes) {
+		this.setEdges(clip, notes.slice(1).reduce((edges, { start }, i) => changeEdges(edges, (notes[i].end + start) / 2, false), clip.noteEdges));
+		const all = this.roll.getClipNotes(clip);
+		const middle = getMiddle({ start: notes[0].start, end: notes.at(-1).end });
+		const note = all.find(({ start, end }) => middle >= start && middle < end);
+		const describe = (note) => {
+			const { shift = 1, drift = 1, center = 0 } = findChange(clip.notes, getMiddle(note)) || {};
+			return [shift, drift, center].join();
+		};
+		const isTouching = notes.slice(1).every(({ start }, i) => start === notes[i].end); // Or what's between them hasn't been changed yet
+		const hasGlide = notes.slice(1).some(({ start }) => findGlide(clip.notes, start)); // There's no longer anything to glide between
+		if (isTouching && !hasGlide && notes.every((other) => describe(other) === describe(notes[0]))) return note;
+		const { shift, drift } = notes.reduce((best, other) => other.end - other.start > best.end - best.start ? other : best);
+		const changed = applyChanges(clip.notes, planChanges(all, clip.notes, new Map([[note, { shift, drift }]])));
+		if (changed) clip.notes = changed;
+		else delete clip.notes;
+		return note;
 	}
 
 	/* Deleting them, which cuts their time out of the clip, so trimming can bring it back */
@@ -516,18 +611,19 @@ export class NoteEditing {
 		return !this.drag && this.selected.length > 0;
 	}
 
-	// The times to cut, as a list of { id, start, end }. Whatever is between selected notes which are beside each other goes too, or every "s" would be left behind
+	// Include attached consonants and recorded silence, even after stretching made several clips.
 	get selectedParts() {
 		const parts = [];
 		for (const { clip, note } of this.selected) {
-			const last = parts.at(-1);
-			if (last && last.clip === clip && this.areBeside(last.note, note)) Object.assign(last, { note: note, end: note.end });
-			else parts.push({ clip: clip, note: note, start: note.start, end: note.end });
+			for (const part of this.edges.family(clip, note)) parts.push({ id: part.clip.id, start: part.start, end: part.end });
 		}
-		return parts.map(({ clip, start, end }) => {
-			const [from, to] = [start, end].map((time) => fromRecordingTime(clip, time)).sort((a, b) => a - b);
-			return { id: clip.id, start: Math.max(clip.start, from), end: Math.min(clipEnd(clip), to) };
-		});
+		const result = [];
+		for (const part of parts.sort((a, b) => a.id - b.id || a.start - b.start)) {
+			const last = result.at(-1);
+			if (last && last.id === part.id && part.start <= last.end + 1e-6) last.end = Math.max(last.end, part.end);
+			else result.push(part);
+		}
+		return result;
 	}
 
 	// They become ordinary clips, so they can be pasted anywhere
@@ -561,7 +657,7 @@ export class NoteEditing {
 		const glides = (glide ? [glide] : this.glides.selected).filter(({ stored }) => stored);
 		const [cut, joinable, cuts] = [this.findCut(this.hover), this.joinable, this.joinableCuts]; // The mouse won't be there once the menu is used
 		return [
-			{ label: "Split note here", disabled: !cut, action: () => this.split(cut) },
+			{ label: cut?.edges || cut?.clipCuts ? "Separate notes" : "Split note here", disabled: !cut, action: () => this.split(cut) },
 			{ label: "Join notes", disabled: joinable.length + cuts.length === 0, action: () => this.join(joinable, cuts) },
 			{ label: "Snap to keys", disabled: selected.length === 0, action: () => this.snap() },
 			{ label: selected.length > 1 ? `Reset pitch of ${count(selected.length, "note")}` : "Reset pitch of note", disabled: !selected.some(({ note }) => note.shift !== 1 || note.drift !== 1) && !this.glides.selected.some(({ stored, crossfade }) => stored && !crossfade), action: () => this.reset() },
@@ -656,16 +752,17 @@ export class NoteEditing {
 			this.glides.toggle([glide]);
 			return;
 		}
+		const cut = this.findClipCut({ x, y });
+		if (cut) {
+			if (cut.canJoin) this.joinClips([cut]);
+			return;
+		}
 		const [first] = this.pressed;
 		const edge = this.findEdge({ x, y });
+		if (edge.length && !this.areBeside(...edge[0].notes)) return;
 		const isCut = edge.some(({ clip, notes: [{ end }] }) => clip.noteEdges && clip.noteEdges.cuts.some((time) => isSameEdge(time, end)));
 		if (edge.length > 0 && (isCut || !this.hadSeveral(first, edge))) {
 			this.join(edge, []);
-			return;
-		}
-		const cut = this.findClipCut({ x, y });
-		if (cut) {
-			this.joinClips([cut]);
 			return;
 		}
 		const found = this.roll.findNote(x, y);
@@ -715,7 +812,7 @@ export class NoteEditing {
 			this.readKeys(e);
 			const edge = glide ? null : this.edges.find(point);
 			this.edges.light(edge);
-			const isRipple = edge && this.edges.getMode({ edge: edge, tool: this.studio.input.chosenTool, keys: this.edges.keys }).isRipple;
+			const isRipple = edge && this.edges.getMode({ tool: this.studio.input.chosenTool, keys: this.edges.keys }).isRipple;
 			this.roll.pianoNotes.style.cursor = isRipple ? "col-resize" : edge || (glide && glide.side) ? "ew-resize" : glide || this.roll.findNote(point.x, point.y) ? "ns-resize" : "text";
 			return;
 		}
@@ -736,7 +833,7 @@ export class NoteEditing {
 	// Plays the note which was pressed, even if others move with it
 	preview() {
 		const { type, held, x } = this.drag;
-		if (type === "move") this.studio.notePreview.update(held.clip.id, held.note, this.roll.view.toTime(x));
+		if (type === "move" && (!held.note.soundOnly || held.note.owner)) this.studio.notePreview.update((held.note.owner || held.clip).id, held.note, this.roll.view.toTime(x));
 	}
 
 	applyDrag(drag) {
@@ -774,6 +871,7 @@ export class NoteEditing {
 			this.glides.drag(drag.glides, drag.startY - drag.y);
 			return;
 		}
+		if (drag.held.note.soundOnly && !drag.held.note.owner) return;
 		if (drag.tool === "drift") {
 			const amount = (drag.startY - drag.y) * DRIFT_PER_PIXEL;
 			this.project.update((state) => this.addDrift(state, drag.plan, amount));

@@ -10,6 +10,7 @@ import { createInterpolator, interpolations } from "../../scripts/audio/Resample
 import { alignVoices, findChains } from "../../scripts/psola/Joins.js";
 import { GrainLoop } from "../../scripts/psola/GrainLoop.js";
 import { Kind } from "../../scripts/psola/PitchMarks.js";
+import { planGrains } from "../../scripts/psola/Grains.js";
 import { getNeeded, VoiceRegions } from "../../scripts/psola/VoiceRegions.js";
 
 const sampleRate = 44100;
@@ -302,6 +303,9 @@ function checkRegions(check) {
 		const { first, last } = getNeeded(start, end, glide.length, sampleRate);
 		return regions.findPitch([glide.slice(first, last)], first, { start: start, end: end });
 	};
+	const paused = join(createVowel(0.2, () => 150), silence(0.25), createVowel(0.2, () => 160));
+	const measured = new VoiceRegions([paused], sampleRate).findPitch([paused], 0, { start: 0, end: paused.length });
+	check("Pitch analysis returns recorded silence separately from the peaks", measured.silence.some((part) => part.start < 0.23 && part.end > 0.42));
 	const inOneGo = findPitch(55000, 65000);
 	const slivers = Array.from({ length: 50 }, (_, i) => findPitch(55000 + i * 200, 55200 + i * 200));
 	const isSame = ["times", "pitches"].every((name) => slivers.flatMap((sliver) => sliver[name]).join() === inOneGo[name].join());
@@ -403,6 +407,16 @@ export function runChecks() {
 	function check(name, passed, detail) {
 		results.push({ name: name, passed: passed, detail: detail });
 	}
+
+	// Change speed between peaks, with a nonzero start and a burst after the vowel.
+	const regular = { positions: Array.from({ length: 12 }, (_, i) => i * 100), kinds: [...Array(8).fill(Kind.VOICED), Kind.BURST, Kind.NOISE, Kind.NOISE] };
+	const varied = planGrains(regular, 100, 1100, { pitch: 1, blend: true, stretches: [
+		{ end: 250, output: 375 }, { end: 700, output: 800 }, { end: 1000, output: 1200 }
+	] });
+	const peaks = varied.filter((grain) => grain.kind === Kind.VOICED);
+	check("A rate change inside a period keeps the grain phase", peaks.length === 9 && peaks.every((grain, i) => Math.abs(grain.output - (i - 1) * 100) < 1e-6), peaks.map((grain) => grain.output).join());
+	const attackAt = varied.filter((grain) => grain.kind === Kind.BURST);
+	check("The burst lands at the requested time and plays once", attackAt.length === 1 && attackAt[0].output === 800 && varied.at(-1).output === 1200);
 
 	let worst = 0;
 	let least = 1;
@@ -594,6 +608,8 @@ export function runChecks() {
 		return value * Math.exp(-i / 300);
 	});
 	const tap = join(createVowel(0.2, steady(120)), silence(0.06), burst, createVowel(0.2, steady(120)));
+	const attack = new VoiceRegions([tap], sampleRate).findPitch([tap], 0, { start: 0, end: tap.length });
+	check("Pitch analysis locates the release of a T", attack.bursts.some((time) => Math.abs(time - 0.26) < 0.006), attack.bursts.join());
 	const tapResult = new Psola([tap], sampleRate).render({ stretch: 1.6 });
 	const bursts = tapResult.grains.filter(function(grain) {
 		return grain.kind === Kind.BURST;

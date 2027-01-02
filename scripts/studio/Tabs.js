@@ -7,7 +7,7 @@ import { createState, isUnsaved, Project } from "./Project.js";
 import { ProjectTabs } from "./ProjectTabs.js";
 import { createFileTab, createNewProject, createTab, DEFAULT_NAME } from "./Tab.js";
 
-const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "selectTool", "splitTool", "slipTool", "rippleTool", "driftTool", "glideTool"]; // Disabled for recordings
+const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "slipTool", "rippleTool", "driftTool", "glideTool"]; // Disabled for recordings
 
 export class Tabs {
 	constructor(studio, first) {
@@ -91,6 +91,7 @@ export class Tabs {
 			control.disabled = !this.hasSession || (this.isFile && SESSION_CONTROLS.includes(control.id));
 		}
 		this.view.isSingle = this.isFile;
+		this.view.labelSelection = null;
 		this.engine.metronome = this.isFile ? null : this.studio.metronome;
 		this.studio.trackList.show();
 		this.studio.pianoRoll.layOut();

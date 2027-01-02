@@ -188,7 +188,8 @@ class Studio {
 			useSplitTool: (plan) => this.editing.useSplitTool(plan),
 			slide: (...options) => this.pianoRoll.editing.edges.slideClips(...options),
 			openSentence: (clip, time) => this.mixing.editClip(clip, time),
-			renameLabel: (label) => this.timing.startRenaming(label),
+			selectLabel: (label, extend) => this.timing.select(label, extend),
+			splitLabel: (label, time) => this.timing.split(label, time),
 			selectGap: (track, time) => this.selectGap(track, time),
 			activateTrack: (id) => this.activateTrack(id),
 			activateRow: (row) => this.activateRow(row),
@@ -213,6 +214,7 @@ class Studio {
 	update() {
 		const state = this.project.state;
 		if (this.tabs.isFile) {
+			if (this.view.labelSelection?.tiers !== state.tiers) this.view.labelSelection = null;
 			this.timing.share();
 			this.pitch.share();
 		}
@@ -471,6 +473,7 @@ class Studio {
 				if (this.pianoRoll.editing.cancel()) return;
 				if (!e.defaultPrevented && !this.input.isDragging && !this.project.isChanging && !this.headers.drag && !this.headers.resizing && !isTyping(e.target)) {
 					this.clearRange();
+					if (this.tabs.isFile) this.timing.select(null);
 					this.view.gap = null;
 					this.pianoRoll.editing.clear();
 				}

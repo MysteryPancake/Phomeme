@@ -122,6 +122,14 @@ export class PitchLines {
 				last.end = Math.max(last.end, next.end);
 				last.times = last.times.concat(next.times);
 				last.pitches = last.pitches.concat(next.pitches);
+				const silence = [...(last.silence || [])];
+				for (const part of next.silence || []) {
+					const previous = silence.at(-1);
+					if (previous && previous.end >= part.start - 1e-6) silence[silence.length - 1] = { start: previous.start, end: part.end };
+					else silence.push(part);
+				}
+				last.silence = silence;
+				last.bursts = (last.bursts || []).concat(next.bursts || []);
 			} else {
 				pieces.push({ ...next });
 			}

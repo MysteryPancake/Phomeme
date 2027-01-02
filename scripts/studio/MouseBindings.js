@@ -7,7 +7,7 @@ export const MOUSE = [
 	{ group: "Clips and words", id: "splitWord", label: "Split out a word or phoneme", gesture: "Drag", alone: "Use no keys", keys: ["Shift"] },
 	{ group: "Clips and words", id: "splitPiece", label: "Split out the selected time", gesture: "Drag", keys: ["Shift"] },
 	{ group: "Clips and words", id: "stretchClip", label: "Stretch clips at their edge, or words inside one", gesture: "Drag", keys: ["Shift"] },
-	{ group: "Clips and words", id: "moveAlone", label: "Change only one of two clips which touch", gesture: "Drag", keys: ["Ctrl"] },
+	{ group: "Clips and words", id: "moveAlone", label: "Stretch only one of two joined clips", gesture: "Drag", keys: ["Ctrl"] },
 	{ group: "Clips and words", id: "stretchWord", label: "Stretch a word at its boundary", gesture: "Drag", scope: "boundary", keys: ["Shift"] },
 	{ group: "Clips and words", id: "separateLabels", label: "Separate touching words", gesture: "Drag", scope: "boundary", keys: ["Ctrl"] },
 	{ group: "Clips and words", id: "ignoreSnap", label: "Ignore snapping", gesture: "Click or drag", keys: ["Alt"] },

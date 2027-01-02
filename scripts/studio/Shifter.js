@@ -1,38 +1,58 @@
 // Makes the sound of clips whose pitch or length was changed, in a worker. Each is made before it's played, and remembered.
 // Only the parts of a recording which clips use are searched for their pitch, see VoiceRegions.js
 
-import { clipEnd, getSound, getSourceEnd, getStretch, isShifted } from "./Clips.js";
+import { clipEnd, getSound, getSourceEnd, getStretch, canRenderTogether, isShifted, soundKey } from "./Clips.js";
 import { findEdges, findFades, getReach } from "./Crossfades.js";
 import { Peaks } from "./Peaks.js";
 import { renderDefaults } from "../psola/Psola.js";
 import { getDetection } from "./VoiceWorker.js";
 
 const LIMIT = 256 * 1024 * 1024; // Bytes of sound to remember, besides what the session on screen uses
-const TOUCHING = 1e-6; // Seconds
 
 // Clips which carry straight on from each other are made as one piece, so splitting a clip can't be heard. Returns a Map of clip IDs to
 // { audio, start, end, isReversed, at }, and everything from getSound in Clips.js. The start and end are in the recording, and "at" is when it begins in the project.
+// Different rates add "stretches" in recording order, including unchanged spans at their original speed.
 // Runs are slightly longer than their clips where a sentence joins them to something else, see Crossfades.js
 export function findRuns(state) {
 	const runs = new Map();
 	const groups = new Map(state.groups.map((group) => [group.id, group.files.audio]));
 	const last = new Map(); // The last run on each track with the same recording and settings
-	const shifted = state.clips.filter((clip) => isShifted(clip) && groups.get(clip.group) && (!clip.kind || clip.kind === "audio"));
-	if (shifted.length === 0) return runs;
+	if (!state.clips.some(isShifted)) return runs;
 	const edges = findEdges(findFades(state));
-	for (const clip of shifted.sort((a, b) => a.start - b.start)) {
-		const details = { audio: groups.get(clip.group), ...getSound(clip), isReversed: Boolean(clip.reversed) };
-		const key = JSON.stringify([clip.track, details]);
-		const [start, end] = [clip.offset, getSourceEnd(clip)];
-		const before = last.get(key);
-		const isTouching = before && Math.abs(before.until - clip.start) < TOUCHING && Math.abs(clip.reversed ? before.start - end : before.end - start) < TOUCHING;
-		const reach = getReach(clip, edges);
-		const [earlier, later] = [clip.start - reach.start, reach.end - clipEnd(clip)].map((extra) => extra / getStretch(clip));
-		const whole = clip.reversed ? { start: start - later, end: end + earlier } : { start: start - earlier, end: end + later };
-		const run = isTouching ? before.run : { ...details, ...whole, at: reach.start };
-		if (isTouching) Object.assign(run, clip.reversed ? { start: whole.start } : { end: whole.end });
-		last.set(key, { run: run, until: clipEnd(clip), start: start, end: end });
-		runs.set(clip.id, run);
+	const clips = state.clips.filter((clip) => groups.get(clip.group) && (!clip.kind || clip.kind === "audio"));
+	const chains = [];
+	for (const clip of clips.sort((a, b) => a.start - b.start)) {
+		const key = clip.track + " " + soundKey(clip);
+		let chain = last.get(key);
+		const before = chain?.at(-1);
+		if (!before || !canRenderTogether(before, clip)) {
+			chain = [];
+			chains.push(chain);
+			last.set(key, chain);
+		}
+		chain.push(clip);
+	}
+	for (const chain of chains) {
+		if (!chain.some(isShifted)) continue;
+		const first = chain[0];
+		const at = getReach(first, edges).start;
+		// PSOLA always reads forward. Reversal happens after the entire render.
+		if (first.reversed) chain.reverse();
+		const stretches = [];
+		for (const clip of chain) {
+			const reach = getReach(clip, edges);
+			const stretch = getStretch(clip);
+			const earlier = (clip.start - reach.start) / stretch;
+			const later = (reach.end - clipEnd(clip)) / stretch;
+			const start = clip.offset - (clip.reversed ? later : earlier);
+			const end = getSourceEnd(clip) + (clip.reversed ? earlier : later);
+			const previous = stretches.at(-1);
+			if (previous && previous.stretch === stretch) previous.end = end;
+			else stretches.push({ start: previous ? previous.end : start, end, stretch });
+		}
+		const run = { audio: groups.get(first.group), ...getSound(first), isReversed: Boolean(first.reversed), start: stretches[0].start, end: stretches.at(-1).end, at };
+		if (stretches.length > 1) run.stretches = stretches;
+		for (const clip of chain) runs.set(clip.id, run);
 	}
 	return runs;
 }

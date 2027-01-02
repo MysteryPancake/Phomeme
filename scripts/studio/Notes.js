@@ -167,20 +167,125 @@ export function findCutTime(times, { start, end, gaps = [] }, time) {
 }
 
 // What's between notes, such as an "s", as { start, end, pitch }. It has no pitch, so it gets the one of the closest note, and "middle" is a time inside that
-export function findUnpitched(notes, start, end) {
+export function findUnpitched(notes, start, end, labels = [], silence = [], corrections = [], bursts = []) {
 	const gaps = [];
+	// Leave the middle of a long recorded pause on the track. Copying a word shouldn't take seconds of silence with it.
+	const pauses = silence.filter((part) => part.end - part.start > 1);
+	let pause = 0;
 	const add = (from, to, note) => {
+		while (pause < pauses.length && pauses[pause].end <= from) pause++;
+		for (let i = pause; i < pauses.length && pauses[i].start < to; i++) {
+			const part = pauses[i];
+			if (to <= note.start) from = Math.max(from, part.end - 0.25);
+			else to = Math.min(to, part.start + 0.25);
+		}
 		if (to > from) gaps.push({ start: from, end: to, pitch: note.pitch, middle: (note.start + note.end) / 2 });
 	};
-	if (notes.length === 0) return gaps;
+	if (!notes.length) return gaps;
+	// Favour the ends of words, then the longest pause, then the middle of the gap.
+	let word = 0;
+	let quiet = 0;
+	let burst = 0;
+	const divide = (from, to) => {
+		while (word < labels.length && labels[word].end < from) word++;
+		while (quiet < silence.length && silence[quiet].end <= from) quiet++;
+		let left = from;
+		let right = to;
+		for (let i = word; i < labels.length && labels[i].start <= to; i++) {
+			const label = labels[i];
+			if (label.start <= from && label.end <= to) left = label.end;
+			if (label.start >= from && label.end >= to) right = label.start;
+		}
+		if (left > from && right === to) right = left;
+		if (right < to && left === from) left = right;
+		let middle = (left + right) / 2;
+		let longest = 0.02;
+		for (let i = quiet; i < silence.length && silence[i].start < right; i++) {
+			const a = Math.max(left, silence[i].start);
+			const b = Math.min(right, silence[i].end);
+			if (b - a > longest) {
+				middle = (a + b) / 2;
+				longest = b - a;
+			}
+		}
+		// Keep the release of a "t" and its following noise together with the vowel.
+		// Don't reach back through a pause to take a consonant from the previous word.
+		// The last pitch period can overlap the attack by a few milliseconds.
+		let earliest = Math.max(from - 0.01, to - 0.15);
+		for (let i = quiet; i < silence.length && silence[i].start < to; i++) {
+			const part = silence[i];
+			if (Math.min(to, part.end) - part.start >= 0.03) earliest = Math.max(earliest, part.end);
+		}
+		while (burst < bursts.length && bursts[burst] < earliest) burst++;
+		return bursts[burst] < middle ? Math.max(from, bursts[burst]) : middle;
+	};
 	add(start, notes[0].start, notes[0]);
 	for (let i = 1; i < notes.length; i++) {
-		const middle = (notes[i - 1].end + notes[i].start) / 2;
-		add(notes[i - 1].end, middle, notes[i - 1]);
+		const before = notes[i - 1];
+		if (before.end >= notes[i].start) continue;
+		const chosen = corrections.find((edge) => edge.gap && edge.at >= before.end && edge.at <= notes[i].start);
+		const middle = chosen ? Math.max(before.end, Math.min(notes[i].start, chosen.time)) : divide(before.end, notes[i].start);
+		add(before.end, middle, before);
 		add(middle, notes[i].start, notes[i]);
 	}
-	add(notes[notes.length - 1].end, end, notes[notes.length - 1]);
+	add(notes.at(-1).end, end, notes.at(-1));
 	return gaps;
+}
+
+// Timing includes the attached sound. All pitch calculations still use start and end.
+export function noteSpan(note) {
+	return { start: note.outerStart ?? note.start, end: note.outerEnd ?? note.end };
+}
+
+// A gap may include both a consonant and a pause. Keep substantial pauses separately adjustable.
+export function attachSounds(notes, sounds, silence = [], corrections = []) {
+	const owners = new Map(notes.map((note) => [(note.start + note.end) / 2, note]));
+	for (const sound of sounds) {
+		const note = owners.get(sound.middle);
+		if (sound.end <= note.start) note.outerStart = sound.start;
+		else note.outerEnd = sound.end;
+	}
+	let i = 0;
+	for (const note of notes) {
+		const { start, end } = noteSpan(note);
+		const parts = [];
+		const add = (a, b, striped) => {
+			if (b > a) parts.push({ start: a, end: b, striped });
+		};
+		const unvoiced = (a, b) => {
+			while (i < silence.length && silence[i].end <= a) i++;
+			for (let j = i; j < silence.length && silence[j].start < b; j++) {
+				const from = Math.max(a, silence[j].start);
+				const to = Math.min(b, silence[j].end);
+				if (to - from < SHORTEST_NOTE) continue;
+				if (from - a >= SHORTEST_NOTE) {
+					add(a, from, true);
+					a = from;
+				}
+				if (b - to >= SHORTEST_NOTE) {
+					add(a, to, true);
+					a = to;
+				}
+			}
+			add(a, b, true);
+		};
+		unvoiced(start, note.start);
+		let position = note.start;
+		for (const gap of note.gaps || []) {
+			add(position, gap.start, false);
+			unvoiced(gap.start, gap.end);
+			position = gap.end;
+		}
+		add(position, note.end, false);
+		unvoiced(note.end, end);
+		for (let j = 1; j < parts.length; j++) {
+			const part = parts[j];
+			part.at = part.start;
+			const chosen = corrections.find((edge) => !edge.gap && Math.abs(edge.at - part.at) < 1e-6);
+			if (chosen && chosen.time > parts[j - 1].start && chosen.time < part.end) parts[j - 1].end = part.start = chosen.time;
+		}
+		note.sections = parts;
+	}
 }
 
 /* Where the user split and joined notes. A clip stores this as { cuts, joins }, which are lists of times in the recording. Joins take away an edge which would be

@@ -1,12 +1,13 @@
 // Reads and writes sessions as .phomeme files, which are JSON. They refer to audio and videos by their paths, and don't contain them.
 // Transcripts are small and can't be recognised by their length, so they're included
 
+import { validBoundaries } from "./ClipJoins.js";
 import { areChanges, areEdges } from "./Notes.js";
 import { findById, getContentLength, getStretch, LONGEST_STRETCH, LOUDEST, MIN_DURATION, SHORTEST_STRETCH, SMALLEST_TRACK, TALLEST_TRACK, TRACK_COLORS, WIDEST_SHIFT } from "./Clips.js";
 import { HIGHEST_MIDDLE, LOWEST_MIDDLE } from "./Crossfades.js";
 import { getFileName } from "./FileFinder.js";
 import { BEAT_UNITS, FASTEST, MOST_BEATS, SLOWEST } from "./Grid.js";
-import { areSameTiers, haveSameLabels } from "./Labels.js";
+import { areSameTiers } from "./Labels.js";
 import { KINDS } from "./Recordings.js";
 import { getUsedSentences, LONGEST_FADE } from "./Sentences.js";
 import { HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
@@ -32,8 +33,24 @@ export function createProjectFile(state, library) {
 	return new Blob([json], { type: "application/json" });
 }
 
+// Each nonnegative ID refers to a distinct original label. Untouched tiers still use their indices.
+function validOrigins(tiers, imported) {
+	if (!areTiers(tiers) || !areTiers(imported) || tiers.length < imported.length) return false;
+	return tiers.every((tier, i) => {
+		const source = imported[i];
+		if (source && source.name !== tier.name) return false;
+		const ids = new Set();
+		return tier.labels.every((label, j) => {
+			const id = label.id ?? j;
+			if (!Number.isSafeInteger(id) || id >= (source?.labels.length ?? 0) || ids.has(id)) return false;
+			ids.add(id);
+			return true;
+		});
+	});
+}
+
 function isFile({ kind, path, name = "", duration, tiers, importedTiers = tiers, detection = [] }) {
-	return KINDS.includes(kind) && typeof path === "string" && typeof name === "string" && isNumber(duration, 0) && isDetection(detection) && (kind !== "transcript" || (areTiers(tiers) && areTiers(importedTiers) && haveSameLabels(tiers, importedTiers)));
+	return KINDS.includes(kind) && typeof path === "string" && typeof name === "string" && isNumber(duration, 0) && isDetection(detection) && (kind !== "transcript" || validOrigins(tiers, importedTiers));
 }
 
 function isGroup({ name, files, duration }, all) {
@@ -71,13 +88,14 @@ function check(state, files) {
 	const tracks = new Set(state.tracks.map((track) => track.id));
 	const sentences = new Set(state.sentences.map((sentence) => sentence.id));
 	return isNumber(state.bpm, SLOWEST, FASTEST) && Number.isInteger(state.beats) && isNumber(state.beats, 1, MOST_BEATS) && BEAT_UNITS.includes(state.beatUnit) && (state.tuning === undefined || isTuning(state.tuning)) &&
-		isNumber(state.nextId) && ids.every((id) => isNumber(id, 1, state.nextId - 1)) && new Set(ids).size === ids.length &&
+		isNumber(state.nextId) && validBoundaries(state.clips, state.nextId) && ids.every((id) => isNumber(id, 1, state.nextId - 1)) && new Set(ids).size === ids.length &&
 		state.groups.every((group) => isGroup(group, files)) && state.sentences.every(isSentence) &&
 		state.tracks.every((track) => typeof track.name === "string" && Boolean(TRACK_COLORS[track.color]) && isNumber(track.volume, -Infinity, LOUDEST) && isNumber(track.pan, -100, 100) && (track.height === undefined || isNumber(track.height, SMALLEST_TRACK, TALLEST_TRACK))) &&
 		state.clips.every(function(clip) {
 			const group = groups.get(clip.group);
 			return group && (clip.kind === undefined || (KINDS.includes(clip.kind) && group.files[clip.kind])) && (clip.link === undefined || (Number.isInteger(clip.link) && isNumber(clip.link, 1, state.nextId - 1))) && tracks.has(clip.track) && isNumber(clip.start) && isNumber(clip.offset, 0) && isNumber(clip.volume, -Infinity, LOUDEST) && isNumber(clip.pan, -100, 100) && [undefined, true].includes(clip.reversed) &&
 				isNumber(getStretch(clip), SHORTEST_STRETCH, LONGEST_STRETCH) && isNumber(clip.pitch ?? 1, 1 / WIDEST_SHIFT, WIDEST_SHIFT) && isNumber(clip.formants ?? 1, 1 / WIDEST_SHIFT, WIDEST_SHIFT) &&
+				(clip.soundEdges === undefined || (Array.isArray(clip.soundEdges) && clip.soundEdges.every((edge) => isNumber(edge.at, 0) && isNumber(edge.time, 0) && typeof edge.gap === "boolean"))) &&
 				(clip.notes === undefined || areChanges(clip.notes, WIDEST_SHIFT)) && (clip.noteEdges === undefined || areEdges(clip.noteEdges)) &&
 				[clip.fadeIn, clip.fadeOut, clip.lead, clip.tail].every((length) => length === undefined || isNumber(length, 0)) && [clip.fadeInMiddle, clip.fadeOutMiddle].every((middle) => middle === undefined || isNumber(middle, LOWEST_MIDDLE, HIGHEST_MIDDLE)) &&
 				[undefined, false].includes(clip.blend) && (clip.window === undefined || windowNames.includes(clip.window)) &&

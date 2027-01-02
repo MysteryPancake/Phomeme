@@ -20,6 +20,19 @@ function averageEnergy(samples, start, end) {
 	return end > start ? sum / (end - start) : 0;
 }
 
+// A short closure can fit inside the final pitch period. Look either side of that peak
+// for a quiet 3 ms followed by a sharp attack. Only used for note boundaries.
+export function findRelease(samples, sampleRate, peak, loudness) {
+	const step = Math.max(1, Math.round(sampleRate * 0.001));
+	const quiet = Math.pow(loudness * SILENCE_VOLUME, 2);
+	for (let i = -9; i <= 4; i++) {
+		const at = Math.round(peak) + i * step;
+		if (at < 3 * step || at + 2 * step > samples.length) continue;
+		if (averageEnergy(samples, at - 3 * step, at) < quiet && averageEnergy(samples, at, at + 2 * step) > BURST_JUMP * quiet) return at;
+	}
+	return null;
+}
+
 function classifyUnvoiced(samples, positions, kinds, loudness) {
 	const silence = Math.pow(loudness * SILENCE_VOLUME, 2);
 	const energies = kinds.map(function(kind, i) {

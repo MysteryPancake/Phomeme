@@ -1,5 +1,6 @@
 // Edits to the project's state. These don't know about the screen, so they can be tested alone
 
+import { keepBoundaries } from "./ClipJoins.js";
 import { renderDefaults } from "../psola/Psola.js";
 
 export const MIN_DURATION = 0.001;
@@ -26,6 +27,19 @@ export function isShifted(clip) {
 	return clip.stretch !== undefined || clip.pitch !== undefined || clip.formants !== undefined || clip.notes !== undefined || Boolean(clip.noteEdges && clip.noteEdges.slides);
 }
 
+// A change of stretch can be rendered within a single sequence of grains.
+export function soundKey(clip) {
+	const { stretch, ...settings } = getSound(clip);
+	return JSON.stringify([clip.group, Boolean(clip.reversed), settings]);
+}
+
+// Clips with the same soundKey can share a buffer if both timelines line up.
+export function canRenderTogether(first, second) {
+	if (first.tail > 0 || second.lead > 0) return false;
+	const gap = first.reversed ? first.offset - getSourceEnd(second) : second.offset - getSourceEnd(first);
+	return Math.abs(gap) < 1e-6 && Math.abs(clipEnd(first) - second.start) < 1e-6;
+}
+
 // The PSOLA settings of a clip, see renderDefaults in Psola.js. Clips only have those which were changed.
 // The interpolation isn't here, as it's for everything. ShiftWorker.js adds the notes and slides to the pitch
 export function getSound({ stretch = 1, pitch = 1, formants = 1, blend = renderDefaults.blend, window = renderDefaults.window, notes, noteEdges }) {
@@ -50,7 +64,7 @@ function getPart(clip, start, end) {
 
 // Fades belong to the ends of a clip, so a piece which was cut from it only has those at the ends it still has
 function dropFades(piece, { hasStart, hasEnd }) {
-	const lost = [...(hasStart ? [] : ["fadeIn", "fadeInMiddle", "lead"]), ...(hasEnd ? [] : ["fadeOut", "fadeOutMiddle", "tail"])];
+	const lost = [...(hasStart ? [] : ["fadeIn", "fadeInMiddle", "lead", "joinIn"]), ...(hasEnd ? [] : ["fadeOut", "fadeOutMiddle", "tail", "joinOut"])];
 	for (const name of lost) delete piece[name];
 	return piece;
 }
@@ -532,6 +546,7 @@ export function pasteClips(state, copies, time, sentences = getWholeSentences(st
 		const track = findById(state.tracks, copy.track) || state.tracks[0];
 		return Object.assign({}, copy, { id: state.nextId++, track: track.id, start: copy.start - first + time });
 	});
+	keepBoundaries(pasted, state);
 	renewLinks(state, pasted);
 	renewSentences(state, pasted, sentences);
 	state.clips.push(...pasted);

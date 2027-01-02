@@ -1,10 +1,10 @@
-// Clips which touch on the same track. Their shared edge moves for both, and those which carry straight on from each other can be joined.
+// Joining clips shares their timing boundary. Merging also needs the recording to continue across it.
 // Like Clips.js, this only edits the project's state
 
-import { changeStretch, clipEnd, dropSingleLinks, findById, getSourceEnd, getSpare, getStretch, linkedIds, LONGEST_STRETCH, MIN_DURATION, setSource, SHORTEST_STRETCH, splitClips, stretchEdge, trimEnd, trimLinked, trimStart } from "./Clips.js";
+import { changeStretch, clipEnd, dropSingleLinks, findById, getSourceEnd, getStretch, linkedIds, LONGEST_STRETCH, MIN_DURATION, setSource, SHORTEST_STRETCH, splitClips, stretchEdge, trimEnd, trimLinked, trimStart } from "./Clips.js";
 import { applyChanges, cropChanges, mergeEdges } from "./Notes.js";
+import { hasBoundary, touches, TOUCHING } from "./ClipJoins.js";
 
-const TOUCHING = 0.001; // Seconds
 const SAME_TIME = 1e-6;
 const SLIDE_STEPS = 30; // To find how far an edge can slide. Each halves what's left
 
@@ -19,13 +19,26 @@ export function carriesOn(first, second) {
 	return Math.abs(second.start - clipEnd(first)) < TOUCHING && Math.abs(gap) < SAME_TIME;
 }
 
+export function isJoined(first, second) {
+	if (!touches(first, second)) return false;
+	if (hasBoundary(first, second)) return first.joinOut > 0;
+	if (first.joinOut || second.joinIn) return false;
+	return Boolean(first.sentence && first.sentence === second.sentence) || carriesOn(first, second);
+}
+
+export function joinedNeighbour(state, clip, isStart) {
+	const other = findNeighbour(state, clip, isStart);
+	return other && (isStart ? isJoined(other, clip) : isJoined(clip, other)) ? other : null;
+}
+
 // The clip which touches one end of another, or null. If there are several, one which carries on is better
 export function findNeighbour(state, clip, isStart) {
 	const touching = state.clips.filter((other) => other !== clip && other.track === clip.track && Math.abs(getEdge(other, !isStart) - getEdge(clip, isStart)) < TOUCHING);
-	return touching.find((other) => isStart ? carriesOn(other, clip) : carriesOn(clip, other)) || touching.at(-1) || null;
+	return touching.find((other) => isStart ? hasBoundary(other, clip) : hasBoundary(clip, other)) ||
+		touching.find((other) => isStart ? isJoined(other, clip) : isJoined(clip, other)) || touching.find((other) => isStart ? carriesOn(other, clip) : carriesOn(clip, other)) || touching.at(-1) || null;
 }
 
-// The IDs of every clip which carries on from the one before it
+// The IDs of clips whose left edge is dotted
 export function findContinued(state) {
 	const ending = new Map(); // By track and millisecond
 	const toKey = (clip, step) => `${clip.track} ${step}`;
@@ -35,7 +48,7 @@ export function findContinued(state) {
 		if (ending.has(key)) ending.get(key).push(clip);
 		else ending.set(key, [clip]);
 	}
-	const isContinued = (clip) => [-1, 0, 1].some((step) => (ending.get(toKey(clip, toStep(clip.start) + step)) || []).some((other) => other !== clip && carriesOn(other, clip)));
+	const isContinued = (clip) => [-1, 0, 1].some((step) => (ending.get(toKey(clip, toStep(clip.start) + step)) || []).some((other) => isJoined(other, clip)));
 	return new Set(state.clips.filter(isContinued).map((clip) => clip.id));
 }
 
@@ -43,13 +56,13 @@ export function findContinued(state) {
 
 // Every edge which moves along with one, as { clip, isStart, isNeighbour }. That's the clip it touches, and any on other tracks which are linked to either, along
 // with what those touch. The held one is first
-export function findSharedEdges(state, held, isStart) {
+export function findSharedEdges(state, held, isStart, sliding = false) {
 	const edges = [{ clip: held, isStart: isStart, isNeighbour: false }];
 	const add = (clip, isStart, isNeighbour) => {
 		if (!edges.some((edge) => edge.clip === clip)) edges.push({ clip, isStart, isNeighbour });
 	};
 	for (const { clip, isStart } of edges) { // This gets longer as it goes
-		const neighbour = findNeighbour(state, clip, isStart);
+		const neighbour = sliding ? findNeighbour(state, clip, isStart) : joinedNeighbour(state, clip, isStart);
 		if (neighbour) add(neighbour, !isStart, true);
 		for (const other of state.clips) if (clip.link && other.link === clip.link && other.track !== held.track) add(other, isStart, false);
 	}
@@ -86,30 +99,12 @@ export function stretchEdges(edges, wanted) {
 	return distance;
 }
 
-// Whether a shared edge is stretched without a key, which is when there's a dotted line. Trimming those would only slide the split along, which usually can't
-// be heard. The slip tool does that instead, see slideEdge
-export function mustStretch(state, held, isStart) {
-	const neighbour = findNeighbour(state, held, isStart);
-	return neighbour !== null && (isStart ? carriesOn(neighbour, held) : carriesOn(held, neighbour));
-}
-
-// Moves one end of a clip to a time, by trimming or stretching it. Whatever it touches gets shorter or longer to match, unless it moves alone
+// Moves one end of a clip to a time, by trimming or stretching it. Trimming never changes what's beside it, so it can leave a gap or overlap that. Stretching makes
+// its joined neighbour shorter or longer to match, unless it moves alone
 export function moveEdge(state, held, time, isStart, { isStretching = false, isAlone = false } = {}) {
-	if (isAlone || !findNeighbour(state, held, isStart)) {
-		if (isStretching) stretchEdge(state, held, time, isStart);
-		else trimLinked(state, held, time, isStart);
-		return;
-	}
-	const wanted = Math.max(0, time) - getEdge(held, isStart);
-	if (isStretching || mustStretch(state, held, isStart)) {
-		stretchEdges(findSharedEdges(state, held, isStart), wanted);
-		return;
-	}
-	// A whole recording has nothing more to reveal, so it's left where it is. Otherwise the clip beside it could never be made shorter
-	const isStuck = ({ clip, isStart, isNeighbour }) => isNeighbour && (isStart ? wanted < 0 : wanted > 0) && getSpare(state, clip, isStart) < MIN_DURATION;
-	const edges = findSharedEdges(state, held, isStart).filter((edge) => !isStuck(edge));
-	const distance = limitTrim(state, edges, wanted);
-	for (const { clip, isStart } of edges) (isStart ? trimStart : trimEnd)(state, clip, getEdge(clip, isStart) + distance);
+	if (!isStretching) trimLinked(state, held, time, isStart);
+	else if (isAlone || !joinedNeighbour(state, held, isStart)) stretchEdge(state, held, time, isStart);
+	else stretchEdges(findSharedEdges(state, held, isStart), Math.max(0, time) - getEdge(held, isStart));
 }
 
 // Where two clips which carry on from each other with different stretches could be split instead, as the new { start, duration, offset, sourceEnd } of both. The outer
@@ -133,7 +128,7 @@ export function slideEdge(state, firstId, secondId, wanted) {
 	const [first, second] = [firstId, secondId].map((id) => findById(state.clips, id));
 	if (!first || !second) return 0;
 	const isTouching = Math.abs(second.start - clipEnd(first)) < TOUCHING;
-	const edges = isTouching ? findSharedEdges(state, first, false) : [first, second].flatMap((held) => state.clips.filter((clip) => clip === held || (held.link && clip.link === held.link)).map((clip) => ({ clip: clip, isStart: held === second })));
+	const edges = isTouching ? findSharedEdges(state, first, false, true) : [first, second].flatMap((held) => state.clips.filter((clip) => clip === held || (held.link && clip.link === held.link)).map((clip) => ({ clip: clip, isStart: held === second })));
 	if (!carriesOn(first, second) || Math.abs(getStretch(first) - getStretch(second)) <= SAME_TIME) {
 		const distance = limitTrim(state, edges, wanted);
 		for (const { clip, isStart } of edges) (isStart ? trimStart : trimEnd)(state, clip, getEdge(clip, isStart) + distance);
@@ -169,36 +164,67 @@ export function splitJunction(state, { clip, start, time, end, isStart }) {
 
 /* Joining */
 
-// Lists of clips which could each become one, in order. Links bring in the clips on other tracks
-export function findJoinable(state, ids) {
+// J advances each boundary by one step. Only edges already dotted before the edit can merge.
+export function canJoin(first, second) {
+	return touches(first, second) && (!isJoined(first, second) || carriesOn(first, second));
+}
+
+// Lists of neighbouring clips, in order. Links bring in the clips on other tracks
+export function findJoinable(state, ids, matches = canJoin) {
 	ids = linkedIds(state, ids);
 	const lists = [];
 	for (const clip of state.clips.filter((clip) => ids.has(clip.id)).sort((a, b) => a.start - b.start)) {
-		const list = lists.find((list) => carriesOn(list.at(-1), clip));
+		const list = lists.find((list) => matches(list.at(-1), clip));
 		if (list) list.push(clip);
 		else lists.push([clip]);
 	}
 	return lists.filter((list) => list.length > 1);
 }
 
-// The IDs of clips which meet at a time and carry on from each other
-export function findJoinableAt(state, time) {
+// The IDs on both sides of matching boundaries at a time
+export function findJoinableAt(state, time, matches = canJoin) {
 	const starting = state.clips.filter((clip) => Math.abs(clip.start - time) < TOUCHING);
-	const pairs = starting.map((second) => [state.clips.find((first) => first !== second && carriesOn(first, second)), second]).filter(([first]) => first);
+	const pairs = starting.map((second) => [state.clips.find((first) => matches(first, second)), second]).filter(([first]) => first);
 	return new Set(pairs.flat().map((clip) => clip.id));
+}
+
+// The split tool toggles a boundary. K only separates, J only joins or merges.
+export function editBoundaries(state, ids, action) {
+	const lists = findJoinable(state, ids, touches);
+	const changed = new Set();
+	const merge = new Map();
+	for (const list of lists) {
+		for (const [i, second] of list.slice(1).entries()) {
+			const first = list[i];
+			const joined = isJoined(first, second);
+			if (action === "join" && joined) {
+				if (!carriesOn(first, second)) continue;
+				merge.set(second.id, first.id);
+			} else {
+				if (action === "separate" && !joined) continue;
+				const id = hasBoundary(first, second) ? Math.abs(first.joinOut) : state.nextId++;
+				first.joinOut = second.joinIn = joined ? -id : id;
+			}
+			changed.add(first.id);
+			changed.add(second.id);
+		}
+	}
+	if (merge.size) mergeClips(state, ids, (first, second) => merge.get(second.id) === first.id);
+	return state.clips.filter((clip) => changed.has(clip.id));
 }
 
 // Everything which was changed about the notes of clips which carry on from each other, as { notes, noteEdges }. The outer ones also keep what was trimmed off
 function joinNotes(list) {
 	const ordered = [...list].sort((a, b) => a.offset - b.offset);
 	const parts = ordered.map((clip, i) => ({ clip: clip, edges: clip.noteEdges, start: i === 0 ? -Infinity : clip.offset, end: i === ordered.length - 1 ? Infinity : getSourceEnd(clip) }));
-	return { notes: applyChanges([], parts.flatMap(({ clip, start, end }) => cropChanges(clip.notes, start, end))), noteEdges: mergeEdges(parts) };
+	const soundEdges = parts.flatMap(({ clip, start, end }) => (clip.soundEdges || []).filter(({ time }) => time >= start && time < end));
+	return { soundEdges: soundEdges.length ? soundEdges : undefined, notes: applyChanges([], parts.flatMap(({ clip, start, end }) => cropChanges(clip.notes, start, end))), noteEdges: mergeEdges(parts) };
 }
 
 // Makes one clip out of each list. Both ends stay where they are. If the clips had different settings, the longest one's are used, and the stretch is
 // evened out. Returns the joined clips
-export function mergeClips(state, ids) {
-	const lists = findJoinable(state, ids);
+export function mergeClips(state, ids, matches = carriesOn) {
+	const lists = findJoinable(state, ids, matches);
 	const merged = lists.map((list) => {
 		const [first, last] = [list[0], list.at(-1)];
 		const longest = list.reduce((best, clip) => clip.duration > best.duration ? clip : best);
@@ -210,7 +236,7 @@ export function mergeClips(state, ids) {
 			if (value) clip[name] = value;
 			else delete clip[name];
 		}
-		const kept = [[first, ["fadeIn", "fadeInMiddle", "lead"]], [last, ["fadeOut", "fadeOutMiddle", "tail"]], [list.find((clip) => clip.link) || first, ["link"]], [owner || first, ["sentence"]]];
+		const kept = [[first, ["fadeIn", "fadeInMiddle", "lead", "joinIn"]], [last, ["fadeOut", "fadeOutMiddle", "tail", "joinOut"]], [list.find((clip) => clip.link) || first, ["link"]], [owner || first, ["sentence"]]];
 		for (const [from, names] of kept) {
 			for (const name of names) {
 				if (from[name] === undefined) delete clip[name];

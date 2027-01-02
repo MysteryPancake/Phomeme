@@ -76,7 +76,9 @@ function toGentleWord({ start, end, label }, phones) {
 export function createTranscript(tiers) {
 	const [words, ...others] = tiers;
 	const phones = others.length > 0 ? others[others.length - 1].labels : [];
-	const json = { transcript: words.labels.map(({ label }) => label).join(" "), words: words.labels.map((word) => toGentleWord(word, phones)), tiers: tiers };
+	// Session IDs refer to the original import. A standalone transcript is a new original.
+	const exported = tiers.map(({ name, labels }) => ({ name, labels: labels.map(({ start, end, label }) => ({ start, end, label })) }));
+	const json = { transcript: words.labels.map(({ label }) => label).join(" "), words: words.labels.map((word) => toGentleWord(word, phones)), tiers: exported };
 	return new Blob([JSON.stringify(json, null, "\t")], { type: "application/json" });
 }
 
@@ -172,7 +174,10 @@ export async function readEmbedded(blob) {
 export async function readTranscript(name, blob) {
 	const text = await readText(blob);
 	const read = /\.json$/i.test(name) ? readGentle : /\.vdat$/i.test(name) ? readVdat : readTextGrid;
-	const tiers = checkTiers(read(text));
+	const all = read(text);
+	// Keep the empty word row when the user has only transcribed phonemes.
+	if (/\.json$/i.test(name) && all[0]?.name === "words" && !all[0].labels.length && all[1]?.name === "phones" && all[1].labels.length && areTiers(all)) return all;
+	const tiers = checkTiers(all);
 	if (!tiers) throw new Error("it has no timed labels");
 	return tiers;
 }

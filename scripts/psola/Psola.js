@@ -34,6 +34,7 @@ export const windowNames = Object.keys(windows);
 export const renderDefaults = {
 	pitch: 1, // Ratio, or a function which returns one for a position in the source. It also gets the pitch there, in periods per sample
 	stretch: 1, // Ratio of the new length to the old length
+	stretches: undefined, // Optional list of { end, output } in samples relative to the start, overriding stretch
 	formants: 1, // Ratio
 	window: "hann",
 	interpolation: "sinc16", // How to read between samples, see Resample.js. Faster ones suit previews
@@ -242,13 +243,14 @@ export function renderMarks(source, marks, settings, before = null) {
 	const end = Math.min(total, Math.round(options.end === undefined ? total : options.end));
 	if (end <= start) return { channels: source.map(() => new Float32Array(0)), grains: [] };
 	const grains = planGrains(marks, start, end, options);
-	if (!before && options.stretch === 1 && options.formants === 1 && options.pitch !== 1) {
+	if (!before && !options.stretches && options.stretch === 1 && options.formants === 1 && options.pitch !== 1) {
 		// Without any changes the grains add up to the original, so whatever keeps its pitch can be copied from that
 		const original = planGrains(marks, start, end, { ...options, pitch: 1 });
 		measureGrains(original, 1);
 		before = { channels: source.map((samples) => samples.subarray(start, end)), grains: original };
 	}
-	const channels = renderGrains(source, grains, Math.round((end - start) * options.stretch), options, before);
+	const length = options.stretches ? options.stretches.at(-1).output : (end - start) * options.stretch;
+	const channels = renderGrains(source, grains, Math.round(length), options, before);
 	return { channels: channels, grains: grains };
 }
 

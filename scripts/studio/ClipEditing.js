@@ -2,7 +2,8 @@
 // this module decides what they're done to
 
 import { addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, closeGap, copyClips, getRangeClips, linkClips, unlinkClips, cutRange, findById, moveClips, pasteClips, pasteOnRow, placeSources, removeClips, removeTrack, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart } from "./Clips.js";
-import { findJoinable, findJoinableAt, mergeClips } from "./Neighbours.js";
+import { touches } from "./ClipJoins.js";
+import { editBoundaries, findJoinable, findJoinableAt, isJoined } from "./Neighbours.js";
 import { count, getElement } from "./Page.js";
 import { applyClipPlan } from "./SplitTool.js";
 
@@ -77,7 +78,11 @@ export class ClipEditing {
 		const { selected } = this.studio;
 		if (this.hovered) return this.findCut(this.input.hover);
 		const time = this.view.playhead;
-		return { time: time, clips: (selected.length > 0 ? selected : this.project.state.clips).filter((clip) => canSplit(clip, time)) };
+		const clips = selected.length > 0 ? selected : this.project.state.clips;
+		const ids = findJoinableAt(this.project.state, time, isJoined);
+		const tracks = new Set(clips.filter((clip) => ids.has(clip.id)).map((clip) => clip.track));
+		const separate = this.project.state.clips.filter((clip) => ids.has(clip.id) && tracks.has(clip.track));
+		return { time, clips: clips.filter((clip) => canSplit(clip, time)), separate };
 	}
 
 	// The clip under the mouse, or null. Dragging has its own uses for the mouse, so splitting then is at the playhead
@@ -90,6 +95,8 @@ export class ClipEditing {
 	// The point is { x, y, noSnap }, and has to be over a clip
 	findCut({ x, y, noSnap }) {
 		const { clip } = this.view.findClip(x, y);
+		const edge = this.input.splitting && this.input.splitting.findEdge(clip, x);
+		if (edge && edge.pair) return { time: edge.pair[1].start, clips: [], separate: isJoined(...edge.pair) ? edge.pair : [] };
 		const clips = this.view.selection.has(clip.id) ? this.studio.selected : [clip];
 		const time = this.view.toTime(x);
 		const snapped = this.input.snapTime(time, noSnap, [], this.view.toRow(y));
@@ -105,7 +112,9 @@ export class ClipEditing {
 	}
 
 	get canSplit() {
-		return this.splitsNotes ? this.studio.pianoRoll.editing.cut !== null : this.splitPlace.clips.length > 0;
+		if (this.splitsNotes) return this.studio.pianoRoll.editing.cut !== null;
+		const { clips, separate = [] } = this.splitPlace;
+		return clips.length > 0 || separate.length > 0;
 	}
 
 	split(cut) {
@@ -113,14 +122,17 @@ export class ClipEditing {
 			this.studio.pianoRoll.editing.split();
 			return;
 		}
-		const { time, clips } = cut || this.splitPlace;
-		if (clips.length === 0) {
+		const { time, clips, separate = [] } = cut || this.splitPlace;
+		if (!clips.length && !separate.length) {
 			this.studio.setStatus(this.hovered ? "That's too close to the edge of the clip to split it" : "Put the mouse or playhead over a clip to split it there");
 			return;
 		}
 		const { selection, range, isRangeActive } = this.view;
-		this.changeAndSelect((state) => splitClips(state, new Set(clips.map((clip) => clip.id)), time));
-		this.studio.setStatus(`Split ${count(clips.length, "clip")}`);
+		this.changeAndSelect((state) => {
+			const apart = editBoundaries(state, new Set(separate.map((clip) => clip.id)), "separate");
+			return [...apart, ...splitClips(state, new Set(clips.map((clip) => clip.id)), time)];
+		});
+		this.studio.setStatus(separate.length ? "Separated the clips" : `Split ${count(clips.length, "clip")}`);
 		if (!this.input.isDragging) return;
 		// Normally only the right halves are selected, but then splitting again while dragging would miss the rest
 		if (isRangeActive) {
@@ -135,7 +147,10 @@ export class ClipEditing {
 		const ids = this.input.hover && this.input.findContinuedClips(this.input.hover);
 		if (ids) return ids;
 		const { selection } = this.view;
-		if (this.studio.area === "clips" && findJoinable(this.project.state, selection).length > 0) return selection;
+		if (this.studio.area === "clips" && selection.size > 1) {
+			if (findJoinable(this.project.state, selection).length) return selection;
+			if (findJoinable(this.project.state, selection, touches).length) return new Set();
+		}
 		return findJoinableAt(this.project.state, this.view.playhead);
 	}
 
@@ -149,15 +164,19 @@ export class ClipEditing {
 		return this.joinsNotes ? this.studio.pianoRoll.editing.canJoin : this.joinable.size > 0;
 	}
 
-	// Only clips which carry on from each other in the recording can be joined
-	join(ids) {
+	// Join first, then merge if the recording continues
+	join(ids, afterJoin) {
 		if (!ids && this.joinsNotes) {
 			this.studio.pianoRoll.editing.join();
 			return;
 		}
 		ids = ids || this.joinable;
-		if (ids.size > 0) this.changeAndSelect((state) => mergeClips(state, ids));
-		else this.studio.setStatus("Only clips with a dotted line between them can be joined");
+		if (ids.size > 0) this.changeAndSelect((state) => {
+			const clips = editBoundaries(state, ids, "join");
+			if (afterJoin) afterJoin(state, clips);
+			return clips;
+		});
+		else this.studio.setStatus("Join clips that touch, or merge joined clips that continue in the same recording");
 	}
 
 	// What clicking with the split tool does, from find in ClipSplitting. Unlike the commands, the same clips stay selected, so it can be used several times in a row
@@ -170,7 +189,7 @@ export class ClipEditing {
 		let kept = selection;
 		this.project.change((state) => { kept = applyClipPlan(state, plan, selection); });
 		if (!isRangeActive && selection.size > 0) this.studio.select(kept);
-		this.studio.setStatus(plan.type === "join" ? "Joined the clips" : `Split ${count(plan.ids.size, "clip")}`);
+		this.studio.setStatus(plan.type === "separate" ? "Separated the clips" : plan.type === "join" ? "Joined the clips" : `Split ${count(plan.ids.size, "clip")}`);
 	}
 
 	moveToPlayhead(isStart) {
@@ -285,6 +304,7 @@ export class ClipEditing {
 
 	get canDelete() {
 		if (this.studio.area === "files") return this.studio.files.list.selection.size > 0;
+		if (this.studio.tabs.isFile) return Boolean(this.studio.timing.selected);
 		if (this.studio.area === "tracks") return this.view.activeTrack !== null;
 		if (this.studio.area === "notes") return this.studio.pianoRoll.editing.canDelete; // Never the clip they're in, as that would be a surprise
 		return this.studio.copyable.length > 0 || this.view.gap !== null;
@@ -294,7 +314,7 @@ export class ClipEditing {
 		if (this.studio.area === "files") {
 			this.studio.files.deleteEntries();
 		} else if (this.studio.tabs.isFile) {
-			return;
+			this.studio.timing.remove();
 		} else if (this.studio.area === "notes") {
 			this.studio.pianoRoll.editing.delete();
 		} else if (this.studio.area === "tracks") {

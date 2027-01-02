@@ -12,7 +12,7 @@ function snap(value) {
 }
 
 // Splits the clip at every mark. A few extra marks are kept on both sides, as their grains reach into the clip
-function createSections(marks, start, end) {
+function createSections(marks, start, end, stretches = []) {
 	const positions = marks.positions;
 	let first = 0;
 	while (first < marks.kinds.length - 1 && positions[first + 1] <= start) first++;
@@ -21,10 +21,15 @@ function createSections(marks, start, end) {
 	first = Math.max(0, first - 2);
 	last = Math.min(marks.kinds.length - 1, last + 2);
 	const sections = [];
+	let change = 0;
 	for (let i = first; i <= last; i++) {
 		const edges = [positions[i], positions[i + 1]];
 		if (start > edges[0] && start < edges[1]) edges.push(start);
 		if (end > edges[0] && end < edges[1]) edges.push(end);
+		while (change < stretches.length - 1 && start + stretches[change].end < edges[1]) {
+			const cut = start + stretches[change++].end;
+			if (cut > edges[0]) edges.push(cut);
+		}
 		edges.sort(function(a, b) {
 			return a - b;
 		});
@@ -43,15 +48,17 @@ function createSections(marks, start, end) {
 	return sections;
 }
 
-// Everything stretches by the same amount, so each sound lands where it should.
+// Each span gets its own rate. A change can fall inside a period without restarting the grain phase.
 // The exception is bursts, which keep their length while the noise and silence around them make up the difference
-function shareStretch(sections, stretch) {
+function shareStretch(sections, stretch, stretches) {
 	const inside = sections.filter(function(section) {
 		return section.inside;
 	});
 	let start = 0;
+	let span = 0;
 	for (let i = 1; i <= inside.length; i++) {
-		if (i < inside.length && (inside[i].kind === Kind.VOICED) === (inside[start].kind === Kind.VOICED)) continue;
+		const changing = stretches && span + 1 < stretches.length && inside[i - 1].to >= inside[0].from + stretches[span].end;
+		if (!changing && i < inside.length && (inside[i].kind === Kind.VOICED) === (inside[start].kind === Kind.VOICED)) continue;
 		const group = inside.slice(start, i);
 		let total = 0;
 		let bursts = 0;
@@ -60,6 +67,11 @@ function shareStretch(sections, stretch) {
 			total += length;
 			if (section.kind === Kind.BURST) bursts += length;
 		}
+		if (stretches) {
+			const before = stretches[span - 1] || { end: 0, output: 0 };
+			stretch = (stretches[span].output - before.output) / (stretches[span].end - before.end);
+		}
+		if (changing) span++;
 		const amount = (total * stretch - bursts) / (total - bursts);
 		// Give up on protecting bursts if there isn't enough around them
 		const possible = amount > stretch / 2 && amount < stretch * 2;
@@ -171,8 +183,8 @@ function createSteps(marks, section, settings) {
 
 // The settings are described in Psola.js
 export function planGrains(marks, start, end, settings) {
-	const sections = createSections(marks, start, end);
-	shareStretch(sections, settings.stretch);
+	const sections = createSections(marks, start, end, settings.stretches);
+	shareStretch(sections, settings.stretch, settings.stretches);
 	findRunEdges(sections);
 	let random = null;
 	let firstGrain = 0; // Of this kind of sound in a row

@@ -17,6 +17,7 @@
 // Nothing records when the user edits a clip by hand. Instead, clips which don't match their parts any more were edited. joinClips makes
 // the sentence match them again, and anything which skips that keeps those clips as they are
 
+import { hasBoundary } from "./ClipJoins.js";
 import { getWordKey, LONGEST_JOIN } from "../mixing/Corpus.js";
 import { readNumber } from "../mixing/Guesser.js";
 import { DEFAULTS, describeRuns, findAlternatives, findBest, finish, getRuns } from "../mixing/Search.js";
@@ -310,7 +311,10 @@ function place(state, sentence, layout, start, track) {
 	// Clips which were separate stay separate, even if one carries on from the other
 	const isApart = (before, part) => {
 		const [a, b] = [before, part].map(({ id }) => layout.uses.get(id)?.[0]);
-		return a && b && a !== b;
+		if (a && b && a !== b) return true;
+		const left = find(before);
+		const right = find(part);
+		return left && right && left !== right && hasBoundary(left, right);
 	};
 	const getGap = (part) => getOld(part).isSamePlace && layout.gaps.get(getOld(part).id) || 0;
 	const add = (clip, gap) => {
@@ -326,7 +330,7 @@ function place(state, sentence, layout, start, track) {
 		const old = find(first) || { volume: 0, pan: 0 };
 		const { volume, pan } = old;
 		const kept = Object.fromEntries(["stretch", "pitch", "formants", "blend", "window", "link"].filter((name) => old[name] !== undefined).map((name) => [name, old[name]]));
-		if (old.group === first.group) for (const name of ["notes", "noteEdges"]) if (old[name]) kept[name] = old[name]; // They're at times in the recording
+		if (old.group === first.group) for (const name of ["notes", "noteEdges", "soundEdges"]) if (old[name]) kept[name] = old[name]; // They're at times in the recording
 		// Fades belong to the ends, so they only stay if the same part is still there
 		const ending = find(last);
 		const fades = [
@@ -354,6 +358,14 @@ function place(state, sentence, layout, start, track) {
 		}
 	}
 	finishRun();
+	// A replacement may turn one word into several phonemes. Only its outermost clips inherit the old boundary.
+	for (const old of layout.clips) {
+		if ((!old.joinIn && !old.joinOut) || placed.includes(old)) continue;
+		const first = placed.find((clip) => getOld({ id: clip.parts[0] }).id === old.parts[0]);
+		const last = placed.findLast((clip) => getOld({ id: clip.parts.at(-1) }).id === old.parts.at(-1));
+		if (old.joinIn && first) first.joinIn = old.joinIn;
+		if (old.joinOut && last) last.joinOut = old.joinOut;
+	}
 	state.clips = [...state.clips.filter((clip) => clip.sentence !== sentence.id), ...placed];
 	return placed.length > 0;
 }

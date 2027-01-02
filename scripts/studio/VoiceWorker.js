@@ -27,7 +27,7 @@ export class VoiceWorker {
 	}
 
 	// The type is "render" for { channels, marks, reaches }, where the marks are the samples with a peak of the voice and the reaches are how far
-	// the window around each one goes to the [left, right], or "pitch" for { times, pitches }, see VoiceRegions.js for both and their settings.
+	// the window around each one goes to the [left, right], or "pitch" for { times, pitches, silence, bursts }, see VoiceRegions.js for both and their settings.
 	// The start and end are in seconds. Jobs are done in order
 	run(type, file, start, end, { isReversed = false, ...settings } = {}) {
 		const { buffer } = file;
@@ -38,6 +38,16 @@ export class VoiceWorker {
 		const [from, to] = [toSample(start), toSample(end)];
 		const { first, last } = getNeeded(from, to, length, sampleRate);
 		const detection = getDetection(file, start, end).map((part) => ({ ...part, start: Math.round(part.start * sampleRate), end: Math.round(part.end * sampleRate) }));
+		// Keep source cuts fractional, even when a span is shorter than a sample. The
+		// rounded source endpoints still have to produce the exact requested duration.
+		if (settings.stretches) {
+			let output = 0;
+			const scale = (to - from) / (end - start);
+			settings.stretches = settings.stretches.map((part) => {
+				output += (part.end - part.start) * part.stretch * sampleRate;
+				return { end: (part.end - start) * scale, output };
+			});
+		}
 		const job = {
 			id: ++this.lastId, type: type, source: source, sampleRate: sampleRate, channels: channels.map((samples) => samples.slice(first, last)), first: first,
 			settings: { ...settings, start: from, end: to, detection: detection }, isReversed: isReversed

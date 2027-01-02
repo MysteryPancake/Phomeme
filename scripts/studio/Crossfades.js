@@ -1,7 +1,8 @@
 // Fades between clips which overlap on the same track, and between those which touch in a sentence. Where both have a voice, their peaks are lined up first, see scripts/psola/Joins.js.
 // The sound of each fade is made when it's played or drawn, and remembered
 
-import { clipEnd, getSound, getSourceEnd, getSpare, isShifted, MIN_DURATION, SILENT, toRecordingTime, trimLinked } from "./Clips.js";
+import { clipEnd, canRenderTogether, getStretch, getSpare, soundKey, MIN_DURATION, SILENT, toRecordingTime, trimLinked } from "./Clips.js";
+import { hasBoundary } from "./ClipJoins.js";
 import { carriesOn } from "./Neighbours.js";
 import { findReach, LOWEST_PITCH, PitchLines } from "./PitchLines.js";
 import { readFades, USUAL_SETTINGS } from "./Sentences.js";
@@ -19,14 +20,12 @@ const LIMIT = 256 * 1024 * 1024; // Bytes of fades to remember
 
 // If the second clip carries straight on from the first, so there's nothing to hide
 function isSameSound(first, second) {
-	const describe = (clip) => JSON.stringify([clip.group, Boolean(clip.reversed), isShifted(clip) && getSound(clip)]);
-	const gap = first.reversed ? first.offset - getSourceEnd(second) : second.offset - getSourceEnd(first);
-	return describe(first) === describe(second) && Math.abs(gap) < 1e-6;
+	return canRenderTogether(first, second) && soundKey(first) === soundKey(second);
 }
 
-// Clips in a sentence, or which carry on from each other with different settings, fade without being asked to
+// Separating a timing join keeps its fade. A negative boundary ID still counts here.
 function isUsuallyFaded(first, second) {
-	return Boolean(second.sentence && second.sentence === first.sentence) || carriesOn(first, second);
+	return hasBoundary(first, second) || Boolean(second.sentence && second.sentence === first.sentence) || carriesOn(first, second);
 }
 
 function isTouching(first, second) {
@@ -233,7 +232,8 @@ export function moveFade(state, id, isStart, time) {
 		return;
 	}
 	const beside = other || state.clips.find((next) => next !== clip && next.track === clip.track && next.volume > SILENT && (isStart ? isTouching(next, clip) : isTouching(clip, next)));
-	const canJoin = beside && !isSameSound(...(isStart ? [beside, clip] : [clip, beside])) && getSpare(state, beside, !isStart) >= SHORTEST;
+	const canJoin = beside && getSpare(state, beside, !isStart) >= SHORTEST &&
+		(getStretch(clip) !== getStretch(beside) || !isSameSound(...(isStart ? [beside, clip] : [clip, beside])));
 	const length = Math.min(clip.duration, Math.max(0, isStart ? time - clip.start : clipEnd(clip) - time));
 	if (other || canJoin) setLength(beside, isStart ? "tail" : "lead", length, isUsuallyFaded(...(isStart ? [beside, clip] : [clip, beside])));
 	else setLength(clip, isStart ? "fadeIn" : "fadeOut", length);

@@ -21,6 +21,7 @@ const TRIM_COLOR = "rgba(255, 255, 255, 0.6)"; // The brackets on an edge
 const RIPPLE_COLOR = "rgba(255, 154, 60, 0.65)";
 const TRIM_GAP = 3; // Pixels around them
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
+const OUTSIDE = 2; // Pixels past the ends of a clip which still count as it
 const GLIDE_TIME = 40; // Milliseconds to cover most of the distance
 const SMALLEST_WAVE = 80; // Pixels, beside the spectrogram
 const SMALLEST_SPECTROGRAM = 40;
@@ -250,8 +251,13 @@ export class TimelineView extends ClipDrawing {
 		return y + this.scroller.scrollTop - rowToY(this.project.state.tracks, this.toRow(y));
 	}
 
-	// Which clip is at a point, and which part was hit ("start", "end", "bar" or "body").
+	// Which clip is at a point, and which part was hit ("start", "end", "bar" or "body"). The mouse can be slightly outside one, unless it's over another,
+	// so each side of the line between two clips belongs to its own
 	findClip(x, y) {
+		return this.findClipWithin(x, y, 0) || this.findClipWithin(x, y, OUTSIDE);
+	}
+
+	findClipWithin(x, y, margin) {
 		const track = this.project.state.tracks[this.toRow(y)];
 		if (!track || this.getDepth(y) >= getHeight(track)) return null;
 		const clips = this.project.state.clips;
@@ -260,7 +266,7 @@ export class TimelineView extends ClipDrawing {
 			if (clip.track !== track.id) continue;
 			const start = this.toX(clip.start);
 			const end = this.toX(clipEnd(clip));
-			if (x < start - 2 || x > end + 2) continue;
+			if (x < start - margin || x > end + margin) continue;
 			if (this.isSingle) return { clip: clip, part: "body" }; // It can't be moved or trimmed
 			// Its sentence has one bar for all of its clips, so there are no edges between them there
 			if (clip.sentence && this.isInBar(y)) return { clip: clip, part: "bar", isSentence: true };
@@ -302,11 +308,12 @@ export class TimelineView extends ClipDrawing {
 
 	// Where to put a text box over a label, in pixels. Short labels get enough room to type in, and it never leaves the window.
 	// Words can be renamed through the waveform even if there's no room for their row
-	getLabelBox(clip, tier, index) {
-		const { labels } = this.getTiers(clip)[tier];
-		const shown = this.getShownTiers(clip, this.project.state.tracks.findIndex((track) => track.id === clip.track));
+	getLabelBox(clip, tier, index, range = null) {
+		const labels = this.project.state.tiers[tier]?.labels;
+		const shown = !labels ? [] : this.getShownTiers(clip, this.project.state.tracks.findIndex((track) => track.id === clip.track));
 		const row = shown.find((row) => row.labels === labels) || { y: 0, height: TIER_HEIGHT };
-		const [start, end] = [labels[index].start, labels[index].end].map((time) => this.toX(fromRecordingTime(clip, time))).sort((a, b) => a - b);
+		const label = range || labels[index];
+		const [start, end] = [label.start, label.end].map((time) => this.toX(fromRecordingTime(clip, time))).sort((a, b) => a - b);
 		const width = Math.min(this.width, Math.max(SMALLEST_BOX, end - start));
 		const height = Math.min(row.height, TIER_HEIGHT);
 		return { x: Math.max(0, Math.min(this.width - width, (start + end - width) / 2)), y: row.y + (row.height - height) / 2, width: width, height: height };

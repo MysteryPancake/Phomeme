@@ -1,6 +1,7 @@
 // Edits to the labels of a transcript. Tiers are never changed in place: every edit returns new ones, which share whatever
 // stayed the same. The imported tiers are kept beside the edited ones, so the timing can be reset.
-// Edits only change times and text, so the two always have the same number of labels in the same order.
+// Imported labels initially use their index as their ID. Structural edits keep it on surviving labels
+// and use negative IDs for additions, so a reset never picks a different word after an insertion.
 // The first tier is words. Phonemes stay inside their word, and those which touch inside a word stay joined
 
 import { findFirstLabel } from "./Transcripts.js";
@@ -28,7 +29,72 @@ export function areSameTiers(first, second) {
 
 // Whether they only differ in their times and text
 export function haveSameLabels(first, second) {
-	return first.length === second.length && first.every((tier, i) => tier.name === second[i].name && tier.labels.length === second[i].labels.length);
+	return first.length === second.length && first.every((tier, i) => tier.name === second[i].name && tier.labels.length === second[i].labels.length &&
+		(tier.labels === second[i].labels || tier.labels.every((label, j) => (label.id ?? j) === (second[i].labels[j].id ?? j))));
+}
+
+export function emptyTranscript() {
+	return [{ name: "words", labels: [] }, { name: "phones", labels: [] }];
+}
+
+// Replace an interval without moving audio. A label spanning the interval keeps both outside pieces.
+// Word edits preserve phonemes, splitting only those which would straddle a new word edge.
+export function addLabel(tiers, tier, start, end, text) {
+	if (end - start < SHORTEST_LABEL - SAME_TIME || !text.trim()) return tiers;
+	const result = tiers.slice();
+	if (tier === 1 && result.length === 1) result.push({ name: "phones", labels: [] });
+	if (!result[tier]) return tiers;
+	if (tier > 0 && result[0].labels.some((word) => word.start < end - SAME_TIME && word.end > start + SAME_TIME &&
+		(word.start > start + SAME_TIME || word.end < end - SAME_TIME))) return tiers;
+	return result.map((item, i) => {
+		if (i !== tier && (tier !== 0 || i !== result.length - 1)) return item;
+		let id = item.labels.reduce((low, label) => Math.min(low, label.id ?? 0), 0);
+		const labels = [];
+		item.labels.forEach((label, index) => {
+			const old = { ...label, id: label.id ?? index };
+			if (label.end <= start || label.start >= end) return labels.push(old);
+			let kept = false;
+			const keep = (a, b) => {
+				if (b - a < SAME_TIME) return;
+				labels.push({ ...old, id: kept ? --id : old.id, start: a, end: b });
+				kept = true;
+			};
+			keep(label.start, start);
+			if (i !== tier) keep(Math.max(label.start, start), Math.min(label.end, end));
+			keep(end, label.end);
+		});
+		if (i === tier) labels.push({ start, end, label: text.trim(), id: --id });
+		labels.sort((a, b) => a.start - b.start);
+		return { ...item, labels };
+	});
+}
+
+export function deleteLabels(tiers, tier, first, last = first, keepPhones = false) {
+	const selected = tiers[tier].labels;
+	const { start } = selected[first];
+	const { end } = selected[last];
+	return tiers.map((item, i) => {
+		if (i !== tier && (tier !== 0 || i !== tiers.length - 1 || keepPhones)) return item;
+		const labels = item.labels.map((label, j) => ({ ...label, id: label.id ?? j }));
+		if (i !== tier) return { ...item, labels: labels.filter((label) => {
+			const word = findWord(tiers, label);
+			return !word || word.start < start || word.end > end;
+		}) };
+		if (tier > 0) {
+			// Limit expansion at either end to the word the neighbour belongs to.
+			const left = labels[first - 1];
+			const right = labels[last + 1];
+			const before = findWord(tiers, selected[first]);
+			const after = findWord(tiers, selected[last]);
+			const a = left && isSameTime(left.end, start) && findWord(tiers, left) === before;
+			const b = right && isSameTime(right.start, end) && findWord(tiers, right) === after;
+			const share = a && b && before === after;
+			if (a) left.end = share ? (start + end) / 2 : Math.min(end, before?.end ?? end);
+			if (b) right.start = share ? (start + end) / 2 : Math.max(start, after?.start ?? start);
+		}
+		labels.splice(first, last - first + 1);
+		return { ...item, labels };
+	});
 }
 
 // Changes what a label says
@@ -276,7 +342,14 @@ export function stretchWords(tiers, from, to, side = null) {
 // Puts a label and everything inside it back to how they were imported, along with the timing of whatever touches it. If that would make
 // labels overlap or leave their word, those are put back too
 export function resetLabel(tiers, imported, tierIndex, index) {
-	const { start, end } = tiers[tierIndex].labels[index];
+	const target = tiers[tierIndex].labels[index];
+	if (target.id < 0) return tiers;
+	if (!haveSameLabels(tiers, imported)) {
+		const source = imported;
+		imported = tiers.map((tier, i) => ({ ...tier, labels: tier.labels.map((label, j) =>
+			source[i]?.labels[label.id ?? j] || label) }));
+	}
+	const { start, end } = target;
 	const resets = tiers.map(({ labels }) => labels.map(() => ({ start: false, end: false })));
 	const resetTime = function(time) {
 		let isNew = false;
@@ -303,7 +376,7 @@ export function resetLabel(tiers, imported, tierIndex, index) {
 		const result = tiers.map((tier, i) => ({ ...tier, labels: tier.labels.map(function(label, j) {
 			const reset = resets[i][j];
 			const original = imported[i].labels[j];
-			return reset.start || reset.end ? { label: texts.has(original) ? original.label : label.label, start: reset.start ? original.start : label.start, end: reset.end ? original.end : label.end } : label;
+			return reset.start || reset.end ? { ...label, label: texts.has(original) ? original.label : label.label, start: reset.start ? original.start : label.start, end: reset.end ? original.end : label.end } : label;
 		}) }));
 		let isChanged = false;
 		result.forEach(({ labels }, i) => labels.forEach(function(label, j) {
@@ -316,6 +389,10 @@ export function resetLabel(tiers, imported, tierIndex, index) {
 				isChanged = [old[j].start, old[j].end, start, end].map(resetTime).includes(true) || isChanged;
 			}
 		}));
-		if (!isChanged) return result;
+		if (!isChanged) {
+			// A newly added neighbour can occupy part of the original interval.
+			if (result.some(({ labels }) => labels.some((label, i) => label.end <= label.start || (i && labels[i - 1].end > label.start + SAME_TIME)))) return tiers;
+			return result;
+		}
 	}
 }

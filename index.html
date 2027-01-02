@@ -199,23 +199,25 @@
 							<dt>Split a note</dt><dd>Put the mouse where it should be split and press K, or right click there. If the mouse isn't over a note, it's split at the playhead</dd>
 							<dt>Delete notes</dt><dd>Select them and press Delete, which cuts them out of their clip. Shift+Delete also closes the gap</dd>
 							<dt>Cut, copy and paste notes</dt><dd>Select them and press Ctrl+X or Ctrl+C. Ctrl+V pastes them as clips at the playhead</dd>
-							<dt>Join notes</dt><dd>Put the mouse near the edge of one and press J to join it to the note on that side, or select several and press J. If the mouse isn't over a note, it joins the one at the playhead. Double clicking the edge between two also works, unless several are selected and there's no dotted line. If their clip was split there, this joins the clips</dd>
+							<dt>Join notes</dt><dd>Put the mouse near the edge of one and press J to join it to the note on that side, or select several and press J. If the mouse isn't over a note, it joins the one at the playhead. Double clicking the edge between two also works, unless several are selected and there's no dotted line. K inside a note splits it into joined notes. K at their edge separates their clips. J joins the clips first, then merges them and the notes if the recording continues</dd>
 							<dt>Make the pitch of notes flatter or wilder</dt><dd>Choose the pitch drift tool and drag them down or up. Dragging down past flat turns the pitch upside down. Double click to make them flat, or to put them back if they already are</dd>
 							<dt>Make the pitch change faster or slower between notes</dt><dd>Choose the pitch glide tool and drag where two notes meet down or up, even if they're in different clips, or drag a selected note to change all of them. Drag the left or right side of a glide to only move that side. Double click to make it instant, or to put it back if it already is</dd>
 							<dt>Snap notes to the piano keys</dt><dd>Double click one. If several are selected, all of them snap</dd>
 							<dt>Change the height of the piano keys</dt><dd>Hold Ctrl and scroll over them</dd>
 							<dt>Move a clip</dt><dd>Drag its name, or any word or phoneme’s label</dd>
 							<dt>Move a word or phoneme in single view</dt><dd>Drag its label. Words take their phonemes with them, and phonemes stay inside their word</dd>
-							<dt>Move the edge between two clips which touch</dt><dd>Drag it. Hold Shift to stretch them, or Ctrl to only change one. If the line is dotted, they stretch without Shift</dd>
-							<dt>Move a dotted line or a crossfade without changing the timing</dt><dd>Drag it with the slip tool. What crosses a dotted line takes the pitch of the note it joins. The edge between any two notes on the piano roll works the same way</dd>
-							<dt>Make a note longer or shorter</dt><dd>Drag its start or end on the piano roll. The keys and tools are the same as for clips</dd>
+							<dt>Move an edge</dt><dd>Drag to trim one side. Hold Shift to stretch it. At a dotted line, Shift stretches both sides and keeps the outer ends fixed. Hold Ctrl with Shift to stretch just one side</dd>
+							<dt>Move a dotted line or a crossfade without changing the timing</dt><dd>Drag it with the slip tool. If the recording continues across the line, what crosses it takes the pitch of the note it joins. The edge between any two notes on the piano roll works the same way. Keep dragging to cross joined clips of consonants or silence</dd>
+							<dt>Make a note longer or shorter</dt><dd>Drag an outer edge to trim it. Shift stretches the whole note, including striped sounds and recorded silence</dd>
+							<dt>Change the length of an S or a pause</dt><dd>Shift-drag where the stripes meet the solid wave to give one side more time and the other less. Hold Ctrl too to stretch only the side you grab. Use the slip tool to correct the boundary</dd>
+							<dt>Detach a striped sound</dt><dd>Click its boundary with the split tool or press K there. Press J there to attach it again. Attached sounds stay with the note when you copy, cut or delete it</dd>
 							<dt>Stretch words against each other</dt><dd>Hold Shift and drag the line between them</dd>
-							<dt>Join clips</dt><dd>Double click a dotted line between them, or press J with the mouse or playhead there</dd>
+							<dt>Join clips</dt><dd>Press J or double click where two clips touch to join them with a dotted line. Repeat to merge them if the recording continues across the line. K at a dotted line separates them without removing their crossfade</dd>
 							<dt>Trim a clip and move the ones after it</dt><dd>Drag its edges with the ripple edit tool. Hold Shift to stretch it or a word inside it, or Ctrl to leave the others where they are</dd>
 							<dt>Slip the recording inside a clip</dt><dd>Drag the clip with the slip tool</dd>
 							<dt>Select a range</dt><dd>Drag across empty space or a waveform</dd>
 							<dt>Select a word or phoneme</dt><dd>Double click within it</dd>
-							<dt>Split or join with the mouse</dt><dd>Choose the split tool and click a clip or note. Click where two meet to join them again. Hold the mouse to adjust where it splits before letting go, or hold Shift to do every track</dd>
+							<dt>Split or join with the mouse</dt><dd>Choose the split tool and click inside a clip or note to split it. Click the boundary to switch between joined and separate. Hold the mouse to adjust where it splits before letting go, or hold Shift to do every track</dd>
 							<dt>Split a clip</dt><dd>Put the mouse where it should be split and press K. If the mouse isn't over a clip, it's split at the playhead</dd>
 							<dt>Split out a word or phoneme</dt><dd>Hold Shift and drag it. Anywhere in a word works, or drag a phoneme by its label</dd>
 							<dt>Split out the selected time</dt><dd>Hold Shift and drag inside it</dd>
@@ -229,7 +231,10 @@
 							<dt>Show the files in a group</dt><dd>Click its arrow in the Files panel</dd>
 							<dt>Link clips across tracks</dt><dd>Select the clips, then right click and choose Link. Choose Unlink to edit them separately</dd>
 							<dt>Fix the timing of a word or phoneme</dt><dd>Drag a boundary in single view. This updates every clip using the transcript</dd>
-							<dt>Change the text of a word or phoneme</dt><dd>Double click its label in single view. This also updates every clip using the transcript</dd>
+							<dt>Add a word or phoneme</dt><dd>In single view, drag across the waveform to select a range, then right click and choose Add word or Add phoneme. Type the label and press Enter. Escape cancels. The first label creates a transcript if needed</dd>
+							<dt>Select or rename a label</dt><dd>Click its text in single view. Shift+click another label to select the ones in between. Double click to select its time. Press F2 to rename one label</dd>
+							<dt>Delete a label</dt><dd>Press Delete. A word takes its phonemes with it unless you right click and choose to keep them. Deleting a phoneme expands its neighbours within the word</dd>
+							<dt>Split or merge labels</dt><dd>Click a label with the split tool to divide it. Select adjacent labels and press J to merge them</dd>
 							<dt>Move or select a whole sentence</dt><dd>Drag or click its title. Double click it to change its text or pack</dd>
 							<dt>Change words or phonemes in a clip</dt><dd>Select them, then type others in the Sentence panel, or click an alternative</dd>
 							<dt>Make a sentence in the Sentence panel</dt><dd>With nothing selected, choose what to use and type, then press Enter or click an alternative</dd>

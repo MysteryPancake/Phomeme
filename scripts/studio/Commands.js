@@ -39,21 +39,24 @@ export const COMMANDS = [
 	{ id: "copy", group: "Editing", label: "Copy", keys: ["Ctrl+C"], where: "open", run: (studio) => studio.editing.copy(), canRun: (studio) => studio.editing.canCopy },
 	{ id: "paste", group: "Editing", label: "Paste at playhead", keys: ["Ctrl+V"], dragging: "edit", run: (studio) => studio.editing.paste(), canRun: (studio) => studio.editing.copied.clips.length > 0 },
 	{ id: "duplicate", group: "Editing", label: "Duplicate", keys: ["Ctrl+D"], dragging: "edit", run: (studio) => studio.editing.duplicate(), canRun: (studio) => studio.selected.length > 0 },
-	{ id: "delete", group: "Editing", label: "Delete", keys: ["Delete", "Backspace"], usesFiles: true, dragging: "edit", run: (studio) => studio.editing.delete(), canRun: (studio) => studio.editing.canDelete },
+	{ id: "renameLabel", group: "Editing", label: "Rename label", keys: ["F2"], where: "open", once: true, dragging: "never", run: (studio) => {
+		if (studio.tabs.isFile && studio.area === "clips") studio.timing.startRenaming();
+	}, canRun: (studio) => Boolean(studio.timing.selected && studio.timing.selected.index === studio.timing.selected.last) },
+	{ id: "delete", where: "open", group: "Editing", label: "Delete", keys: ["Delete", "Backspace"], usesFiles: true, dragging: "edit", run: (studio) => studio.editing.delete(), canRun: (studio) => studio.editing.canDelete },
 	{ id: "deleteWhole", group: "Editing", label: "Delete whole clips", keys: ["Ctrl+Delete", "Ctrl+Backspace"], dragging: "edit", run: (studio) => studio.editing.deleteWhole(), canRun: (studio) => studio.editing.wholeClips.size > 0 },
 	{ id: "selectAll", group: "Editing", label: "Select all", keys: ["Ctrl+A"], where: "open", usesFiles: true, dragging: "edit", run: (studio) => studio.selectAll(), canRun: (studio) => studio.canSelectAll },
 	{ id: "addSentence", group: "Editing", label: "Add sentence", name: "Add sentence...", keys: ["Tab"], once: true, dragging: "never", run: (studio) => studio.mixing.window.show() },
 	{ id: "addTrack", group: "Editing", label: "Add track", keys: ["T"], once: true, hasButton: true, dragging: "edit", run: (studio) => studio.editing.addTrack() },
 
-	{ id: "selectTool", group: "Tools", label: "Select tool", keys: ["Z"], hasButton: true, run: (studio) => studio.editing.setTool("select") },
-	{ id: "splitTool", group: "Tools", label: "Split tool", keys: ["X"], hasButton: true, run: (studio) => studio.editing.setTool("split") },
+	{ id: "selectTool", where: "open", group: "Tools", label: "Select tool", keys: ["Z"], hasButton: true, run: (studio) => studio.editing.setTool("select") },
+	{ id: "splitTool", where: "open", group: "Tools", label: "Split tool", keys: ["X"], hasButton: true, run: (studio) => studio.editing.setTool("split") },
 	{ id: "slipTool", group: "Tools", label: "Slip tool", keys: ["C"], hasButton: true, run: (studio) => studio.editing.setTool("slip") },
 	{ id: "rippleTool", group: "Tools", label: "Ripple edit tool", keys: ["V"], hasButton: true, run: (studio) => studio.editing.setTool("ripple") },
 	{ id: "driftTool", group: "Tools", label: "Pitch drift tool", keys: ["B"], hasButton: true, run: (studio) => studio.editing.setTool("drift") },
 	{ id: "glideTool", group: "Tools", label: "Pitch glide tool", keys: ["N"], hasButton: true, run: (studio) => studio.editing.setTool("glide") },
 
 	{ id: "split", group: "Clips", label: "Split at the mouse or playhead", name: "Split at playhead", keys: ["K"], dragging: "edit", run: (studio) => studio.editing.split(), canRun: (studio) => studio.editing.canSplit },
-	{ id: "join", group: "Clips", label: "Join", keys: ["J"], once: true, dragging: "edit", run: (studio) => studio.editing.join(), canRun: (studio) => studio.editing.canJoin },
+	{ id: "join", where: "open", group: "Clips", label: "Join", keys: ["J"], once: true, dragging: "edit", run: (studio) => studio.tabs.isFile ? studio.timing.join() : studio.editing.join(), canRun: (studio) => studio.tabs.isFile ? Boolean(studio.timing.selected) : studio.editing.canJoin },
 	{ id: "moveStart", group: "Clips", label: "Move start to playhead", keys: ["["], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(true) },
 	{ id: "moveEnd", group: "Clips", label: "Move end to playhead", keys: ["]"], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(false) },
 	{ id: "trimStart", group: "Clips", label: "Trim start to playhead", keys: ["Ctrl+["], dragging: "edit", run: (studio) => studio.editing.trimToPlayhead(true), canRun: (studio) => studio.editing.canTrimToPlayhead(true) },

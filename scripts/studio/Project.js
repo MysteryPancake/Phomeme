@@ -9,8 +9,11 @@
 // Linked timeline clips share a numeric link ID.
 // Clips can also have "stretch", "pitch", "formants", "blend" and "window", see getSound in Clips.js.
 // Clips with notes which were changed also have "notes", and "noteEdges" if they were split, joined or slid. See the end of Notes.js
+// Optional soundEdges correct the placement of unpitched sections in recording time, without moving the pitch.
 // Reversed clips also have "reversed", and play the same part of the recording backwards
 // sentences: see Sentences.js. Clips which belong to one also have its ID, as "sentence", and "parts"
+
+import { keepBoundaries } from "./ClipJoins.js";
 
 export const UNDO_LIMIT = 200;
 export const DEFAULT_TEMPO = 120;
@@ -104,6 +107,7 @@ export class Project {
 		if (!this.isChanging) return;
 		const state = this.session.copy(this.session.before);
 		edit(state);
+		if (state.clips) keepBoundaries(state.clips);
 		this.session.state = state;
 		this.notify();
 	}

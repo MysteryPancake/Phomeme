@@ -2,7 +2,7 @@
 // Whatever has been searched is remembered, so nothing is searched twice, and parts which share some of the recording share its peaks
 
 import { cropChains, cropParts, findMethod, joinChains, MARGIN } from "./Detection.js";
-import { createMarks } from "./PitchMarks.js";
+import { createMarks, findRelease, Kind } from "./PitchMarks.js";
 import { prepareMono, renderMarks } from "./Psola.js";
 import { measureVoice, VoiceAudio } from "./VoiceAudio.js";
 
@@ -62,14 +62,15 @@ export class VoiceRegions {
 		return renderMarks(channels.map(crop), marks, { ...settings, pitch: typeof pitch === "function" ? (position, original) => pitch(position + from, original) : pitch, start: start - from, end: end - from }, before);
 	}
 
-	// The pitch at every peak between two samples, as { times, pitches } in seconds and Hz. The channels are the same as for rendering.
+	// The pitch at every peak between two samples, as { times, pitches, silence, bursts } in seconds and Hz. The channels are the same as for rendering.
 	// It looks further on both sides, as a short piece might only have one peak, which has no pitch without those beside it
 	findPitch(channels, first, { start, end, detection = [] }) {
 		const padding = Math.ceil(PADDING * this.sampleRate);
 		const mono = prepareMono(channels, this.offset).samples;
 		const times = [];
 		const pitches = [];
-		for (const chain of this.findChains(mono, first, Math.max(0, start - padding), Math.min(this.length, end + padding), detection)) {
+		const chains = this.findChains(mono, first, Math.max(0, start - padding), Math.min(this.length, end + padding), detection);
+		for (const chain of chains) {
 			chain.forEach((peak, i) => {
 				if (peak < start || peak >= end) return;
 				const [before, after] = [Math.max(0, i - 1), Math.min(chain.length - 1, i + 1)];
@@ -77,7 +78,29 @@ export class VoiceRegions {
 				pitches.push((after - before) * this.sampleRate / (chain[after] - chain[before]));
 			});
 		}
-		return { times: times, pitches: pitches };
+		// Keep runs of recorded silence for timing, including those before the first and after the last peak.
+		const samples = mono.subarray(start - first, end - first);
+		// Removing the recording's DC offset can turn digital silence into a nonzero constant.
+		// This mono buffer belongs to this search only. Rendering still uses the original samples.
+		for (let i = 0; i < samples.length; i++) {
+			if (Math.abs(samples[i] + this.offset) < 1e-7) samples[i] = 0;
+		}
+		const loudness = Math.max(1e-6, this.measurements.loudness);
+		const { positions, kinds } = createMarks(samples, this.sampleRate, chains.map((chain) => chain.map((peak) => peak - start)), loudness);
+		const silence = [];
+		const bursts = [];
+		for (let i = 0; i < kinds.length; i++) {
+			if (kinds[i] === Kind.NOISE && kinds[i - 1] === Kind.VOICED) {
+				const release = findRelease(samples, this.sampleRate, positions[i], loudness);
+				if (release !== null) bursts.push((start + release) / this.sampleRate);
+			}
+			if (kinds[i] === Kind.BURST && kinds[i - 1] !== Kind.BURST) bursts.push((start + positions[i]) / this.sampleRate);
+			if (kinds[i] !== Kind.SILENCE) continue;
+			const from = positions[i];
+			while (kinds[i + 1] === Kind.SILENCE) i++;
+			silence.push({ start: (start + from) / this.sampleRate, end: (start + positions[i + 1]) / this.sampleRate });
+		}
+		return { times, pitches, silence, bursts };
 	}
 
 	// The peaks between two positions, where each part can have its own settings
