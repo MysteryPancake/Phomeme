@@ -1,6 +1,5 @@
 // Dragging things onto the page: files from the Files panel or anywhere else, and alternatives from the Sentence panel
 
-import { getLength, getPieces } from "./ClipStrip.js";
 import { mouseMatches } from "./MouseBindings.js";
 import { getElement } from "./Page.js";
 import { isTranscript } from "./Transcripts.js";
@@ -19,7 +18,7 @@ export class Dropping {
 			if (dragged) {
 				e.preventDefault();
 				e.dataTransfer.dropEffect = isOnTimeline ? "copy" : "none";
-				this.setPreview(isOnTimeline ? [{ ...this.getPlace(e), duration: getLength(getPieces(this.library, dragged.option.runs)) }] : []);
+				this.setPreview(isOnTimeline ? [{ ...this.getPlace(e), duration: this.studio.mixing.previews.create(dragged.option).length }] : []);
 				return;
 			}
 			if (!e.defaultPrevented) e.dataTransfer.dropEffect = "copy"; // The Files panel has already chosen when reordering
@@ -53,21 +52,19 @@ export class Dropping {
 				await this.studio.fileGroups.useTranscript(audio, files[0]);
 				return;
 			}
+			// Request handles during the drop event, before awaiting any imports.
+			const items = [...e.dataTransfer.items].filter((item) => item.kind === "file");
+			const handles = files.map(async (file, i) => {
+				const handle = await items[i]?.getAsFileSystemHandle?.().catch(() => null);
+				return handle?.kind === "file" && handle.name === file.name ? handle : null;
+			});
 			const projects = files.filter((file) => file.name.endsWith(".phomeme"));
+			if (files.length > projects.length) this.studio.files.keep(await Promise.all(handles));
 			if (projects.length > 0) {
-				// Request handles during the drop event, before awaiting any imports.
-				const items = [...e.dataTransfer.items].filter((item) => item.kind === "file");
-				const handles = projects.map((project) => {
-					const item = items[files.indexOf(project)];
-					return item?.getAsFileSystemHandle?.().catch(() => null);
-				});
 				// Audio goes first, so the sessions can find it
 				const audio = files.filter((file) => !projects.includes(file));
 				if (audio.length > 0) await this.studio.files.import(audio);
-				for (const [index, project] of projects.entries()) {
-					const handle = await handles[index];
-					await this.studio.saving.open(project, handle?.kind === "file" && handle.name === project.name ? handle : null);
-				}
+				for (const project of projects) await this.studio.saving.open(project, await handles[files.indexOf(project)]);
 				return;
 			}
 			if (files.length > 0) {

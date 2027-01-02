@@ -11,25 +11,34 @@ import { areSameTiers } from "./Labels.js";
 import { KINDS } from "./Recordings.js";
 import { getUsedSentences, LONGEST_FADE } from "./Sentences.js";
 import { HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
+import { checkLink, cleanText, isLink } from "./Presets.js";
 import { areTiers } from "./Transcripts.js";
 import { isTuning } from "./Tunings.js";
 import { isDetection } from "./PitchDetection.js";
 import { windowNames } from "../psola/Psola.js";
 
-export function createProjectFile(state, library) {
+// The folders are from getSaved in FileFolders.js. Everything in those is saved, even if it has no clips
+export function createProjectFile(state, library, folders = []) {
 	// Files whose clips were all deleted aren't needed any more, so they shouldn't be reported missing later
 	const used = new Set(state.clips.map((clip) => clip.group));
 	const groups = state.groups.filter((group) => used.has(group.id));
+	const needed = new Set(groups.flatMap((group) => Object.values(group.files)));
+	// They're in the order the Files panel has them, as that's how they're listed when it's opened
+	const places = new Map(folders.flatMap(({ order, recordings }) => recordings.flatMap(({ files }) => files.map((id) => [id, order]))));
+	const getOrder = (id) => library.get(id).order ?? 0;
+	const ids = [...new Set([...needed, ...places.keys()])].sort((a, b) => (places.get(a) ?? getOrder(a)) - (places.get(b) ?? getOrder(b)) || getOrder(a) - getOrder(b));
 	const files = {};
-	for (const id of groups.flatMap((group) => Object.values(group.files))) {
-		const { kind, name, path, duration, tiers, importedTiers, detection = [] } = library.get(id);
+	for (const id of ids) {
+		const { kind, name, path, duration, importedTiers, detection = [], ...file } = library.get(id);
+		// The rest of a preset can be downloaded again, and its transcripts are big
+		const tiers = kind === "transcript" && !needed.has(id) && isLink(path) && areSameTiers(file.tiers, importedTiers) ? [] : file.tiers;
 		// The name is only there if the user changed it
 		files[id] = { kind: kind, path: path, ...(name !== getFileName(path) ? { name: name } : {}), duration: duration || 0, ...(kind === "transcript" ? { tiers: tiers } : {}) };
 		if (kind === "audio" && detection.length > 0) files[id].detection = detection;
 		// The labels from they were edited are only there if they're different
-		if (kind === "transcript" && !areSameTiers(tiers, importedTiers)) files[id].importedTiers = importedTiers;
+		if (kind === "transcript" && !areSameTiers(file.tiers, importedTiers)) files[id].importedTiers = importedTiers;
 	}
-	const json = JSON.stringify({ format: "phomeme", files: files, state: { ...state, groups: groups, sentences: getUsedSentences(state) } }, null, "\t");
+	const json = JSON.stringify({ format: "phomeme", files: files, ...(folders.length > 0 ? { folders: folders.map(({ order, ...folder }) => folder) } : {}), state: { ...state, groups: groups, sentences: getUsedSentences(state) } }, null, "\t");
 	return new Blob([json], { type: "application/json" });
 }
 
@@ -55,6 +64,27 @@ function isFile({ kind, path, name = "", duration, tiers, importedTiers = tiers,
 
 function isGroup({ name, files, duration }, all) {
 	return typeof name === "string" && isNumber(duration, 0) && Object.keys(files).length > 0 && Object.entries(files).every(([kind, id]) => all[id] && all[id].kind === kind && isFile(all[id]));
+}
+
+function isFolder({ name, originalName = "", url, author = "", description = "", isOpen, recordings }, files) {
+	return [name, originalName, author, description].every((text) => typeof text === "string") && (url === undefined || isLink(url)) && typeof isOpen === "boolean" && Array.isArray(recordings) &&
+		recordings.every(({ name = "", files: ids }) => typeof name === "string" && areStrings(ids) && ids.length > 0 && ids.every((id) => Object.hasOwn(files, id) && isFile(files[id])) && new Set(ids.map((id) => files[id].kind)).size === ids.length);
+}
+
+// Each file can only be in one place
+function areFolders(folders, files) {
+	if (!Array.isArray(folders) || !folders.every((folder) => isFolder(folder, files))) return false;
+	const ids = folders.flatMap(({ recordings }) => recordings.flatMap((recording) => recording.files));
+	return new Set(ids).size === ids.length;
+}
+
+// Sessions can come from anyone, so this only copies what's expected, like with presets
+function cleanFolder({ name, originalName, url, author, description, isOpen, recordings }) {
+	return {
+		name: cleanText(name) || "Folder", ...(originalName ? { originalName: cleanText(originalName) } : {}), isOpen: isOpen,
+		...(url ? { url: checkLink(url), author: cleanText(author), description: cleanText(description) } : {}),
+		recordings: recordings.map(({ name, files }) => ({ name: cleanText(name) || null, files: files }))
+	};
 }
 
 function isNumber(value, low = -Infinity, high = Infinity) {
@@ -104,7 +134,7 @@ function check(state, files) {
 		});
 }
 
-// Returns the state, and a Map of file IDs to { kind, path, name, duration, tiers, importedTiers, detection }. Only transcripts have tiers,
+// Returns the state, the folders, and a Map of file IDs to { kind, path, name, duration, tiers, importedTiers, detection }. Only transcripts have tiers,
 // only audio whose pitch detection was changed has the last, and only files which were renamed have a name
 export async function readProjectFile(blob) {
 	let project = null;
@@ -115,11 +145,11 @@ export async function readProjectFile(blob) {
 	}
 	if (!project || project.format !== "phomeme") throw new Error("it isn't a Phomeme session");
 	try {
-		if (!check(project.state, project.files)) throw new Error("something is wrong");
+		if (!check(project.state, project.files) || !areFolders(project.folders ?? [], project.files)) throw new Error("something is wrong");
 	} catch (error) {
 		throw new Error("it's damaged");
 	}
-	const { state, files } = project;
-	const used = new Set(state.groups.flatMap((group) => Object.values(group.files)));
-	return { state: state, files: new Map([...used].map((id) => [id, files[id].kind === "transcript" ? { importedTiers: files[id].tiers, ...files[id] } : files[id]])) };
+	const { state, files, folders = [] } = project;
+	const used = new Set([...state.groups, ...folders.flatMap(({ recordings }) => recordings)].flatMap((item) => Object.values(item.files)));
+	return { state: state, folders: folders.map(cleanFolder), files: new Map(Object.keys(files).filter((id) => used.has(id)).map((id) => [id, files[id].kind === "transcript" ? { importedTiers: files[id].tiers, ...files[id] } : files[id]])) };
 }

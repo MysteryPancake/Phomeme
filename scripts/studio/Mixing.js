@@ -6,17 +6,15 @@ import { Dictionary } from "../mixing/Dictionary.js";
 import { Guesser } from "../mixing/Guesser.js";
 import { Symbols } from "../mixing/Symbols.js";
 import { getSoundKey } from "./AlternativeList.js";
-import { getLength, getPieces } from "./ClipStrip.js";
 import { addTrack, clipEnd, findById, removeExtension, toRecordingTime } from "./Clips.js";
 import { getTranscriptKey } from "./Library.js";
-import { addAlternative, addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getWordStatus, isGuessed, isSpoken, joinClips, resetWords, separateClips, setSentenceText } from "./Sentences.js";
+import { Previews } from "./Previews.js";
+import { addAlternative, addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getWordStatus, isGuessed, isSpoken, joinClips, readFades, resetWords, separateClips, setSentenceText } from "./Sentences.js";
 import { getTiersEnd } from "./Transcripts.js";
 import { SentencePanel } from "./SentencePanel.js";
 import { SentenceWindow } from "./SentenceWindow.js";
-import { Snippets } from "./Snippets.js";
 
 const DATA = new URL("../../data/mixing/", import.meta.url);
-const PREVIEW_FADE = 0.004; // Seconds, so listening to part of a recording doesn't click
 const LIMIT = 20; // How many alternatives to list
 const TYPED_LIMIT = 8; // The same for something which isn't a sentence yet
 const LONGEST_SLICE = 10; // Milliseconds of searching before the page can do something else
@@ -39,8 +37,8 @@ export class Mixing {
 		this.readings = new WeakMap(); // Corpora with one recording each, by its tiers
 		this.selected = null; // The last answer from getSelected, as it's asked for often
 		this.corpora = new Map(); // The last few sets of recordings, as indexing them takes a moment
-		this.preview = null; // What's being listened to, as { key, sources, start, length }. The start is null until it plays
-		this.snippets = new Snippets(library);
+		this.heard = null; // What's being listened to, as { key, schedule, start, length }. The last three are null until it plays
+		this.previews = new Previews(library); // Alternatives which can be drawn and listened to
 		this.held = null; // What stays selected while its clips are being replaced, as { id, spoken, places }
 		this.window = new SentenceWindow(this);
 		this.panel = new SentencePanel(this);
@@ -243,6 +241,7 @@ export class Mixing {
 			while (state.tracks.length <= row) addTrack(state);
 			const sentence = edit(state, state.tracks[row].id);
 			id = sentence && sentence.id;
+			if (sentence) this.studio.editing.overwrite(state);
 			return sentence;
 		});
 		if (!isPossible) {
@@ -433,13 +432,13 @@ export class Mixing {
 		return { options: options, message: message };
 	}
 
-	// What a sentence would sound like with different text, as runs to play. This is done to a copy, so nothing changes. Only the part which
+	// What a sentence would sound like with different text, as { runs, fades } to play, or null. This is done to a copy, so nothing changes. Only the part which
 	// was changed is played if it's long, with a few words around it
 	previewText({ ids, sentence, words }, text, sources) {
 		const state = structuredClone(this.project.state);
 		const { id } = this.join(state, ids);
 		const changed = setSentenceText(state, id, text, this.getVoices(sources === undefined ? sentence.sources : sources), { indexes: words, sources: sources });
-		if (!changed) return [];
+		if (!changed) return null;
 		const after = findById(state.sentences, id);
 		const spoken = after.words.filter(isSpoken);
 		const [first, last] = [changed.first, changed.last].map((i) => spoken.indexOf(after.words[i]));
@@ -447,10 +446,13 @@ export class Mixing {
 		const all = getPartSpans(state, after);
 		const spans = near.flatMap((word) => word.parts.map((part) => all.get(part.id))).filter(Boolean);
 		const [start, end] = [Math.min(...spans.map((span) => span.start)), Math.max(...spans.map((span) => span.end))];
-		return getSentenceClips(state, id).filter((clip) => clip.start < end && clipEnd(clip) > start).map((clip) => {
+		const clips = getSentenceClips(state, id).filter((clip) => clip.start < end && clipEnd(clip) > start);
+		const getFade = readFades(state);
+		const runs = clips.map((clip) => {
 			const times = [Math.max(clip.start, start), Math.min(clipEnd(clip), end)].map((time) => toRecordingTime(clip, time)).sort((a, b) => a - b);
 			return [{ recording: { id: findById(state.groups, clip.group).files.transcript }, start: times[0], end: times[1] }];
 		});
+		return runs.length > 0 ? { runs: runs, fades: clips.slice(1).map((clip, i) => getFade(clips[i], clip)) } : null;
 	}
 
 	// For everything that's selected, together. Null if "isOld" says they aren't needed any more
@@ -510,54 +512,38 @@ export class Mixing {
 		return !this.engine.playing && !this.studio.recording.isOn;
 	}
 
-	// Plays an alternative by itself, before it's used
-	async listen(runs) {
+	// Plays an alternative by itself before it's used, or anything else with { runs, fades }. It fades like it would on the timeline
+	async listen(sound) {
 		this.stopListening();
-		if (!this.canListen) return;
-		const request = { key: getSoundKey(runs), sources: [], start: null, length: 0 };
-		this.preview = request;
-		const pieces = getPieces(this.library, runs);
-		if (pieces.some(({ file }) => !file)) return;
-		const snippets = await Promise.all(pieces.map(({ file, start, end }) => this.snippets.get(file, start, end)));
-		if (this.preview !== request) return;
-		if (snippets.includes(null)) {
-			this.studio.files.prepare(pieces[snippets.indexOf(null)].file); // This says why
+		if (!sound || !this.canListen) return;
+		const heard = { key: getSoundKey(sound), schedule: null, start: null, length: null };
+		this.heard = heard;
+		const preview = this.previews.create(sound);
+		if (!preview.isComplete) return;
+		const problem = await preview.load();
+		if (this.heard !== heard) return; // Something else was asked for while it loaded
+		if (problem) {
+			this.studio.files.prepare(problem); // This says why
 			return;
 		}
 		const { context } = this.studio;
 		context.resume();
-		let now = context.currentTime + 0.01;
-		request.start = now;
-		request.length = getLength(pieces);
-		snippets.forEach(({ buffer, first, start, end }) => {
-			const length = end - start;
-			const fade = Math.min(PREVIEW_FADE, length / 4);
-			const source = context.createBufferSource();
-			const gain = context.createGain();
-			source.buffer = buffer;
-			source.connect(gain).connect(this.engine.output);
-			gain.gain.setValueAtTime(0, now);
-			gain.gain.linearRampToValueAtTime(1, now + fade);
-			gain.gain.setValueAtTime(1, now + length - fade);
-			gain.gain.linearRampToValueAtTime(0, now + length);
-			source.start(now, start - first / buffer.sampleRate, length);
-			request.sources.push(source);
-			now += length;
-		});
+		const schedule = preview.play(context, this.engine.output);
+		Object.assign(heard, { schedule: schedule, start: schedule.startTime, length: preview.length });
 		this.lists.forEach((list) => list.followSound());
 	}
 
 	// What can be heard from "listen" now, as { key, progress }, or null. The key is from getSoundKey, and the progress is from 0 to 1
 	get playing() {
-		if (!this.preview || this.preview.start === null) return null;
-		const { key, start, length } = this.preview;
+		if (!this.heard || this.heard.start === null) return null;
+		const { key, start, length } = this.heard;
 		const progress = (this.studio.context.currentTime - start) / length;
 		return progress < 1 ? { key: key, progress: Math.max(0, progress) } : null;
 	}
 
 	stopListening() {
-		if (this.preview) this.preview.sources.forEach((source) => source.stop());
-		this.preview = null;
+		if (this.heard && this.heard.schedule) this.heard.schedule.stop();
+		this.heard = null;
 	}
 
 	/* Drawing alternatives */

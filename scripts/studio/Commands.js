@@ -45,6 +45,7 @@ export const COMMANDS = [
 	{ id: "delete", where: "open", group: "Editing", label: "Delete", keys: ["Delete", "Backspace"], usesFiles: true, dragging: "edit", run: (studio) => studio.editing.delete(), canRun: (studio) => studio.editing.canDelete },
 	{ id: "deleteWhole", group: "Editing", label: "Delete whole clips", keys: ["Ctrl+Delete", "Ctrl+Backspace"], dragging: "edit", run: (studio) => studio.editing.deleteWhole(), canRun: (studio) => studio.editing.wholeClips.size > 0 },
 	{ id: "selectAll", group: "Editing", label: "Select all", keys: ["Ctrl+A"], where: "open", usesFiles: true, dragging: "edit", run: (studio) => studio.selectAll(), canRun: (studio) => studio.canSelectAll },
+	{ id: "overwrite", group: "Editing", label: "Overwrite on or off", name: "Overwrite", keys: ["O"], once: true, hasButton: true, run: (studio) => studio.editing.toggleOverwrite(), isChecked: (studio) => studio.input.overwrites },
 	{ id: "addSentence", group: "Editing", label: "Add sentence", name: "Add sentence...", keys: ["Tab"], once: true, dragging: "never", run: (studio) => studio.mixing.window.show() },
 	{ id: "addTrack", group: "Editing", label: "Add track", keys: ["T"], once: true, hasButton: true, dragging: "edit", run: (studio) => studio.editing.addTrack() },
 
@@ -55,7 +56,8 @@ export const COMMANDS = [
 	{ id: "driftTool", group: "Tools", label: "Pitch drift tool", keys: ["B"], hasButton: true, run: (studio) => studio.editing.setTool("drift") },
 	{ id: "glideTool", group: "Tools", label: "Pitch glide tool", keys: ["N"], hasButton: true, run: (studio) => studio.editing.setTool("glide") },
 
-	{ id: "split", group: "Clips", label: "Split at the mouse or playhead", name: "Split at playhead", keys: ["K"], dragging: "edit", run: (studio) => studio.editing.split(), canRun: (studio) => studio.editing.canSplit },
+	{ id: "split", group: "Clips", label: "Split", keys: ["K"], dragging: "edit", run: (studio) => studio.editing.split(), canRun: (studio) => studio.editing.canSplit },
+	{ id: "splitRange", group: "Clips", label: "Split at selection ends", keys: ["Shift+K"], once: true, dragging: "edit", run: (studio) => studio.editing.splitRange(), canRun: (studio) => studio.editing.rangeCuts.length > 0 },
 	{ id: "join", where: "open", group: "Clips", label: "Join", keys: ["J"], once: true, dragging: "edit", run: (studio) => studio.tabs.isFile ? studio.timing.join() : studio.editing.join(), canRun: (studio) => studio.tabs.isFile ? Boolean(studio.timing.selected) : studio.editing.canJoin },
 	{ id: "moveStart", group: "Clips", label: "Move start to playhead", keys: ["["], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(true) },
 	{ id: "moveEnd", group: "Clips", label: "Move end to playhead", keys: ["]"], dragging: "edit", run: (studio) => studio.editing.moveToPlayhead(false) },
@@ -65,12 +67,14 @@ export const COMMANDS = [
 	{ id: "link", group: "Clips", label: "Link", keys: ["Ctrl+L"], once: true, dragging: "edit", run: (studio) => studio.editing.link(), canRun: (studio) => studio.area !== "files" && studio.editing.canLink },
 	{ id: "unlink", group: "Clips", label: "Unlink", keys: ["Ctrl+Shift+L"], once: true, dragging: "edit", run: (studio) => studio.editing.unlink(), canRun: (studio) => studio.area !== "files" && studio.editing.canUnlink },
 	{ id: "group", group: "Files", label: "Group", keys: ["Ctrl+G"], usesFiles: true, once: true, dragging: "never", run: (studio) => studio.fileGroups.group(studio.files.getSelected()), canRun: (studio) => studio.area === "files" && studio.files.getSelected().length > 1 && studio.files.getSelected().some((file) => !studio.library.getGroup(file.id)) },
-	{ id: "ungroup", group: "Files", label: "Ungroup", keys: ["Ctrl+Shift+G"], usesFiles: true, once: true, dragging: "never", run: (studio) => studio.fileGroups.ungroup(studio.files.getSelected()), canRun: (studio) => studio.area === "files" && studio.files.getSelected().some((file) => studio.library.getGroup(file.id)) },
+	{ id: "ungroup", group: "Files", label: "Ungroup", keys: ["Ctrl+Shift+G"], usesFiles: true, once: true, dragging: "edit", run: (studio) => studio.area === "files" ? studio.fileGroups.ungroup(studio.files.getSelected()) : studio.editing.ungroup(), canRun: (studio) => studio.area === "files" ? studio.files.getSelected().some((file) => studio.library.getGroup(file.id)) : studio.editing.canUngroup },
 
 	{ id: "noteUp", group: "Piano roll", label: "Move notes up", keys: ["Up"], dragging: "edit", run: (studio) => studio.pianoRoll.editing.step(1), canRun: (studio) => studio.pianoRoll.editing.canStep },
 	{ id: "noteDown", group: "Piano roll", label: "Move notes down", keys: ["Down"], dragging: "edit", run: (studio) => studio.pianoRoll.editing.step(-1), canRun: (studio) => studio.pianoRoll.editing.canStep },
 	{ id: "noteOctaveUp", group: "Piano roll", label: "Move notes up an octave", keys: ["Shift+Up"], dragging: "edit", run: (studio) => studio.pianoRoll.editing.stepOctave(1), canRun: (studio) => studio.pianoRoll.editing.canStep },
 	{ id: "noteOctaveDown", group: "Piano roll", label: "Move notes down an octave", keys: ["Shift+Down"], dragging: "edit", run: (studio) => studio.pianoRoll.editing.stepOctave(-1), canRun: (studio) => studio.pianoRoll.editing.canStep },
+	{ id: "snapNotes", group: "Piano roll", label: "Snap notes to the piano keys", name: "Snap to keys", keys: ["Q"], once: true, dragging: "edit", run: (studio) => studio.pianoRoll.editing.snapChosen(), canRun: (studio) => studio.pianoRoll.editing.canTune },
+	{ id: "flattenNotes", group: "Piano roll", label: "Flatten the pitch of notes, or put it back", name: "Flat pitch", keys: ["Shift+B"], once: true, dragging: "edit", run: (studio) => studio.pianoRoll.editing.flattenChosen(), canRun: (studio) => studio.pianoRoll.editing.canTune, isChecked: (studio) => studio.pianoRoll.editing.areFlat },
 	{ id: "ghostNotes", group: "Piano roll", label: "Show or hide ghost notes", name: "Ghost notes", keys: [], once: true, run: (studio) => studio.pianoRoll.setGhosts(!studio.pianoRoll.showsGhosts), canRun: (studio) => studio.tabs.hasSession && !studio.tabs.isFile && studio.pianoRoll.isShown, isChecked: (studio) => studio.pianoRoll.showsGhosts },
 	{ id: "autoFit", group: "Piano roll", label: "Turn Auto-Fit on or off", name: "Auto-Fit", keys: [], once: true, run: (studio) => studio.pianoRoll.setFitting(!studio.pianoRoll.fitsNotes), canRun: (studio) => studio.tabs.hasSession && !studio.tabs.isFile && studio.pianoRoll.isShown, isChecked: (studio) => studio.pianoRoll.fitsNotes },
 	{ id: "tuning", group: "Piano roll", label: "Tuning", name: "Tuning...", keys: [], once: true, dragging: "never", run: (studio) => studio.tuningWindow.show(), canRun: (studio) => studio.tuningWindow.available },

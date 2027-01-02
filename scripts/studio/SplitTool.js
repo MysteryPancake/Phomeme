@@ -1,10 +1,10 @@
-// The split tool. Clicking splits a clip or note, and clicking a boundary toggles the timing join. It happens when the mouse is let go, so dragging first adjusts where.
+// The split tool. Clicking splits a clip or note, clicking a dotted line merges both sides, and clicking a solid line joins them. Dotted lines which can't merge are separated, and crossfades are cut. It happens when the mouse is let go, so dragging first adjusts where.
 // Both classes work the same way: "find" says what would happen at a point, which is what's drawn, and letting go does exactly that.
 // ClipSplitting is for the tracks and NoteSplitting is for the piano roll
 
-import { canSplit, clipEnd, findById, fromRecordingTime, linkedIds, splitClips, toRecordingTime } from "./Clips.js";
-import { touches } from "./ClipJoins.js";
-import { carriesOn, editBoundaries, findJoinable, findJoinableAt, findNeighbour, isJoined } from "./Neighbours.js";
+import { canSplit, clipEnd, fromRecordingTime, linkedIds, toRecordingTime } from "./Clips.js";
+import { editBoundaries, findJoinable, findJoinableAt, findNeighbour, findOverlap, getBoundaryStep, keepHalves, keepMerged } from "./Neighbours.js";
+import { splitAt } from "./Sentences.js";
 import { findCutTime, noteSpan, toNumber } from "./Notes.js";
 
 const JOIN_REACH = 4; // Pixels from an edge which join it, the same as double clicking with the select tool
@@ -13,7 +13,7 @@ const DOUBLE_CLICK_TIME = 500; // Milliseconds. The second click would undo the 
 const SAME_PLACE = 6; // Pixels between two clicks which count as that
 const WIDEST_GAP = 0.3; // Seconds of noise or silence between two notes which can be clicked to join them, such as an "s"
 const OTHER_EDGES = 0.5; // How visible the edges which aren't under the mouse are
-const CURSORS = { split: "text", join: "pointer", separate: "pointer", none: "not-allowed" };
+const CURSORS = { split: "text", join: "pointer", merge: "pointer", separate: "pointer", none: "not-allowed" };
 const TOO_CLOSE = "That's too close to the edge of the clip to split it";
 const JOIN_COLOR = "rgba(255, 255, 255, 0.4)";
 
@@ -28,6 +28,11 @@ function drawSplit(context, x, top, height) {
 	context.fillRect(x - 1, top, 3, height);
 	context.fillStyle = "#ffffff";
 	context.fillRect(x, top, 1, height);
+}
+
+// Only the boundaries which would change in the same way as the one which was pointed at
+function createMatcher(type) {
+	return (first, second) => getBoundaryStep(first, second) === type;
 }
 
 function drawJoin(context, left, right, top, height) {
@@ -59,19 +64,25 @@ export class ClipSplitting {
 		this.guard = new ClickGuard();
 	}
 
-	// What would happen at a point, or null if there's no clip. It's { type, time, ids, message }, where the type is "split", "join", "separate" or "none" if it can't do either.
+	// What would happen at a point, or null if there's no clip. It's { type, time, ids, message }, where the type is "split", what getBoundaryStep gives, or "none" if it can't do either.
 	// The IDs are every clip it affects, including linked ones
 	find({ x, y, noSnap, splitAll }) {
 		const hit = this.view.findClip(x, y);
 		if (!hit) return null;
 		const { clip } = hit;
 		const { state } = this.project;
+		const overlap = findOverlap(state, clip, this.view.toTime(x));
+		if (overlap) {
+			const time = this.input.snapOverlap(overlap, { x, y, noSnap }, [this.view.playhead]);
+			return { type: "separate", time: time, ids: splitAll ? findJoinableAt(state, time, createMatcher("separate")) : new Set(overlap.map(({ id }) => id)) };
+		}
 		const edge = this.findEdge(clip, x);
 		if (edge) {
 			const { pair, message } = edge;
 			if (!pair) return { type: "none", message: message };
 			const time = pair[1].start;
-			return { type: isJoined(...pair) ? "separate" : "join", time: time, ids: splitAll ? findJoinableAt(state, time, touches) : new Set(pair.map(({ id }) => id)) };
+			const type = getBoundaryStep(...pair);
+			return { type: type, time: time, ids: splitAll ? findJoinableAt(state, time, createMatcher(type)) : new Set(pair.map(({ id }) => id)) };
 		}
 		const place = this.view.toTime(x);
 		const snapped = this.input.snapTime(place, noSnap, [this.view.playhead], this.view.toRow(y));
@@ -129,10 +140,11 @@ export class ClipSplitting {
 		if (!plan || plan.type === "none") return;
 		const { state } = this.project;
 		if (plan.type !== "split") {
-			for (const clip of findJoinable(state, plan.ids, touches).flatMap((list) => list.slice(1))) {
+			for (const clip of findJoinable(state, plan.ids, createMatcher(plan.type)).flatMap((list) => list.slice(1))) {
 				const { y, height } = lanes.get(clip.track);
-				const x = view.toX(clip.start);
-				drawJoin(context, x - JOIN_REACH, x + JOIN_REACH, y, height);
+				const x = view.toX(plan.time); // Clips which overlap aren't there yet
+				if (plan.type === "separate") drawSplit(context, x, y, height);
+				else drawJoin(context, x - JOIN_REACH, x + JOIN_REACH, y, height);
 			}
 			return;
 		}
@@ -181,12 +193,12 @@ export class NoteSplitting {
 		return Math.abs(x - from) <= Math.min(JOIN_REACH, ...notes.map((note) => (note.to - note.from) * MOST_REACH));
 	}
 
-	// What would happen at a point, or null if there's no note. It's { type: "split", cuts }, with what placeCut gives, { type: "join", edges } from getEdges, { type: "join", clipCuts } where
-	// the clip was split instead, or { type: "none", message }. The clip is whichever was pointed at
+	// What would happen at a point, or null if there's no note. It's { type: "split", cuts }, with what placeCut gives, { type, edges } from getEdges, { type, clipCuts } where the clip
+	// was split instead, or { type: "none", message }. Edges are "merge" if the notes touch, "join" across a gap, or "separate" for an attached sound. The clip is whichever was pointed at
 	find({ x, y }) {
 		const { editing, roll, splitsAll } = this;
 		const clipCut = editing.findClipCut({ x, y });
-		if (clipCut) return { type: clipCut.joined ? "separate" : "join", clip: clipCut.notes[0].clip, clipCuts: splitsAll ? editing.clipCuts.filter((cut) => Math.abs(cut.x - clipCut.x) <= JOIN_REACH) : [clipCut] };
+		if (clipCut) return { type: clipCut.step, clip: clipCut.notes[0].clip, clipCuts: splitsAll ? editing.clipCuts.filter((cut) => cut.step === clipCut.step && Math.abs(cut.x - clipCut.x) <= JOIN_REACH) : [clipCut] };
 		const attachment = editing.findAttachment({ x, y });
 		if (attachment) {
 			const edges = [attachment];
@@ -202,7 +214,7 @@ export class NoteSplitting {
 		const edges = this.getEdges().filter((edge) => this.isAcross(edge, x));
 		// Another track can have a note in the gap between two
 		const edge = edges.find(({ top, bottom, isTouching }) => y >= top && y <= bottom && (isTouching || !found));
-		if (edge) return { type: edge.isTouching ? "separate" : "join", clip: edge.clip, edges: splitsAll ? edges.filter((other) => other.isTouching === edge.isTouching) : [edge] };
+		if (edge) return { type: edge.isTouching ? "merge" : "join", clip: edge.clip, edges: splitsAll ? edges.filter((other) => other.isTouching === edge.isTouching) : [edge] };
 		if (!found) return null;
 		const time = roll.view.toTime(x);
 		const cut = this.placeCut(found, time);
@@ -248,23 +260,26 @@ export class NoteSplitting {
 	}
 
 	// The same notes stay selected, including both halves of any which were split
-	apply({ cuts, edges, clipCuts, message }) {
+	apply({ type, cuts, edges, clipCuts, message }) {
 		const { editing } = this;
 		if (message) {
 			this.studio.setStatus(message);
 			return;
 		}
-		if (clipCuts || edges?.[0].isTouching) {
-			editing.separate({ clipCuts, edges }, true);
+		if (type === "separate") {
+			editing.separate({ clipCuts, edges });
 			return;
 		}
-		const before = editing.selection;
+		if (clipCuts) {
+			editing.joinClips(clipCuts);
+			if (type === "merge") this.studio.setStatus("Merged the clips");
+			return;
+		}
 		if (edges) {
 			editing.join(edges, []);
-			editing.select([], before);
 			return;
 		}
-		editing.splitNotes(cuts.map(({ clip, note, time }) => editing.checkCut({ clip, note }, time)).filter(Boolean), before);
+		editing.splitNotes(cuts.map(({ clip, note, time }) => editing.checkCut({ clip, note }, time)).filter(Boolean));
 	}
 
 	draw(context) {
@@ -276,11 +291,13 @@ export class NoteSplitting {
 		context.globalAlpha = 1;
 		if (!plan) return;
 		for (const { from, to, top, bottom, isTouching } of plan.edges || []) {
-			drawJoin(context, isTouching ? from - JOIN_REACH : from, isTouching ? to + JOIN_REACH : to, Math.round(top), Math.round(bottom - top));
+			if (plan.type === "separate") drawSplit(context, from, Math.round(top), Math.round(bottom - top));
+			else drawJoin(context, isTouching ? from - JOIN_REACH : from, isTouching ? to + JOIN_REACH : to, Math.round(top), Math.round(bottom - top));
 		}
 		for (const { x, notes } of plan.clipCuts || []) {
 			const { top, bottom } = this.getHeights(notes.map(({ note }) => note));
-			drawJoin(context, x - JOIN_REACH, x + JOIN_REACH, Math.round(top), Math.round(bottom - top));
+			if (plan.type === "separate") drawSplit(context, x, Math.round(top), Math.round(bottom - top));
+			else drawJoin(context, x - JOIN_REACH, x + JOIN_REACH, Math.round(top), Math.round(bottom - top));
 		}
 		for (const { clip, note, time } of plan.cuts || []) {
 			const { top, bottom } = this.getHeights([note]);
@@ -289,13 +306,12 @@ export class NoteSplitting {
 	}
 }
 
-// Splits or joins clips without changing which are selected, apart from including both halves. Returns what should be selected
+// Returns what should be selected, see keepHalves
 export function applyClipPlan(state, { type, time, ids }, selection) {
 	if (type !== "split") {
-		editBoundaries(state, ids, "toggle");
-		return selection;
+		const kept = type === "merge" ? keepMerged(state, selection, ids) : selection;
+		editBoundaries(state, ids, type === "separate" ? "separate" : "join", { matches: createMatcher(type), time: time });
+		return kept;
 	}
-	const halves = splitClips(state, ids, time);
-	const isSelected = (half) => state.clips.some((clip) => selection.has(clip.id) && carriesOn(clip, half));
-	return new Set([...selection, ...halves.filter(isSelected).map(({ id }) => id)]);
+	return keepHalves(state, selection, splitAt(state, ids, time));
 }

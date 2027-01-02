@@ -15,7 +15,7 @@ export class SentenceWindow {
 		this.input = getElement("sentenceText");
 		this.select = getElement("sentenceSources");
 		this.list = new AlternativeList(mixing, getElement("sentenceOptions"), {
-			onPoint: (option) => option ? this.play(option.runs, LISTEN_DELAY) : this.stop(),
+			onPoint: (option) => option ? this.play(option, LISTEN_DELAY) : this.stop(),
 			onChoose: (index) => {
 				this.choose(index);
 				this.finish();
@@ -28,7 +28,7 @@ export class SentenceWindow {
 		this.options = [];
 		this.chosen = 0;
 		this.searched = ""; // What the options are for
-		this.result = []; // What typing plays, as runs
+		this.result = null; // What typing plays, as { runs, fades }, or null for nothing
 		this.heard = ""; // What played last, so it only plays again if the result changes
 		addCloseButton(this.dialog);
 		this.dialog.addEventListener("close", () => {
@@ -52,7 +52,7 @@ export class SentenceWindow {
 			if (!step || this.options.length === 0) return;
 			e.preventDefault();
 			this.choose((this.chosen + step + this.options.length) % this.options.length);
-			this.play(this.options[this.chosen].runs, LISTEN_DELAY);
+			this.play(this.options[this.chosen], LISTEN_DELAY);
 		});
 		this.select.addEventListener("change", () => this.search());
 		this.addPreview();
@@ -99,7 +99,7 @@ export class SentenceWindow {
 		this.select.replaceChildren(...choices.map(({ name }) => new Option(name)));
 		this.select.selectedIndex = index;
 		this.showOptions([], "");
-		this.result = [];
+		this.result = null;
 		this.heard = "";
 		this.dialog.showModal();
 		this.input.focus();
@@ -130,13 +130,13 @@ export class SentenceWindow {
 		const text = this.input.value;
 		if (this.editing !== null || !text.trim()) {
 			this.showOptions([], this.mixing.getRecordings(this.sources).length > 0 ? "" : this.mixing.explain(this.sources));
-			this.playResult(text.trim() && this.isChanged ? this.mixing.previewText(this.editing, text, this.newSources) : []);
+			this.playResult(text.trim() && this.isChanged ? this.mixing.previewText(this.editing, text, this.newSources) : null);
 			return;
 		}
 		const { options, message } = this.mixing.getTextAlternatives(text, this.sources);
 		this.showOptions(options, message);
 		this.searched = this.key;
-		this.playResult(options.length > 0 ? options[0].runs : []);
+		this.playResult(options[0] || null);
 	}
 
 	get key() {
@@ -169,20 +169,20 @@ export class SentenceWindow {
 		}
 	}
 
-	// Runs are lists of units, see getRuns in Search.js. This always plays them, even if they were just heard
-	play(runs, delay) {
+	// Plays an option, or anything else with { runs, fades }, even if it was just heard
+	play(sound, delay) {
 		clearTimeout(this.listenTimer);
 		this.listenTimer = setTimeout(() => {
-			this.heard = this.mixing.canListen ? getSoundKey(runs) : "";
-			this.mixing.listen(runs);
+			this.heard = this.mixing.canListen ? getSoundKey(sound) : "";
+			this.mixing.listen(sound);
 		}, delay);
 	}
 
 	// For what's been typed. Adding a space or half of a word doesn't change anything, so what's playing carries on
-	playResult(runs) {
-		this.result = runs;
-		if (runs.length === 0 || !this.previews.checked) this.stop();
-		else if (getSoundKey(runs) !== this.heard) this.play(runs, PLAY_DELAY);
+	playResult(sound) {
+		this.result = sound;
+		if (!sound || !this.previews.checked) this.stop();
+		else if (getSoundKey(sound) !== this.heard) this.play(sound, PLAY_DELAY);
 	}
 
 	stop() {

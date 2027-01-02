@@ -6,9 +6,12 @@ import { Dictionary } from "../../scripts/mixing/Dictionary.js";
 import { Guesser, readNumber } from "../../scripts/mixing/Guesser.js";
 import { DEFAULTS, findAlternatives, findBest, finish } from "../../scripts/mixing/Search.js";
 import { Symbols } from "../../scripts/mixing/Symbols.js";
-import { addGroup, addTrack, clipEnd, copyClips, cutRange, getSourceEnd, moveClips, pasteClips, pasteOnRow, removeClips, setTempo, splitClips, trimEnd, useGroup } from "../../scripts/studio/Clips.js";
+import { addGroup, addTrack, clipEnd, copyClips, cutRange, detachRange, getSourceEnd, moveClips, pasteClips, pasteOnRow, removeClips, setTempo, splitClips, trimEnd, useGroup } from "../../scripts/studio/Clips.js";
 import { getSoundKey } from "../../scripts/studio/AlternativeList.js";
 import { ClipStrip } from "../../scripts/studio/ClipStrip.js";
+import { findFades } from "../../scripts/studio/Crossfades.js";
+import { scheduleClips } from "../../scripts/studio/Engine.js";
+import { Previews } from "../../scripts/studio/Previews.js";
 import { Snippets } from "../../scripts/studio/Snippets.js";
 import { createWav } from "../../scripts/studio/Wav.js";
 import { getTranscriptKey, Library } from "../../scripts/studio/Library.js";
@@ -17,7 +20,7 @@ import { createState } from "../../scripts/studio/Project.js";
 import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
 import { followTiming } from "../../scripts/studio/ClipTiming.js";
 import { moveBoundary } from "../../scripts/studio/Labels.js";
-import { addAlternative, addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getTitle, getWordStatus, isSpoken, joinClips, resetWords, separateClips, setPronunciation, setSentenceFade, setSentenceSettings, setSentenceText } from "../../scripts/studio/Sentences.js";
+import { addAlternative, addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getTitle, getWordStatus, getRunFades, isSpoken, joinClips, resetWords, separateClips, setPronunciation, setSentenceFade, splitAt, setSentenceSettings, setSentenceText } from "../../scripts/studio/Sentences.js";
 import { readTranscript } from "../../scripts/studio/Transcripts.js";
 
 const LENGTH = 0.1; // Seconds for each phoneme
@@ -56,8 +59,10 @@ export async function checkMixing(check) {
 	checkSearch(check, symbols);
 	checkSentences(check, symbols);
 	checkClips(check, symbols);
+	checkCuts(check, symbols);
 	checkSources(check);
 	await checkStrips(check);
+	await checkPreviewFades(check);
 	await checkSaving(check, symbols);
 	await checkFiles(check, symbols);
 }
@@ -95,9 +100,9 @@ async function checkStrips(check) {
 	document.body.append(canvas);
 	const timeline = { library, showsPitch: false, showsWindows: false };
 	const runs = [[{ recording: { id: transcript.id }, start: 1.25, end: 1.75 }], [{ recording: { id: transcript.id }, start: 0.25, end: 0.5 }]];
-	const strip = new ClipStrip(timeline, new Snippets(library), canvas, runs);
+	const strip = new ClipStrip(timeline, canvas, new Previews(library).create({ runs }));
 	check("Only what hasn't been decoded is missing", strip.getMissing().length === 2);
-	for (const piece of strip.pieces) piece.snippet = await strip.snippets.get(piece.file, piece.start, piece.end);
+	await strip.preview.load();
 	strip.draw(0, false);
 	const ratio = canvas.width / 300;
 	const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
@@ -106,7 +111,72 @@ async function checkStrips(check) {
 	// The loud one is twice as long, so it's the first two thirds
 	check("Alternatives fill the whole width, in the order they play", strip.getMissing().length === 0 && [2, 100, 198].every((x) => isWave(x, 24)) && [203, 250, 297].every((x) => !isWave(x, 24) && read(x, 24)[3] === 255), [2, 198, 203, 297].map((x) => read(x, 24).join(" ")).join(" / "));
 	canvas.remove();
-	check("The same sounds have the same key", getSoundKey(runs) === getSoundKey([[{ ...runs[0][0], end: 1.5 }, { ...runs[0][0], start: 1.5 }], runs[1]]) && getSoundKey(runs) !== getSoundKey([...runs].reverse()));
+	check("The same sounds have the same key", getSoundKey({ runs }) === getSoundKey({ runs: [[{ ...runs[0][0], end: 1.5 }, { ...runs[0][0], start: 1.5 }], runs[1]] }) && getSoundKey({ runs }) !== getSoundKey({ runs: [...runs].reverse() }));
+	check("Different fades have different keys", getSoundKey({ runs, fades: [0.03] }) !== getSoundKey({ runs, fades: [0.1] }));
+}
+
+// Alternatives fade the same way as the sentences they become
+async function checkPreviewFades(check) {
+	const rate = 44100;
+	const library = new Library(new OfflineAudioContext(1, 1, rate));
+	// A buzz whose pitch rises, so each place sounds different and has peaks to line up
+	let phase = 0;
+	const samples = Float32Array.from({ length: rate * 3 }, (_, i) => {
+		phase += (100 + i / rate * 20) / rate;
+		return Array.from({ length: 12 }, (_, j) => Math.cos(phase * (j + 1) * Math.PI * 2)).reduce((a, b) => a + b) / 15;
+	});
+	const audio = library.add("audio", "a.wav", { blob: await createWav([samples], rate, false), duration: 3 });
+	const transcript = library.addTranscript("a.json", [{ name: "words", labels: [{ start: 0, end: 3, label: "buzz" }] }, { name: "phones", labels: [{ start: 0, end: 3, label: "z" }] }]);
+	library.group([audio, transcript]);
+	const recording = { id: transcript.id };
+	const runs = [[{ recording, start: 2, end: 2.4 }], [{ recording, start: 0.5, end: 0.9 }], [{ recording, start: 1.2, end: 1.5 }]];
+	const previews = new Previews(library);
+	const preview = previews.create({ runs, fades: [0.03, 0.1] });
+	await preview.load();
+	const { state, pieces } = preview;
+	const spans = (state) => findFades(state).map(({ start, end }) => `${start.toFixed(3)}-${end.toFixed(3)}`).join();
+	const sounding = preview.getSounding();
+	check("Alternatives fade for as long as their sentence would", spans(state) === "0.385-0.415,0.750-0.850" && spans(sounding) === spans(state), spans(state));
+	check("Alternatives are cut if fading is turned off", previews.create({ runs, fades: [0, 0] }).fades.length === 0);
+	check("The peaks beside the fades are known", audio.buffer === null && pieces.every(({ snippet }) => snippet.marks.length > 10));
+	const render = async (state, library) => {
+		const context = new OfflineAudioContext(1, Math.round(1.1 * rate), rate);
+		scheduleClips(context, state, library, 0, 0);
+		return (await context.startRendering()).getChannelData(0);
+	};
+	const heard = await render(sounding, previews.sounds);
+	const halves = sounding.clips.map((clip) => ({ ...clip, sentence: undefined }));
+	const cut = await render({ ...sounding, clips: halves }, previews.sounds);
+	audio.buffer = await library.decode(audio.blob);
+	await library.crossfades.prepare(state, new AbortController().signal);
+	const expected = await render(state, library);
+	const getDifference = (a, b) => a.reduce((most, value, i) => Math.max(most, Math.abs(value - b[i])), 0);
+	const [difference, unfaded] = [getDifference(heard, expected), getDifference(cut, expected)];
+	check("Alternatives sound the same as on the timeline", difference < 0.02 && unfaded > 0.1, `${difference.toFixed(4)}, or ${unfaded.toFixed(4)} without fades`);
+	audio.buffer = null;
+	const canvas = document.createElement("canvas");
+	canvas.style.cssText = "position: fixed; left: 0; top: 0; width: 600px; height: 72px";
+	document.body.append(canvas);
+	const draw = (fades) => {
+		const drawn = previews.create({ runs, fades });
+		drawn.pieces.forEach((piece, i) => piece.snippet = pieces[i].snippet);
+		new ClipStrip({ library, showsPitch: false, showsWindows: false }, canvas, drawn).draw(0, false);
+		const { data } = canvas.getContext("2d").getImageData(Math.round(canvas.width * 0.69), 0, Math.round(canvas.width * 0.07), canvas.height);
+		let white = 0;
+		for (let i = 0; i < data.length; i += 4) white += Math.min(data[i], data[i + 1], data[i + 2]) > 200;
+		return white;
+	};
+	const [faded, plain] = [draw([0.03, 0.1]), draw([0.03, 0])];
+	canvas.remove();
+	check("The fades of alternatives are drawn", faded > plain + 50, `${faded} and ${plain} white pixels`);
+	const { pieces: joined } = previews.create({ runs: [[{ recording, start: 1, end: 1.2 }], [{ recording, start: 1.2, end: 1.5 }]], fades: [0.03] });
+	check("Pieces which carry straight on don't fade", joined.length === 1 && joined[0].end === 1.5);
+	const unit = (start) => ({ recording, start, end: start + 0.1 });
+	const [a, b, c, d] = [0, 1, 2, 0.5].map(unit);
+	const chosen = [[{ unit: a }], [{ unit: b }, { unit: c, isHeld: true }], [{ unit: d }]];
+	const word = (fade) => ({ settings: fade === undefined ? {} : { fade } });
+	const read = (...fades) => getRunFades([[a], [b], [d]], chosen, { settings: { fade: 0.05 }, words: fades.map(word) }).join();
+	check("Words with their own fade use it on both sides of alternatives", read(undefined, 0.2, undefined) === "0.2,0.2" && read(undefined, 0.2, 0.1) === "0.2,0.1" && read(undefined, undefined, undefined) === "0.05,0.05" && getRunFades([[a], [b], [d]], chosen).join() === "0.03,0.03");
 }
 
 function checkSymbols(check, symbols) {
@@ -196,7 +266,7 @@ function checkSentences(check, symbols) {
 
 	const separate = create();
 	const pair = getSentenceClips(separate.state, separate.sentence.id);
-	editBoundaries(separate.state, new Set(pair.map(({ id }) => id)), "separate");
+	editBoundaries(separate.state, new Set(pair.map(({ id }) => id)), "separate", { keepsSentences: true });
 	setSentenceSettings(separate.state, separate.sentence.id, new Set([1]), { usesWords: false }, voices);
 	const rebuilt = getSentenceClips(separate.state, separate.sentence.id);
 	const edge = rebuilt.findIndex((clip) => clip.joinIn < 0);
@@ -385,6 +455,94 @@ function checkSentences(check, symbols) {
 	check("Sentences can be pasted into other sessions", setSentenceText(elsewhere, elsewhere.sentences[0].id, "my dog is named bob", voices) && isTidy(elsewhere, elsewhere.sentences[0]) && elsewhere.clips.every((clip) => elsewhere.groups.some((group) => group.id === clip.group)));
 	separateClips(state, sentence.id);
 	check("The clips of a sentence can be separated", state.sentences.every((other) => other.id !== sentence.id) && !state.clips.some((clip) => clip.sentence === sentence.id));
+}
+
+// Cutting sentences into several, and joining them again
+function checkCuts(check, symbols) {
+	const voices = createVoices(symbols, ["my:M,AY dog:D,AO,G is:IH,Z | named:N,EY,M,D jeff:JH,EH,F"]);
+	const create = function(settings = {}) {
+		const state = createState();
+		addTrack(state);
+		addSentence(state, "my dog is, named jeff", state.tracks[0].id, 5, voices, { settings });
+		return state;
+	};
+	const everything = ({ clips }) => new Set(clips.map(({ id }) => id));
+	const cut = (state, time) => splitAt(state, everything(state), time);
+	const join = (state) => editBoundaries(state, everything(state), "join");
+	const inOrder = (state) => [...state.clips].sort((a, b) => a.start - b.start);
+	const find = (state, clip) => state.sentences.find(({ id }) => id === clip.sentence);
+	const describe = (state) => [...new Set(inOrder(state).map(({ sentence }) => sentence))].map((id) => getTitle(state, state.sentences.find((sentence) => sentence.id === id))).join(" | ");
+	const heard = (state) => inOrder(state).map(({ start, offset, duration }) => [start, offset, duration].map((value) => value.toFixed(3)).join()).join(" ");
+	const isSound = (state) => state.sentences.every(({ words, nextPart }) => {
+		const ids = words.flatMap(({ parts }) => parts.map(({ id }) => id));
+		return new Set(ids).size === ids.length && ids.every((id) => id < nextPart);
+	}) && state.clips.every((clip) => clip.parts.length > 0 && clip.parts.every((id) => find(state, clip).words.some(({ parts }) => parts.some((part) => part.id === id))));
+
+	let state = create();
+	const before = heard(state);
+	cut(state, 5.2);
+	cut(state, 6.1);
+	check("Cutting a sentence makes several", describe(state) === "my | dog is, named | jeff" && state.sentences.length === 3 && isSound(state), describe(state));
+	const separately = heard(state);
+	const middle = inOrder(state)[1].sentence;
+	moveClips(state, new Set(getSentenceClips(state, middle).map(({ id }) => id)), 10, 0);
+	check("Each part moves by itself", getSentenceClips(state, middle).length === 2 && describe(state) === "my | jeff | dog is, named", describe(state));
+	check("Parts can be changed without the others", setSentenceText(state, middle, "dog is jeff", voices) && describe(state) === "my | jeff | dog is jeff", describe(state));
+
+	state = create();
+	const pieces = detachRange(state, everything(state), { top: 0, bottom: 0, start: 5.2, end: 6.1 }, splitAt);
+	check("Splitting at the selection's ends makes the same parts", describe(state) === "my | dog is, named | jeff" && heard(state) === separately && isSound(state) && pieces.every(({ sentence }) => sentence === inOrder(state)[1].sentence), describe(state));
+
+	state = create({ fade: 0.1 });
+	state.sentences[0].words[3].settings = { before: 50 };
+	state.sentences[0].words[3].parts[0].isLocked = true;
+	cut(state, 5.2);
+	cut(state, 6.1);
+	check("Parts keep the settings of the sentence", state.sentences.every(({ settings }) => settings.fade === 0.1));
+	inOrder(state).at(-1).pitch = 2;
+	const fades = () => findFades(state).map(({ start, end }) => (end - start).toFixed(3)).join();
+	check("Parts which carry on keep the same fade", fades() === "0.100,0.100", fades());
+	delete inOrder(state).at(-1).pitch;
+	join(state);
+	check("Joining the parts puts the sentence back", describe(state) === "my dog is, named jeff" && state.sentences.length === 1 && heard(state) === before && isSound(state), `${describe(state)} ${heard(state)}`);
+	const [{ words }] = state.sentences;
+	check("Joining keeps what was chosen", words[3].settings.before === 50 && words[3].parts[0].isLocked && words.length === 5);
+
+	// Inside a word
+	for (const [time, title] of [[5.25, "my | dog is, named jeff"], [5.45, "my dog | is, named jeff"]]) {
+		state = create();
+		cut(state, time);
+		check(`Words belong to the side with most of them, at ${time}`, describe(state) === title && isSound(state), describe(state));
+		const saved = JSON.stringify(state);
+		joinClips(state, new Set([inOrder(state)[0].id]), () => null);
+		joinClips(state, new Set([inOrder(state)[1].id]), () => null);
+		check("Nothing else has to change afterwards", JSON.stringify(state) === saved);
+		join(state);
+		check("Joining puts the word back", heard(state) === before && describe(state) === "my dog is, named jeff" && state.sentences[0].words.length === 5 && isSound(state), describe(state));
+	}
+	for (const time of [5.8, 5.84, 5.93, 6]) {
+		state = create({ usesWords: false });
+		const whole = heard(state);
+		cut(state, time);
+		const parts = describe(state);
+		check(`Only one side of a word is the word, at ${time}`, parts.split("named").length === 2 && parts.includes(" | ") && isSound(state), parts);
+		join(state);
+		check("Joining puts its phonemes back", heard(state) === whole && describe(state) === "my dog is, named jeff" && state.sentences[0].words[3].parts.length === 4 && isSound(state), describe(state));
+	}
+	state = create({ usesWords: false });
+	for (const time of [5.8, 5.9, 6]) cut(state, time);
+	join(state);
+	check("Words which were cut several times go back together", describe(state) === "my dog is, named jeff" && state.sentences[0].words.length === 5 && isSound(state), describe(state));
+
+	// Between clips from different places
+	state = create();
+	const pair = heard(state);
+	editBoundaries(state, everything(state), "separate");
+	check("Separating clips splits their sentence", describe(state) === "my dog is, | named jeff" && heard(state) === pair, describe(state));
+	join(state);
+	check("Joining them makes one sentence", describe(state) === "my dog is, named jeff" && isJoined(...inOrder(state)) && isSound(state), describe(state));
+	splitClips(state, everything(state), 5.2);
+	check("Other edits which split clips keep the sentence", state.sentences.length === 1);
 }
 
 // Clips which were imported instead of typed. This one starts with a second of music, and has a pause in the middle

@@ -1,6 +1,8 @@
 // Divides the pitch of a voice into notes, for the piano roll. They start as words, then divide again wherever the pitch settles somewhere new.
 // Everything is in the time of the recording, and pitches are frequencies. Note numbers are only for finding rows, where A4 is 69 and each semitone is 1
 
+import { findFirst } from "./PitchLines.js";
+
 const LONGEST_PERIOD = 1.7; // How many periods apart two peaks can be before there's noise or silence between them
 const SETTLED_TIME = 0.08; // Seconds the pitch has to stay in one place
 const SETTLED_RANGE = 1; // Semitones it can wander by while it does
@@ -37,6 +39,16 @@ function getMiddlePitch(pitches) {
 	const half = sorted.reduce((total, pitch) => total + 1 / pitch, 0) / 2;
 	let time = 0;
 	return sorted.find((pitch) => (time += 1 / pitch) >= half) ?? sorted[sorted.length - 1];
+}
+
+// The same for only some of a note, between two times. If there are no peaks there, it's the closest one's
+export function getPitchBetween(times, pitches, slides, start, end) {
+	let [first, last] = [findFirst(times, start), findFirst(times, end)];
+	if (first === last) {
+		if (first === times.length || (first > 0 && start - times[first - 1] < times[first] - end)) first--;
+		last = first + 1;
+	}
+	return getMiddlePitch(movePitches(times.slice(first, last), pitches.slice(first, last), slides));
 }
 
 // Where the pitch stays still, as a list of { first, last } peaks. A slow glide never leaves, so it's all one place
@@ -510,7 +522,7 @@ export function applyChanges(changes, added) {
 }
 
 // What to apply so some notes have another shift or drift, given as a Map of notes to { shift, drift }. The notes are all of those in the recording, in order.
-// The glides are a Map too, of the second note to what resizeGlide returned, or null for how it was recorded. The others stay how they are
+// They can also have a center for the drift, if it isn't the pitch of the whole note. The glides are a Map too, of the second note to what resizeGlide returned, or null for how it was recorded. The others stay how they are
 export function planChanges(notes, changes, wanted, glides = new Map()) {
 	const isChanged = (note) => wanted.has(note) || glides.has(note);
 	return notes.flatMap((note, i) => {
@@ -523,8 +535,8 @@ export function planChanges(notes, changes, wanted, glides = new Map()) {
 			const { glide: last, ...change } = findChange(changes, (note.start + note.end) / 2) || {}; // Which could be for an edge before this one
 			return [{ shift: 1, ...change, ...place }];
 		}
-		const { shift, drift = 1 } = wanted.get(note);
-		return [{ ...place, shift: shift, ...(Math.abs(drift - 1) > SAME ? { drift: drift, center: note.pitch } : {}) }];
+		const { shift, drift = 1, center = note.pitch } = wanted.get(note);
+		return [{ ...place, shift: shift, ...(Math.abs(drift - 1) > SAME ? { drift: drift, center: center } : {}) }];
 	});
 }
 

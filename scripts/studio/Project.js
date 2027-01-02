@@ -70,6 +70,11 @@ export class Project {
 		return this.session.state;
 	}
 
+	// The state from before whatever is being dragged, or null if nothing is
+	get before() {
+		return this.session.before;
+	}
+
 	get undoStack() {
 		return this.session.undoStack;
 	}

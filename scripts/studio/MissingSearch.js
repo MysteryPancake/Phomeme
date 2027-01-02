@@ -3,8 +3,10 @@
 
 import { isSameLength, rankMatches, readFolder } from "./FileFinder.js";
 import { Folders } from "./Folders.js";
+import { KeptFiles, toCandidate } from "./KeptFiles.js";
 import { MissingFiles } from "./MissingFiles.js";
 import { count, getElement, pickFiles } from "./Page.js";
+import { isLink } from "./Presets.js";
 
 export class MissingSearch {
 	constructor(studio) {
@@ -17,12 +19,44 @@ export class MissingSearch {
 			searchRemembered: () => this.searchRemembered()
 		});
 		this.folders = new Folders("phomeme-folders");
+		this.kept = new KeptFiles("phomeme-files");
 		this.lastLocated = null; // Lets the browser suggest the folder it was in
 	}
 
-	// Files from presets which failed only count if a session needs them
+	// Files from presets only count if a session needs them, as the rest can be downloaded again
 	getFiles() {
-		return this.library.listed.filter((file) => this.library.isMissing(file.id) && (file.status === "missing" || this.studio.files.countClips([file.id]) > 0));
+		return this.library.listed.filter((file) => this.library.isMissing(file.id) && ((file.status === "missing" && !isLink(file.path)) || this.studio.files.countClips([file.id]) > 0));
+	}
+
+	getMatching() {
+		return this.kept.getMatching(this.getFiles().map((file) => file.path));
+	}
+
+	// For opening sessions. Looks in every remembered file and folder which can be read without asking. Then it asks about the files which are still needed,
+	// if the browser lets it. If not, the window has a button for them
+	async searchAllowed() {
+		if (this.getFiles().length === 0) return;
+		for (const handle of await this.getMatching()) {
+			if (await this.kept.isAllowed(handle)) await this.find([toCandidate(handle)]);
+		}
+		if (this.getFiles().length > 0) {
+			await this.folders.searchAllowed(async (files) => {
+				await this.find(files);
+				return this.getFiles().length === 0;
+			});
+		}
+		await this.askForKept();
+		await this.updateLocked();
+	}
+
+	// Returns whether the user or browser refused one
+	async askForKept() {
+		for (const handle of await this.getMatching()) {
+			if (!(await this.getMatching()).includes(handle)) continue; // Another one was the right file
+			if (!await this.kept.isAllowed(handle) && !await this.kept.request(handle)) return true;
+			await this.find([toCandidate(handle)]);
+		}
+		return false;
 	}
 
 	async show() {
@@ -64,6 +98,7 @@ export class MissingSearch {
 			this.studio.files.fill(file, blob.name, blob, contents);
 			await this.find([{ path: blob.name, getFile: async () => blob }]); // A video and its sound can be the same file
 			this.lastLocated = handle;
+			if (handle) await this.kept.add(handle); // Or it would be missing again the next time the session is opened
 			this.studio.setStatus(`Found ${blob.name}`);
 			await this.updateLocked();
 			const others = this.getFiles().length;
@@ -99,20 +134,22 @@ export class MissingSearch {
 		}
 	}
 
-	// The browser only asks for permission after a click, so the window has a button for folders which need it
+	// The browser only asks for permission after a click, so the window has a button for files and folders which need it
 	async updateLocked() {
+		this.window.lockedFiles = [];
+		for (const handle of await this.getMatching()) if (!await this.kept.isAllowed(handle)) this.window.lockedFiles.push(handle);
 		this.window.locked = await this.folders.getLocked(this.getFiles().map((file) => file.path));
 	}
 
-	// Asks to read each remembered folder, only until everything is found
+	// Asks to read each remembered file, then each folder, only until everything is found
 	async searchRemembered() {
 		try {
 			const before = this.getFiles().length;
-			for (const folder of this.window.locked) {
+			const isRefused = await this.askForKept();
+			for (const folder of isRefused ? [] : this.window.locked) {
 				if (this.getFiles().length === 0) break;
 				// It fails if the click was too long ago, after looking in a big folder. The button stays, to carry on from there
-				const permission = await folder.requestPermission({ mode: "read" }).catch(() => "prompt");
-				if (permission !== "granted") break;
+				if (!await this.folders.request(folder)) break;
 				this.studio.setStatus(`Looking in ${folder.name}...`, false, true);
 				await this.find(await readFolder(folder));
 			}
@@ -121,7 +158,7 @@ export class MissingSearch {
 			this.studio.setStatus(message);
 			this.window.show(message);
 		} catch (error) {
-			this.showProblem(`Couldn't look in the remembered folders: ${error.message}`);
+			this.showProblem(`Couldn't look in the remembered places: ${error.message}`);
 		}
 	}
 

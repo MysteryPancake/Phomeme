@@ -32,3 +32,18 @@ export function snapSlip(clip, boundaries, distance, reach) {
 	}
 	return best;
 }
+
+// The same for stretching inside a clip, where only the end which isn't still has anything new to line up with. Returns the ratio to stretch by
+export function snapInside(clip, boundaries, ratio, isStartStill, reach) {
+	const [still, end] = isStartStill ? [clip.start, clipEnd(clip)] : [clipEnd(clip), clip.start];
+	let best = null;
+	let closest = reach;
+	for (const time of boundaries) {
+		if ((time - still) * (end - still) <= 0) continue;
+		const off = Math.abs(still + (time - still) * ratio - end);
+		if (off >= closest) continue;
+		closest = off;
+		best = (end - still) / (time - still);
+	}
+	return best;
+}

@@ -19,8 +19,9 @@ export function isOnline({ kind, blob, path }) {
 	return kind === "video" && !blob && isLink(path);
 }
 
+// Presets have no place for images
 function canWrite(file) {
-	return file.status === "ready" && (file.kind === "transcript" || Boolean(file.blob) || isOnline(file));
+	return file.kind !== "image" && file.status === "ready" && (file.kind === "transcript" || Boolean(file.blob) || isOnline(file));
 }
 
 // Takes a recording from the library, as { group, files }. Returns { name, files, contents, problem }, where the files are only
@@ -33,7 +34,7 @@ export function describeRecording({ group, files }) {
 	if (files.some((file) => ["waiting", "downloading"].includes(file.status))) problem = "Still downloading";
 	else if (lead.kind === "audio" && !usable.includes(lead)) problem = "Missing";
 	// The audio is what identifies a recording, or its transcript if there's none
-	else if (!usable.some((file) => file.kind !== "video")) problem = lead.kind === "video" ? "Only a video" : "Missing";
+	else if (!usable.some((file) => file.kind !== "video")) problem = { video: "Only a video", image: "Only an image" }[lead.kind] || "Missing";
 	return { name: name, files: usable, contents: describeContents(Object.fromEntries(usable.map((file) => [file.kind, true]))), problem: problem };
 }
 

@@ -7,6 +7,8 @@ import { createState, isUnsaved, Project } from "./Project.js";
 import { ProjectTabs } from "./ProjectTabs.js";
 import { createFileTab, createNewProject, createTab, DEFAULT_NAME } from "./Tab.js";
 
+const CONTEXT = 0.25; // How many seconds are visible around a selected part, at least. Phonemes are hard to judge alone
+const SAME_TIME = 1e-4; // Seconds, the same as in Labels.js
 const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "slipTool", "rippleTool", "driftTool", "glideTool"]; // Disabled for recordings
 
 export class Tabs {
@@ -207,13 +209,24 @@ export class Tabs {
 	}
 
 	// Opens a clip's recording and shows the part which the clip uses, with the playhead at the same sound.
-	openClip(clip, time) {
+	// Another part can be selected instead, as { start, end, tier } in the recording's time. If that's exactly one label in the
+	// tier, the label is selected too, so it can be renamed or deleted straight away
+	openClip(clip, time, part = null) {
 		const files = this.view.getFiles(clip);
 		const position = toRecordingTime(clip, time);
 		this.openFile(this.library.get(files[getLeadKind(files)]), Object.keys(files).length === 1);
 		this.studio.playback.seek(position);
-		const length = getSourceEnd(clip) - clip.offset;
-		this.view.setView(clip.offset - length * 0.1, length * 1.2 / this.view.width);
+		const { start, end } = part || { start: clip.offset, end: getSourceEnd(clip) };
+		if (part) {
+			this.studio.selectRange({ top: 0, bottom: 0, start: start, end: end });
+			this.studio.finishRange();
+			const { tier = 0 } = part;
+			const labels = this.project.state.tiers[tier]?.labels || [];
+			const index = labels.findIndex((label) => Math.abs(label.start - start) < SAME_TIME && Math.abs(label.end - end) < SAME_TIME);
+			this.studio.timing.select(index === -1 ? null : { clip: this.project.state.clips[0], tier: tier, index: index });
+		}
+		const margin = Math.max((end - start) * 0.1, part ? CONTEXT : 0);
+		this.view.setView(start - margin, (end - start + margin * 2) / this.view.width);
 	}
 
 	// The tabs which show a file, by itself or in a recording

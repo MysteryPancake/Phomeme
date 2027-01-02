@@ -9,7 +9,7 @@ import { readFades, USUAL_SETTINGS } from "./Sentences.js";
 import { findRuns } from "./Shifter.js";
 import { alignVoices } from "../psola/Joins.js";
 
-const MARGIN = 0.05; // Seconds to read on both sides of a fade, which is as far as the grains on its edges reach
+export const MARGIN = 0.05; // Seconds to read on both sides of a fade, which is as far as the grains on its edges reach
 const SHORTEST = 0.001; // Seconds for a fade to be worth having
 const TOUCHING = 0.001; // Seconds
 const SOFTENED = 0.003; // Seconds to fade the ends of clips for. Long enough to stop them popping, but too short to hear
@@ -23,9 +23,10 @@ function isSameSound(first, second) {
 	return canRenderTogether(first, second) && soundKey(first) === soundKey(second);
 }
 
-// Separating a timing join keeps its fade. A negative boundary ID still counts here.
+// Clips which were joined by hand fade, and those which were separated are cut, whatever they'd do by themselves
 function isUsuallyFaded(first, second) {
-	return hasBoundary(first, second) || Boolean(second.sentence && second.sentence === first.sentence) || carriesOn(first, second);
+	if (hasBoundary(first, second)) return first.joinOut > 0;
+	return Boolean(second.sentence && second.sentence === first.sentence) || carriesOn(first, second);
 }
 
 function isTouching(first, second) {
@@ -38,8 +39,8 @@ function isTouching(first, second) {
 function findJoin(state, first, second, getFade) {
 	if (isSameSound(first, second)) return null;
 	const [tailSpare, leadSpare] = [getSpare(state, first, false), getSpare(state, second, true)];
-	const isSentence = second.sentence && second.sentence === first.sentence;
-	const fade = isSentence ? getFade(first, second) : USUAL_SETTINGS.fade;
+	// They can be from different sentences, if one was split where its recording carries on
+	const fade = first.sentence && second.sentence ? getFade(first, second) : USUAL_SETTINGS.fade;
 	const usual = isUsuallyFaded(first, second) ? Math.min(fade / 2, first.duration / 2, second.duration / 2, tailSpare, leadSpare) : 0;
 	const lead = Math.min(second.lead ?? usual, leadSpare, first.duration);
 	const tail = Math.min(first.tail ?? usual, tailSpare, second.duration);
@@ -100,6 +101,23 @@ function findMeetings(state) {
 export function findFades(state) {
 	const { clips, fades } = findMeetings(state);
 	return [...fades, ...findOwnFades(clips, findEdges(fades))];
+}
+
+// Makes an edit to some clips which would change how long they usually fade into others for, such as taking them out of a sentence, without changing how they sound
+export function keepFades(state, clips, edit) {
+	const ids = new Set(clips.map(({ id }) => id));
+	const find = () => {
+		const { fades, cuts } = findMeetings(state);
+		return [...fades, ...cuts].filter(({ first, second, isJoin }) => isJoin && (ids.has(first.id) || ids.has(second.id)));
+	};
+	const describe = (joins) => joins.map(({ first, second, start, end }) => [first.id, second.id, start, end].join()).sort().join(" ");
+	const before = find();
+	edit();
+	if (describe(find()) === describe(before)) return;
+	for (const { first, second, start, end } of before) {
+		first.tail = Math.max(0, end - second.start);
+		second.lead = Math.max(0, second.start - start);
+	}
 }
 
 // How each clip begins and ends, as { before, after } by clip ID. Both are fades, and those which just begin or end don't have them
@@ -300,10 +318,15 @@ export function limitCrossfade({ earliest, latest }, length) {
 	return length < SHORTEST ? 0 : Math.min(latest - earliest, length);
 }
 
+// The same crossfade in another state, as changing one beside it can change its limits
+function findAgain(state, { first: { id }, second: { id: nextId } }) {
+	return findCrossfades(state).find(({ first, second }) => first.id === id && second.id === nextId);
+}
+
 // It stays around the same place until either side can't go further. Clips which overlap are trimmed, and if they stop overlapping they meet in the middle. Those which
 // touch stay where they are, and use more or less of what they hide, like in moveFade. The crossfade is from findCrossfades, and can be from an earlier state
-export function resizeCrossfade(state, { first: { id }, second: { id: nextId } }, length) {
-	const fade = findCrossfades(state).find(({ first, second }) => first.id === id && second.id === nextId);
+export function resizeCrossfade(state, crossfade, length) {
+	const fade = findAgain(state, crossfade);
 	if (!fade) return;
 	const { first, second, earliest, latest, isJoin } = fade;
 	length = limitCrossfade(fade, length);
@@ -324,8 +347,16 @@ export function limitCrossfadeSide({ second, start, end, earliest, latest, isJoi
 	return { start: start, end: moved - start < SHORTEST ? first : moved };
 }
 
+// Moves the start or end of a crossfade to a time, or as close as it can go. The crossfade can be from an earlier state, like in resizeCrossfade
+export function moveCrossfadeSide(state, crossfade, isStart, time) {
+	const fade = findAgain(state, crossfade);
+	if (!fade) return;
+	const { start, end } = limitCrossfadeSide(fade, isStart, time);
+	placeCrossfade(state, fade, start, end);
+}
+
 // Makes a crossfade start and end at times within its limits. Clips which overlap are trimmed to there
-export function placeCrossfade(state, { first: { id }, second: { id: nextId }, isJoin }, start, end) {
+function placeCrossfade(state, { first: { id }, second: { id: nextId }, isJoin }, start, end) {
 	const [first, second] = [id, nextId].map((id) => state.clips.find((clip) => clip.id === id));
 	if (!first || !second) return;
 	if (!isJoin) {

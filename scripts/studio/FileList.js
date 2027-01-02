@@ -1,7 +1,7 @@
 import { mouseMatches } from "./MouseBindings.js";
-// The list of everything which is loaded: sessions, the audio and transcripts they can all use, and folders of them from presets.
+// The list of everything which is loaded: sessions, the audio and transcripts they can all use, and folders of them.
 // Files which are grouped are one row, which opens to show them.
-// Dragging reorders them unless they're sorted by a column, and everything except sessions and folders can also be dragged to the timeline
+// Dragging reorders them unless they're sorted by a column, and puts files in folders or takes them out. Everything except sessions and folders can also be dragged to the timeline
 
 import { COLUMNS, getCellText } from "./FileColumns.js";
 import { createNameBox, getPicture, isTyping } from "./Page.js";
@@ -19,8 +19,9 @@ export class FileList {
 	// Those with "isDecoding" have a spinner.
 	// IDs are text. The type is "session", "file", "fileGroup" for files which are grouped, "groupFile" for a file inside one, or "folder".
 	// The kind is "audio", "transcript" or "video", for the picture. Only rows which can open have "isOpen", and an arrow instead of a picture, and the depth is how many
-	// rows it's inside. The details are for the tooltip, and so is the file name, which has its extension.
-	// The actions are { open(ids), toggle(id), rename(id, name), startDrag(ids), endDrag(), move(ids, index) }. The index is which row they go before
+	// rows it's inside. Those in a folder have its ID as their "folder". The details are for the tooltip, and so is the file name, which has its extension.
+	// The actions are { open(ids), toggle(id), rename(id, name), startDrag(ids), endDrag(), move(ids, index, folder) }. The index is which row they go before,
+	// or null for the end, and the folder is which one they go in, or null
 	constructor(list, header, columns, getEntries, actions) {
 		this.list = list;
 		this.header = header;
@@ -33,7 +34,7 @@ export class FileList {
 		this.press = null;
 		this.resize = null; // While a column is being resized
 		this.dragged = null; // IDs, while they're being dragged
-		this.dropIndex = null;
+		this.drop = null; // Where they would go, as { index, folder }
 		this.isRenaming = false;
 		this.lastId = null; // The last one pressed, or reached with the keyboard
 		this.box = document.createElement("li");
@@ -361,12 +362,12 @@ export class FileList {
 		});
 		// Moving them waits until now, because this event would be lost if the list was rebuilt any earlier
 		list.addEventListener("dragend", () => {
-			const { dragged, dropIndex, isDropped } = this;
+			const { dragged, drop, isDropped } = this;
 			this.dragged = null;
-			this.showDropIndex(null);
+			this.showDrop(null);
 			this.actions.endDrag();
 			this.update();
-			if (isDropped) this.actions.move(dragged, dropIndex);
+			if (isDropped && drop) this.actions.move(dragged, drop.index, drop.folder);
 		});
 	}
 
@@ -375,36 +376,50 @@ export class FileList {
 		list.addEventListener("dragover", (e) => {
 			if (!this.dragged) return;
 			e.preventDefault();
-			if (this.columns.sort) {
-				e.dataTransfer.dropEffect = "none";
-				return;
-			}
-			e.dataTransfer.dropEffect = "move";
-			this.showDropIndex(this.findDropIndex(e));
+			const drop = this.findDrop(e);
+			e.dataTransfer.dropEffect = drop ? "move" : "none";
+			this.showDrop(drop);
 		});
 		list.addEventListener("dragleave", (e) => {
-			if (!list.contains(e.relatedTarget)) this.showDropIndex(null);
+			if (!list.contains(e.relatedTarget)) this.showDrop(null);
 		});
 		list.addEventListener("drop", (e) => {
-			if (!this.dragged || this.columns.sort) return;
+			if (!this.dragged) return;
 			e.preventDefault();
-			this.dropIndex = this.findDropIndex(e);
+			this.drop = this.findDrop(e);
 			this.isDropped = true;
 		});
 	}
 
-	// How many rows have their middle above the mouse
-	findDropIndex(e) {
+	// Where the dragged rows would go, or null if they can't go there. The middle of a folder puts them in it, and so does anywhere between the
+	// rows inside. Rows which are sorted by a column can only change folder
+	findDrop(e) {
 		const y = this.toListY(e.clientY);
-		return this.items.filter((item) => item.offsetTop + item.offsetHeight / 2 < y).length;
+		const items = this.items;
+		const row = items.findIndex((item) => item.offsetTop <= y && y < item.offsetTop + item.offsetHeight);
+		const entry = this.entries[row];
+		const canGoInside = this.entries.some(({ id, type }) => ["file", "fileGroup"].includes(type) && this.dragged.includes(id));
+		const isSorted = Boolean(this.columns.sort);
+		if (entry && canGoInside) {
+			const part = (y - items[row].offsetTop) / items[row].offsetHeight;
+			if (entry.type === "folder" && (isSorted || (part > 0.25 && part < 0.75))) return { index: null, folder: entry.id };
+			if (entry.type === "folder" && part >= 0.75 && entry.isOpen) return { index: row + 1, folder: entry.id };
+			if (isSorted && entry.folder) return { index: null, folder: entry.folder };
+		}
+		if (isSorted) return null;
+		// How many rows have their middle above the mouse
+		const index = items.filter((item) => item.offsetTop + item.offsetHeight / 2 < y).length;
+		return { index: index, folder: entry && canGoInside && entry.folder || null };
 	}
 
-	// Draws a line where they would go
-	showDropIndex(index) {
-		this.dropIndex = index;
+	// Draws a line where they would go, and highlights the folder they would be in
+	showDrop(drop) {
+		this.drop = drop;
 		this.isDropped = false;
+		const index = drop && drop.index;
 		const items = this.items;
 		items.forEach(function(item, i) {
+			item.classList.toggle("dropInside", Boolean(drop) && drop.folder === item.dataset.id);
 			item.classList.toggle("dropBefore", i === index);
 			item.classList.toggle("dropAfter", i === items.length - 1 && index === items.length);
 		});

@@ -17,11 +17,11 @@ export class FileGroups {
 	}
 
 	// Groups new files with the only file of each other kind with the same name, if there is one. Files which arrived together belong together,
-	// even if others have the same name
+	// even if others have the same name. Images are usually for something else, so those are only grouped by the user
 	groupSameNames(added) {
 		const groups = [];
-		for (const file of added) {
-			for (const kind of KINDS) {
+		for (const file of added.filter(({ kind }) => kind !== "image")) {
+			for (const kind of KINDS.filter((kind) => kind !== "image")) {
 				const canGroup = (other) => other.kind === kind && other !== file && this.library.getGroupProblem([file, other]) === null;
 				const match = findRecording(file.name, added.filter(canGroup)) || findRecording(file.name, this.library.listed.filter(canGroup));
 				if (match) groups.push(this.library.group([file, match]));

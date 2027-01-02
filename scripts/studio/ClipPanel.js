@@ -45,6 +45,7 @@ export class ClipPanel {
 					this.studio.setStatus("Ready");
 					this.project.change((state) => {
 						for (const clip of this.editTargets(state)) edit(state, clip, time);
+						this.studio.editing.overwrite(state);
 					});
 				}
 				this.update();
@@ -57,7 +58,10 @@ export class ClipPanel {
 					before = values.some(([, value]) => value !== values[0][1]) ? new Map(values) : null;
 				},
 				move: (seconds) => {
-					this.project.update((state) => dragBy(state, seconds));
+					this.project.update((state) => {
+						dragBy(state, seconds);
+						this.studio.editing.overwrite(state);
+					});
 					if (!before) return undefined;
 					// Some might not be able to go as far as the rest
 					const changes = this.mixTargets(this.project.state).filter((clip) => before.has(clip.id)).map((clip) => clip[name] - before.get(clip.id));

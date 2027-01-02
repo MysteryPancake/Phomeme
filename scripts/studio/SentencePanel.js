@@ -137,7 +137,7 @@ export class SentencePanel {
 			}
 			timer = setTimeout(() => {
 				if (isNew) {
-					if (this.target && this.list.options.length > 0) this.mixing.listen(this.list.options[0].runs);
+					if (this.target && this.list.options.length > 0) this.mixing.listen(this.list.options[0]);
 					return;
 				}
 				const selected = this.mixing.getSelected();
@@ -257,7 +257,7 @@ export class SentencePanel {
 		this.list = new AlternativeList(this.mixing, getElement("sentenceAlternatives"), {
 			onPoint: (option) => {
 				clearTimeout(this.listenTimer);
-				if (option) this.listenTimer = setTimeout(() => this.mixing.listen(option.runs), LISTEN_DELAY);
+				if (option) this.listenTimer = setTimeout(() => this.mixing.listen(option), LISTEN_DELAY);
 				else this.mixing.stopListening();
 			},
 			onChoose: (index) => {
@@ -328,7 +328,7 @@ export class SentencePanel {
 	}
 
 	showAlternatives(options, message, isBusy = false) {
-		const describe = (options) => options.map(({ runs }) => getSoundKey(runs)).join("\n");
+		const describe = (options) => options.map((option) => getSoundKey(option)).join("\n");
 		// Choosing one usually gives the same list, which shouldn't interrupt whichever is under the mouse
 		if (describe(options) === describe(this.list.options)) {
 			this.list.refresh(options);

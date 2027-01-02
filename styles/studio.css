@@ -92,7 +92,7 @@ header {
 	cursor: default;
 }
 
-#tools, #driftTool, #zoomIn, #time {
+#tools, #overwrite, #zoomIn, #time {
 	margin-left: 12px;
 }
 
@@ -197,7 +197,7 @@ header {
 
 #meter {
 	cursor: pointer; /* Clicking it clears the highest level */
-	flex: 1 1 100px;
+	flex: 1 1 60px;
 	height: 20px;
 	margin-left: -12px; /* Closer to the time than the usual gap */
 	max-width: 220px;
@@ -266,6 +266,10 @@ header {
 	mask-image: url("../icons/studio/glide.svg");
 }
 
+.picture.overwrite {
+	mask-image: url("../icons/studio/overwrite.svg");
+}
+
 .picture.ripple {
 	mask-image: url("../icons/studio/ripple.svg");
 }
@@ -316,6 +320,10 @@ header {
 
 .picture.video {
 	mask-image: url("../icons/studio/video.svg");
+}
+
+.picture.image {
+	mask-image: url("../icons/studio/image.svg");
 }
 
 .picture.zoom-in {
@@ -1452,6 +1460,10 @@ dialog::backdrop {
 
 #files .dropAfter {
 	box-shadow: inset 0 -2px var(--accent);
+}
+
+#files .dropInside {
+	background-color: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 #files .box, #files .box:hover {

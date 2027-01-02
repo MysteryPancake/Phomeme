@@ -38,6 +38,17 @@ export class Snippets {
 		return whole && this.cut(file, whole, start, end);
 	}
 
+	// The same, but with its marks too
+	async getMarked(file, start, end) {
+		const found = this.find(file, start, end);
+		if (found && this.hasMarks(file, found)) return found;
+		const whole = await this.decode(file);
+		if (!whole) return null;
+		const snippet = this.cut(file, whole, start, end);
+		await this.findMarks(file, whole, snippet);
+		return snippet;
+	}
+
 	// All of a recording, which isn't kept. Null if it can't be used
 	async decode(file) {
 		if (file.buffer) return file.buffer;
@@ -59,7 +70,7 @@ export class Snippets {
 		const buffer = new AudioBuffer({ numberOfChannels, length: last - first, sampleRate });
 		const channels = Array.from({ length: numberOfChannels }, (_, i) => whole.getChannelData(i).subarray(first, last));
 		channels.forEach((samples, i) => buffer.copyToChannel(samples, i));
-		const snippet = { source: file.blob || file.buffer, start, end, buffer, peaks: new Peaks(channels.map((_, i) => buffer.getChannelData(i))), first, marks: null, detection: null };
+		const snippet = { source: file.blob || file.buffer, start, end, buffer, peaks: new Peaks(channels.map((_, i) => buffer.getChannelData(i))), first, marks: null, detection: null, finding: null };
 		const key = `${file.id} ${start} ${end}`;
 		if (this.kept.has(key)) this.size -= getSize(this.kept.get(key)); // From a file which was replaced
 		this.kept.delete(key);
@@ -77,8 +88,16 @@ export class Snippets {
 		return snippet.marks !== null && snippet.detection === file.detection;
 	}
 
-	// Finds the peaks of the voice, as samples in the snippet. Some are just outside, as the PSOLA windows there can reach in
+	// Finds the peaks of the voice, as samples in the snippet, unless they're known. Some are just outside, as the PSOLA windows there can reach in
 	async findMarks(file, whole, snippet) {
+		if (this.hasMarks(file, snippet)) return;
+		const { detection } = file;
+		// Drawing and listening can both need them at once
+		if (!snippet.finding || snippet.finding.detection !== detection) snippet.finding = { detection, promise: this.searchMarks(file, whole, snippet) };
+		await snippet.finding.promise;
+	}
+
+	async searchMarks(file, whole, snippet) {
 		const { detection } = file;
 		const { start, end, first } = snippet;
 		const reach = 1 / LOWEST_PITCH;

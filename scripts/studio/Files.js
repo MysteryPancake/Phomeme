@@ -6,6 +6,7 @@ import { FileColumns, sortGroups } from "./FileColumns.js";
 import { getFileName, isSameLength, isSameName } from "./FileFinder.js";
 import { FileList } from "./FileList.js";
 import { getFileRows } from "./FileRows.js";
+import { isImage, readImage } from "./Image.js";
 import { areSameTiers } from "./Labels.js";
 import { getFileUses, getLeadKind } from "./Recordings.js";
 import { count, getElement } from "./Page.js";
@@ -14,9 +15,20 @@ import { getSessionFileIds, getHistory, getNextOrder } from "./Tab.js";
 import { findRecording, isTranscript, readEmbedded, readTranscript } from "./Transcripts.js";
 import { isVideo, readVideo } from "./Video.js";
 
-const PROBLEMS = { audio: "the browser doesn't recognise it as audio", video: "the browser can't play it" };
+// For the browser's file picker. The first is what it shows, and people can still choose to see everything
+const FILE_TYPES = [{
+	description: "Audio, videos, images and transcripts",
+	accept: {
+		"audio/*": [".wav", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".m4a", ".aac", ".aif", ".aiff", ".weba", ".wma"],
+		"video/*": [".mp4", ".m4v", ".mov", ".webm", ".mkv", ".ogv", ".avi"],
+		"image/*": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".svg", ".ico"],
+		"text/plain": [".json", ".TextGrid", ".vdat"]
+	}
+}];
 
-function isSameAudio(first, second) {
+const PROBLEMS = { audio: "the browser doesn't recognise it as audio", video: "the browser can't play it", image: "the browser can't open it as an image" };
+
+function areSameBytes(first, second) {
 	return first.length === second.length && first.every((value, i) => value === second[i]);
 }
 
@@ -44,7 +56,7 @@ export class Files {
 				this.dragged = [];
 				this.studio.dropping.setPreview([]);
 			},
-			move: (ids, index) => this.moveEntries(ids, index)
+			move: (ids, index, folder) => this.moveEntries(ids, index, folder)
 		});
 		getElement("audioFiles").addEventListener("change", async (e) => {
 			const files = [...e.target.files];
@@ -77,22 +89,41 @@ export class Files {
 		}, 60);
 	}
 
-	// Puts them together before whatever is at this row, in the order they were already in. Nothing can leave its folder or recording.
-	// This can't happen while they're sorted by a column
-	moveEntries(ids, index) {
+	// The rows which can go in folders. Files stay with their recording, and sessions and other folders can't go in them
+	getMovable(ids) {
+		const wanted = new Set(ids);
+		return this.getEntries().filter((entry) => wanted.has(entry.id) && ["file", "fileGroup"].includes(entry.type));
+	}
+
+	// Puts them together before whatever is at this row, in the order they were already in, and in this folder or outside of them all.
+	// Without an index they go at the end, which is all that can happen while they're sorted by a column
+	moveEntries(ids, index, folder = null) {
+		const wanted = new Set(ids);
 		const entries = this.getEntries();
-		const next = entries.slice(index).find((entry) => !entry.depth);
-		const before = entries.filter((entry) => !entry.depth);
-		const row = next ? before.indexOf(next) : before.length;
-		const isMoving = (entry) => ids.includes(entry.id);
-		const order = [...before.slice(0, row).filter((entry) => !isMoving(entry)), ...before.filter(isMoving), ...before.slice(row).filter((entry) => !isMoving(entry))];
-		if (order.every((entry, i) => entry === before[i])) return;
-		this.studio.fileHistory.record("reordering", () => order.forEach(({ id, type, files }, i) => {
-			// Grouped files move together, so they're still beside each other if they're ungrouped
-			const items = ["file", "fileGroup"].includes(type) ? files.map((id) => this.library.get(id)) : [...this.studio.tabs.sessions, ...this.library.folders].filter((item) => item.id === id);
-			for (const item of items) item.order = i + 1;
-		}));
+		const getFolder = (entry) => entry.folder ?? null;
+		const canMove = folder === null ? entries.filter((entry) => entry.type !== "groupFile") : this.getMovable(ids);
+		// Anything which is inside a folder that's moving goes with it
+		const moving = entries.filter((entry) => wanted.has(entry.id) && !wanted.has(entry.folder) && canMove.some(({ id }) => id === entry.id));
+		const moved = moving.filter((entry) => getFolder(entry) !== folder);
+		const before = entries.filter((entry) => entry.type !== "groupFile" && getFolder(entry) === folder);
+		const rest = before.filter((entry) => !moving.includes(entry));
+		const next = index === null ? undefined : entries.slice(index).find((entry) => rest.includes(entry));
+		const row = next ? rest.indexOf(next) : rest.length;
+		const order = [...rest.slice(0, row), ...moving, ...rest.slice(row)];
+		if (moving.length === 0 || (moved.length === 0 && (index === null || order.every((entry, i) => entry === before[i])))) return;
+		const movedFiles = moved.flatMap((entry) => entry.files).map((id) => this.library.get(id));
+		this.studio.fileHistory.record(moved.length > 0 ? "moving" : "reordering", () => {
+			for (const [i, { id, type, files }] of (index === null ? moved : order).entries()) {
+				// Grouped files move together, so they're still beside each other if they're ungrouped
+				const items = ["file", "fileGroup"].includes(type) ? files.map((id) => this.library.get(id)) : [...this.studio.tabs.sessions, ...this.library.folders].filter((item) => item.id === id);
+				const place = index === null ? getNextOrder() : i + 1;
+				for (const item of items) item.order = place;
+			}
+			for (const file of movedFiles) file.folder = folder;
+			this.markUnsaved(movedFiles);
+		});
 		this.list.update();
+		if (moved.length > 0) this.studio.update();
 	}
 
 	// Folders show or hide what's inside them. Sessions, recordings and their files open in a tab.
@@ -152,9 +183,27 @@ export class Files {
 	/* Adding files */
 
 	// The place is where to put the files on the timeline, or null to only import them
-	choose(place = null) {
-		this.importPlace = place;
-		getElement("audioFiles").click();
+	async choose(place = null) {
+		if (!window.showOpenFilePicker) {
+			this.importPlace = place;
+			getElement("audioFiles").click();
+			return;
+		}
+		try {
+			const handles = await window.showOpenFilePicker({ multiple: true, types: FILE_TYPES });
+			const blobs = await Promise.all(handles.map((handle) => handle.getFile()));
+			this.keep(handles);
+			await this.import(blobs, place);
+		} catch (error) {
+			if (error.name !== "AbortError") this.studio.setStatus(`Couldn't import: ${error.message}`, true);
+		}
+	}
+
+	// Remembers where files came from, as sessions can't open them by themselves. Transcripts are saved inside sessions, so they're never missing.
+	// Some can be null, if the browser didn't say
+	keep(handles) {
+		const kept = handles.filter((handle) => handle && !isTranscript(handle.name) && !handle.name.endsWith(".phomeme"));
+		if (kept.length > 0) this.studio.missing.kept.add(...kept);
 	}
 
 	// Everything is added to the Files panel, and new files are grouped with those with the same name. The place is where to put
@@ -170,13 +219,14 @@ export class Files {
 			this.studio.setStatus(`Importing ${blob.name}...`, false, true);
 			try {
 				if (isTranscript(blob.name)) added.set(blob, [this.addTranscript(blob.name, await readTranscript(blob.name, blob))]);
+				else if (isImage(blob)) added.set(blob, [await this.addImage(blob.name, blob)]);
 				else added.set(blob, isVideo(blob) ? await this.addVideo(blob.name, blob) : [await this.addAudio(blob.name, blob)]);
 				this.list.update();
 			} catch (error) {
-				problems.push(`Couldn't read ${blob.name}: ${isTranscript(blob.name) ? error.message : PROBLEMS.audio}`);
+				problems.push(`Couldn't read ${blob.name}: ${isTranscript(blob.name) ? error.message : PROBLEMS[isImage(blob) ? "image" : "audio"]}`);
 				continue;
 			}
-			if (isTranscript(blob.name) || isVideo(blob)) continue;
+			if (isTranscript(blob.name) || isVideo(blob) || isImage(blob)) continue;
 			// One which was chosen along with it is used instead of the one inside
 			if (findRecording(blob.name, blobs.filter((other) => isTranscript(other.name)))) continue;
 			const [audio] = added.get(blob);
@@ -210,7 +260,11 @@ export class Files {
 				this.studio.editing.place(sources, place.row, place.start);
 			} else if (this.studio.tabs.sessions.includes(tab)) {
 				if (tab.session.state.clips.length === 0 && tab.view.showsAll) tab.view.lastWidth = null; // Keeps showing all of it, see createViewState
-				this.studio.tabs.getProject(tab).change((state) => placeSources(state, sources, place.row, place.start));
+				const project = this.studio.tabs.getProject(tab);
+				project.change((state) => {
+					placeSources(state, sources, place.row, place.start);
+					this.studio.editing.overwrite(state, project);
+				});
 			}
 		}
 	}
@@ -240,7 +294,7 @@ export class Files {
 	// If it's a file which was missing, this finds it
 	async addAudio(name, blob) {
 		for (const file of this.library.listed.filter((file) => file.kind === "audio" && file.name === name && file.blob)) {
-			if (file.blob.size === blob.size && isSameAudio(await readBytes(file.blob), await readBytes(blob)) && file.isListed) return file;
+			if (file.blob.size === blob.size && areSameBytes(await readBytes(file.blob), await readBytes(blob)) && file.isListed) return file;
 		}
 		const buffer = await this.library.decode(blob);
 		const missing = this.studio.missing.getFiles().find((file) => file.kind === "audio" && isSameName(file.path, name) && isSameLength(file.duration, buffer.duration));
@@ -268,9 +322,21 @@ export class Files {
 		return audio ? [audio, video] : [video];
 	}
 
+	// Lists an image, unless the same one is already there. Throws if it isn't one. They have no length to recognise a missing one by, only a name
+	async addImage(name, blob) {
+		const contents = await this.read("image", blob);
+		for (const file of this.library.listed.filter((file) => file.kind === "image" && file.name === name && file.blob && file.blob.size === blob.size)) {
+			if (areSameBytes(await readBytes(file.blob), await readBytes(blob)) && file.isListed) return file;
+		}
+		const missing = this.studio.missing.getFiles().find((file) => file.kind === "image" && isSameName(file.path, name));
+		if (!missing) return this.add(this.library.addImage(name, blob, contents.duration));
+		this.fill(missing, name, blob, contents);
+		return missing;
+	}
+
 	// Reads what a file of some kind would need from a blob, for library.fill
 	async read(kind, blob) {
-		const contents = await (kind === "video" ? readVideo(blob) : this.library.decode(blob)).catch(() => null);
+		const contents = await (kind === "video" ? readVideo(blob) : kind === "image" ? readImage(blob) : this.library.decode(blob)).catch(() => null);
 		if (!contents) throw new Error(PROBLEMS[kind]);
 		return contents;
 	}
@@ -397,7 +463,7 @@ export class Files {
 
 	/* Changing and deleting files */
 
-	// Gives a file its audio or video, once it has been decoded or found
+	// Gives a file its audio, video or image, once it has been decoded or found
 	fill(file, path, blob, contents) {
 		if (file.kind === "audio" && this.engine.playing && !this.studio.recording.isOn && this.countClips([file.id]) > 0) this.studio.playback.pause(); // Its clips weren't playing
 		const isRenamed = file.name !== getFileName(file.path); // The user's own name for it stays
@@ -425,6 +491,7 @@ export class Files {
 			this.studio.fileHistory.record("renaming", () => {
 				folder.originalName ??= folder.name;
 				folder.name = name;
+				this.markFolderUnsaved(folder);
 			});
 		} else {
 			this.renameFiles(this.getEntryFiles(id), name);
@@ -443,7 +510,10 @@ export class Files {
 		if (!folder) return this.getResetFilesItem(this.getEntryFiles(id));
 		const { originalName = folder.name } = folder;
 		return { label: "Reset name", disabled: folder.name === originalName, action: () => {
-			this.studio.fileHistory.record("resetting", () => { folder.name = originalName; });
+			this.studio.fileHistory.record("resetting", () => {
+				folder.name = originalName;
+				this.markFolderUnsaved(folder);
+			});
 			this.studio.update();
 		} };
 	}
@@ -513,25 +583,31 @@ export class Files {
 	}
 
 	// For when something about a file changes, as the files of sessions which use it still describe the old one
-	markUnsaved(file) {
+	markUnsaved(...files) {
+		const ids = files.flat().map((file) => file.id);
 		for (const tab of this.studio.tabs.sessions) {
-			if (this.getClipsUsing(tab.session.state, [file.id]).length > 0) tab.session.saved = null;
+			if (this.getClipsUsing(tab.session.state, ids).length > 0) tab.session.saved = null;
 		}
 	}
 
-	// Deletes whatever is selected in the Files panel. Files take their clips with them, in every session
+	markFolderUnsaved(folder) {
+		this.markUnsaved(this.library.listed.filter((file) => file.folder === folder.id));
+	}
+
+	// Deletes whatever is selected in the Files panel. Files take their clips with them, in every session, and folders take their files
 	async deleteEntries() {
 		const ids = this.list.selection;
 		const tabs = this.studio.tabs.sessions.filter((tab) => ids.has(tab.id));
 		const files = this.getRowFiles(ids);
+		const folders = this.library.folders.filter((folder) => folder.isListed && ids.has(folder.id));
 		for (const tab of tabs) {
 			if (!(await this.studio.tabs.confirmDelete(tab))) return;
 		}
-		if (tabs.length + files.length > 0) await this.delete(files, tabs);
+		if (tabs.length + files.length + folders.length > 0) await this.delete(files, tabs, folders);
 	}
 
-	// Deleting one file of a recording ungroups it first, so the others stay. Sessions are deleted along with them, as one undo
-	async delete(files, tabs = []) {
+	// Deleting one file of a recording ungroups it first, so the others stay. Sessions and folders are deleted along with them, as one undo
+	async delete(files, tabs = [], folders = []) {
 		const ids = files.map((file) => file.id);
 		const users = this.studio.tabs.sessions.filter((tab) => !tabs.includes(tab) && this.getClipsUsing(tab.session.state, ids).length > 0);
 		if (users.length > 0) {
@@ -549,13 +625,13 @@ export class Files {
 				return kept > 0 && kept < Object.keys(group.files).length;
 			}), files);
 			this.studio.tabs.forget(ids.flatMap((id) => this.studio.tabs.getFileTabs(id)));
-			for (const file of files) file.isListed = false;
+			for (const item of [...files, ...folders]) item.isListed = false;
 			for (const tab of this.studio.tabs.sessions) this.deleteUses(tab, ids);
 		});
 		this.release(ids);
 		this.studio.update();
-		const deleted = [...(files.length > 0 ? [files.length === 1 ? files[0].name : count(files.length, "file")] : []), ...(tabs.length > 0 ? [count(tabs.length, "session")] : [])];
-		this.studio.setStatus(`Deleted ${deleted.join(" and ")}${clips > 0 ? `, which ${count(clips, "clip")} used` : ""}`);
+		const deleted = [...(files.length > 0 ? [files.length === 1 ? files[0].name : count(files.length, "file")] : []), ...(tabs.length > 0 ? [count(tabs.length, "session")] : []), ...(folders.length > 0 ? [folders.length === 1 ? folders[0].name : count(folders.length, "folder")] : [])];
+		this.studio.setStatus(`Deleted ${deleted.join(", ").replace(/, ([^,]*)$/, " and $1")}${clips > 0 ? `, which ${count(clips, "clip")} used` : ""}`);
 	}
 
 	// Deletes files from the clips of a session, as an edit. Returns whether it had any

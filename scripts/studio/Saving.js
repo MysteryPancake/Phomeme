@@ -99,25 +99,19 @@ export class Saving {
 				this.studio.setStatus(`${existing.name} is already open`);
 				return;
 			}
-			const { state, files: saved } = await readProjectFile(file);
+			const { state, folders, files: saved } = await readProjectFile(file);
 			await this.forgetHandle(handle);
 			this.studio.tabs.finishEditing();
-			const { files, different, isChanged } = this.addSessionFiles(state, saved);
+			const { files, different, isChanged } = this.addSessionFiles(state, saved, folders);
 			const tab = createTab(state, file.name.replace(/\.phomeme$/, ""), handle);
 			if (isChanged) tab.session.saved = null;
 			this.studio.tabs.openSession(tab);
 			if (handle) this.recent.add(handle);
-			if (this.studio.missing.getFiles().length > 0) {
-				await this.studio.missing.folders.searchAllowed(async (files) => {
-					await this.studio.missing.find(files);
-					return this.studio.missing.getFiles().length === 0;
-				});
-				await this.studio.missing.updateLocked();
-			}
+			await this.studio.missing.searchAllowed();
 			await this.studio.presets.downloadMissing(files, tab.name);
 			// A preset might have downloaded some already, without anything using them yet
 			for (const file of files) {
-				if (file.kind === "audio" && file.blob) await this.studio.files.prepare(file);
+				if (file.kind === "audio" && file.blob && this.studio.files.countClips([file.id]) > 0) await this.studio.files.prepare(file);
 			}
 			this.studio.setStatus(`Opened ${file.name}${different.length > 0 ? `. It had different groups, timing or pitch detection for ${different.join(", ")}, but what was already loaded was kept` : ""}`);
 			const missing = files.filter((file) => this.studio.missing.getFiles().includes(file)).length;
@@ -146,17 +140,27 @@ export class Saving {
 	// Gives a session which was just read the library's files, adding any which aren't there. Files and groups which are already
 	// loaded are shared with the other sessions, so they're kept if the session has something else.
 	// Returns the files, the names of those which were different, and whether the session had to change
-	addSessionFiles(state, saved) {
+	addSessionFiles(state, saved, folders = []) {
 		const files = new Map();
+		const added = new Set();
+		const places = new Map(folders.flatMap((folder) => folder.recordings.flatMap((recording) => recording.files.map((id) => [id, folder]))));
+		const openedFolders = new Map();
+		const openFolder = (folder) => {
+			if (!openedFolders.has(folder)) openedFolders.set(folder, this.studio.fileFolders.open(folder, [...openedFolders.values()]));
+			return openedFolders.get(folder);
+		};
 		const different = new Set();
 		const keys = new Map(); // The same transcript can be somewhere else here
 		const retimed = []; // Transcripts whose timing was corrected differently here
 		let isChanged = false;
 		for (const [id, details] of saved) {
+			const folder = places.has(id) ? openFolder(places.get(id)) : null; // Before its files, so they're listed in the same order as before
 			const taken = [...files.values()];
 			const loaded = this.library.listed.find((file) => !taken.includes(file) && this.isSameFile(file, details));
 			const file = loaded || this.studio.files.add(this.library.addSaved(details));
 			files.set(id, file);
+			if (!loaded) added.add(file);
+			if (folder && file.folder === null) file.folder = folder.id;
 			if (file.duration === null) file.duration = details.duration || null;
 			if (file.kind === "audio") {
 				const { detection = [] } = details;
@@ -172,6 +176,7 @@ export class Saving {
 			}
 			if (file.kind !== "transcript") continue;
 			const { tiers, importedTiers } = details;
+			if (tiers.length === 0) continue; // Nothing uses it, so it's only a link
 			// If only one of them has changes to the timing, those are used
 			if (areSameTiers(file.tiers, tiers)) {
 				file.savedTiers = file.tiers;
@@ -184,6 +189,10 @@ export class Saving {
 				if (!areSameTiers(tiers, importedTiers)) different.add(file.name);
 			}
 			keys.set(getTranscriptKey(details), getTranscriptKey(file));
+		}
+		for (const folder of folders) {
+			openFolder(folder); // It could be empty
+			this.studio.fileFolders.openRecordings(folder, files, added);
 		}
 		for (const sentence of state.sentences) {
 			if (sentence.sources) sentence.sources = sentence.sources.map((key) => keys.get(key) ?? key);
@@ -207,7 +216,7 @@ export class Saving {
 	// what they say. The length of a video from a preset might never have been needed
 	isSameFile(file, { kind, path, duration, importedTiers }) {
 		if (file.kind !== kind || !isSameName(file.path, path)) return false;
-		if (kind !== "transcript" ? file.duration === null || !duration : file.tiers.length === 0) return file.path === path;
+		if (kind !== "transcript" ? file.duration === null || !duration : file.tiers.length === 0 || importedTiers.length === 0) return file.path === path;
 		return kind !== "transcript" ? isSameLength(file.duration, duration) : areSameTiers(file.importedTiers, importedTiers);
 	}
 
@@ -241,8 +250,10 @@ export class Saving {
 
 	async writeSession(tab, fileName) {
 		const state = tab.session.state;
-		const saved = [...getFileUses(state).keys()].map((id) => this.library.get(id)).map((file) => ({ file: file, tiers: file.tiers, detection: file.detection }));
-		const blob = createProjectFile(state, this.library);
+		const folders = this.studio.fileFolders.getSaved(tab);
+		const ids = new Set([...getFileUses(state).keys(), ...folders.flatMap(({ recordings }) => recordings.flatMap(({ files }) => files))]);
+		const saved = [...ids].map((id) => this.library.get(id)).map((file) => ({ file: file, tiers: file.tiers, detection: file.detection }));
+		const blob = createProjectFile(state, this.library, folders);
 		if (tab.handle) {
 			await writeFile(tab.handle, blob);
 		} else {
@@ -261,7 +272,8 @@ export class Saving {
 	// Sessions don't contain audio, so a recording would be lost if it's never saved as a file.
 	// Returns whether any were saved
 	async offerRecordings(tab) {
-		const files = this.library.listed.filter((file) => file.isUnsaved && this.studio.files.getClipsUsing(tab.session.state, [file.id]).length > 0);
+		const foldered = new Set(this.studio.fileFolders.getSaved(tab).flatMap(({ recordings }) => recordings.flatMap(({ files }) => files)));
+		const files = this.library.listed.filter((file) => file.isUnsaved && (foldered.has(file.id) || this.studio.files.getClipsUsing(tab.session.state, [file.id]).length > 0));
 		if (files.length === 0) return false;
 		const isOne = files.length === 1;
 		const answer = await this.studio.ask(`${tab.name} uses ${isOne ? files[0].name : count(files.length, "recording")}, which only ${isOne ? "exists" : "exist"} in this window. Save ${isOne ? "it" : "them"} as ${isOne ? "a file" : "files"} too, or ${isOne ? "it" : "they"} will be lost when you close it.`, [[isOne ? "Save recording" : "Save recordings", "save"]]);

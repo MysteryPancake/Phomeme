@@ -39,6 +39,7 @@
 					<button id="driftTool" class="icon" title="Pitch drift tool" aria-label="Pitch drift tool" aria-pressed="false"><span class="picture drift"></span></button>
 					<button id="glideTool" class="icon" title="Pitch glide tool" aria-label="Pitch glide tool" aria-pressed="false"><span class="picture glide"></span></button>
 				</div>
+				<button id="overwrite" class="icon" title="Overwrite" aria-label="Overwrite" aria-pressed="false"><span class="picture overwrite"></span></button>
 				<button id="zoomIn" class="icon" title="Zoom in" aria-label="Zoom in"><span class="picture zoom-in"></span></button>
 				<button id="zoomOut" class="icon" title="Zoom out" aria-label="Zoom out"><span class="picture zoom-out"></span></button>
 				<input type="text" id="time" value="0:00.000" aria-label="Playhead time" autocomplete="off" spellcheck="false">
@@ -59,7 +60,7 @@
 		<!-- The panels wait here until they're docked, and return here when closed -->
 		<div id="parked" hidden>
 			<div id="filesPanel">
-				<input type="file" id="audioFiles" accept="audio/*,video/*,.json,.TextGrid,.vdat" multiple tabindex="-1" aria-label="Audio, videos and transcripts">
+				<input type="file" id="audioFiles" accept="audio/*,video/*,image/*,.json,.TextGrid,.vdat" multiple tabindex="-1" aria-label="Audio, videos, images and transcripts">
 				<input type="file" id="transcriptFile" accept=".json,.TextGrid,.vdat" tabindex="-1" aria-label="Transcript">
 				<div id="fileColumns" role="group" aria-label="Columns"></div>
 				<ul id="files" role="listbox" aria-label="Files" aria-multiselectable="true" tabindex="0"></ul>
@@ -196,38 +197,42 @@
 							<dt>Select notes</dt><dd>Click one, or drag a box around several. Hold Ctrl or Shift to add or remove them</dd>
 							<dt>Change the pitch of notes</dt><dd>Drag them up or down, or press Up or Down. They move by whole rows unless Alt is held</dd>
 							<dt>Use another tuning on the piano roll</dt><dd>Choose Tuning in the View menu. Scala files can be imported there</dd>
-							<dt>Split a note</dt><dd>Put the mouse where it should be split and press K, or right click there. If the mouse isn't over a note, it's split at the playhead</dd>
+							<dt>Split a note</dt><dd>Put the mouse where it should be split and press K, or right click there. If the mouse isn't over a note, it's split at the playhead. If several notes are selected, all of them are split there</dd>
 							<dt>Delete notes</dt><dd>Select them and press Delete, which cuts them out of their clip. Shift+Delete also closes the gap</dd>
 							<dt>Cut, copy and paste notes</dt><dd>Select them and press Ctrl+X or Ctrl+C. Ctrl+V pastes them as clips at the playhead</dd>
 							<dt>Join notes</dt><dd>Put the mouse near the edge of one and press J to join it to the note on that side, or select several and press J. If the mouse isn't over a note, it joins the one at the playhead. Double clicking the edge between two also works, unless several are selected and there's no dotted line. K inside a note splits it into joined notes. K at their edge separates their clips. J joins the clips first, then merges them and the notes if the recording continues</dd>
 							<dt>Make the pitch of notes flatter or wilder</dt><dd>Choose the pitch drift tool and drag them down or up. Dragging down past flat turns the pitch upside down. Double click to make them flat, or to put them back if they already are</dd>
-							<dt>Make the pitch change faster or slower between notes</dt><dd>Choose the pitch glide tool and drag where two notes meet down or up, even if they're in different clips, or drag a selected note to change all of them. Drag the left or right side of a glide to only move that side. Double click to make it instant, or to put it back if it already is</dd>
-							<dt>Snap notes to the piano keys</dt><dd>Double click one. If several are selected, all of them snap</dd>
+							<dt>Flatten the pitch of notes</dt><dd>Select them and press Shift+B, or hold Alt and double click one. Doing it again puts them back. Each stays at its own pitch, so snap them too if they should be in tune</dd>
+							<dt>Make the pitch change faster or slower between notes</dt><dd>Choose the pitch glide tool and drag where two notes meet down or up, even if they're in different clips. Select several clips or notes first to change all of theirs. Drag the left or right side of a glide to only move that side. Double click to make it instant, or to put it back if it already is</dd>
+							<dt>Snap notes to the piano keys</dt><dd>Double click one, or press Q. If several are selected, all of them snap</dd>
 							<dt>Change the height of the piano keys</dt><dd>Hold Ctrl and scroll over them</dd>
 							<dt>Move a clip</dt><dd>Drag its name, or any word or phoneme’s label</dd>
 							<dt>Move a word or phoneme in single view</dt><dd>Drag its label. Words take their phonemes with them, and phonemes stay inside their word</dd>
-							<dt>Move an edge</dt><dd>Drag to trim one side. Hold Shift to stretch it. At a dotted line, Shift stretches both sides and keeps the outer ends fixed. Hold Ctrl with Shift to stretch just one side</dd>
+							<dt>Move an edge</dt><dd>Drag to trim one side. Hold Shift to stretch it. At a dotted line, Shift stretches both sides and keeps the outer ends fixed. If several clips are selected, the same end of each one moves. Hold Ctrl with Shift to stretch just one side of one clip</dd>
 							<dt>Move a dotted line or a crossfade without changing the timing</dt><dd>Drag it with the slip tool. If the recording continues across the line, what crosses it takes the pitch of the note it joins. The edge between any two notes on the piano roll works the same way. Keep dragging to cross joined clips of consonants or silence</dd>
 							<dt>Make a note longer or shorter</dt><dd>Drag an outer edge to trim it. Shift stretches the whole note, including striped sounds and recorded silence</dd>
 							<dt>Change the length of an S or a pause</dt><dd>Shift-drag where the stripes meet the solid wave to give one side more time and the other less. Hold Ctrl too to stretch only the side you grab. Use the slip tool to correct the boundary</dd>
 							<dt>Detach a striped sound</dt><dd>Click its boundary with the split tool or press K there. Press J there to attach it again. Attached sounds stay with the note when you copy, cut or delete it</dd>
 							<dt>Stretch words against each other</dt><dd>Hold Shift and drag the line between them</dd>
-							<dt>Join clips</dt><dd>Press J or double click where two clips touch to join them with a dotted line. Repeat to merge them if the recording continues across the line. K at a dotted line separates them without removing their crossfade</dd>
+							<dt>Join clips</dt><dd>Press J or double click where two clips touch to join them with a dotted line. Repeat to merge them if the recording continues across the line. K at a dotted line separates them and removes their crossfade. Where clips overlap, J joins them and keeps the crossfade, and K cuts it at the mouse or playhead</dd>
+							<dt>Replace what's under a clip</dt><dd>Turn on Overwrite, or press O. Then clips cut away what they're pasted, dropped, moved or extended over, instead of fading into it. Hold Ctrl while moving or trimming to switch it until you let go of Ctrl</dd>
 							<dt>Trim a clip and move the ones after it</dt><dd>Drag its edges with the ripple edit tool. Hold Shift to stretch it or a word inside it, or Ctrl to leave the others where they are</dd>
 							<dt>Slip the recording inside a clip</dt><dd>Drag the clip with the slip tool</dd>
 							<dt>Select a range</dt><dd>Drag across empty space or a waveform</dd>
 							<dt>Select a word or phoneme</dt><dd>Double click within it</dd>
-							<dt>Split or join with the mouse</dt><dd>Choose the split tool and click inside a clip or note to split it. Click the boundary to switch between joined and separate. Hold the mouse to adjust where it splits before letting go, or hold Shift to do every track</dd>
+							<dt>Split or join with the mouse</dt><dd>Choose the split tool and click inside a clip or note to split it. Click a dotted line to merge both sides, or a solid line to join them. If a dotted line can't merge, as the recording doesn't continue, clicking it separates the clips. Hold the mouse to adjust where it splits before letting go, or hold Shift to do every track</dd>
 							<dt>Split a clip</dt><dd>Put the mouse where it should be split and press K. If the mouse isn't over a clip, it's split at the playhead</dd>
 							<dt>Split out a word or phoneme</dt><dd>Hold Shift and drag it. Anywhere in a word works, or drag a phoneme by its label</dd>
 							<dt>Split out the selected time</dt><dd>Hold Shift and drag inside it</dd>
 							<dt>Select all of a clip</dt><dd>Double click between words</dd>
-							<dt>Open a recording in single view</dt><dd>Double click it in the Files panel, or right click a clip</dd>
+							<dt>Open a recording in single view</dt><dd>Double click it in the Files panel, or right click a clip and choose Open in single view. The selected time, or the word or phoneme you clicked, is selected there too</dd>
 							<dt>Export audio</dt><dd>Choose File &gt; Export audio... to save the session or a time selection as WAV or MP3</dd>
 							<dt>Preview video</dt><dd>Play or drag the playhead with the Video panel open. If it’s closed, choose Video in the Window menu</dd>
-							<dt>Choose which videos to show</dt><dd>Use the buttons in the corner of the Video panel, or right click it. It can show every video which is playing, every track, or only the selected track</dd>
+							<dt>Show an image</dt><dd>Drag it onto the timeline from your computer or the Files panel, then drag its edges to make it any length. Videos without sound work too</dd>
+							<dt>Choose which videos to show</dt><dd>Use the buttons in the corner of the Video panel, or right click it. All tracks shows every video which is playing. Split tracks gives each track with videos its own place, so nothing moves. Current track only shows the selected one</dd>
 							<dt>Open only its audio, transcript or video</dt><dd>Double click that file inside its group in the Files panel. Each has its own tab</dd>
 							<dt>Group audio, a transcript and a video</dt><dd>Select them in the Files panel, then right click and choose Group. Choose Ungroup to separate the files</dd>
+							<dt>Separate the files of a clip</dt><dd>Right click it and choose Ungroup. Its transcript and video become clips on the tracks below, and the Files panel doesn’t change</dd>
 							<dt>Show the files in a group</dt><dd>Click its arrow in the Files panel</dd>
 							<dt>Link clips across tracks</dt><dd>Select the clips, then right click and choose Link. Choose Unlink to edit them separately</dd>
 							<dt>Fix the timing of a word or phoneme</dt><dd>Drag a boundary in single view. This updates every clip using the transcript</dd>
@@ -268,7 +273,7 @@
 					<button class="search"></button>
 				</div>
 			</div>
-			<input type="file" id="locatedFile" accept="audio/*,video/*" tabindex="-1" aria-label="Located file">
+			<input type="file" id="locatedFile" accept="audio/*,video/*,image/*" tabindex="-1" aria-label="Located file">
 			<input type="file" id="folderFiles" webkitdirectory tabindex="-1" aria-label="Folder to look in">
 		</dialog>
 		<dialog id="addPreset" aria-labelledby="addPresetTitle">

@@ -5,8 +5,8 @@
 // sentences: { id, text, sources, settings, nextPart, words }. The sources are which transcripts it can use, from getTranscriptKey in
 //     Library.js, or null for all of them
 //     The settings are from Search.js, and "fade" is how many seconds its clips fade into each other for. That's left out until it's changed
-// words: { text, key, pause, say, settings, parts }. The settings are only those which are different from the sentence's. "say" is the
-//     phonemes typed by the user, or null to look them up
+// words: { text, key, pause, say, settings, parts, cut }. The settings are only those which are different from the sentence's. "say" is the
+//     phonemes typed by the user, or null to look them up. "cut" is only on pieces of words, see splitSentence
 // parts: { id, type, key, said, group, start, end, joins, isLocked }, which are whole words or single phonemes. The times are in the
 //     recording, and the group is null if nothing could say it. "said" is different from the key if it only sounds similar. It joins if it
 //     carries straight on from the part before, so they share a clip. Locked ones were chosen by the user
@@ -23,7 +23,7 @@ import { readNumber } from "../mixing/Guesser.js";
 import { DEFAULTS, describeRuns, findAlternatives, findBest, finish, getRuns } from "../mixing/Search.js";
 import { UNKNOWN } from "../mixing/Symbols.js";
 import { getSymbols, splitPieces } from "../mixing/Units.js";
-import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, linkedIds, MIN_DURATION, toRecordingTime, useGroup } from "./Clips.js";
+import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, linkedIds, MIN_DURATION, splitClips, toRecordingTime, useGroup } from "./Clips.js";
 
 export const LONGEST_FADE = 1; // Seconds
 // What sentences have until they're changed. Fading for longer would let in more of the sounds which were beside the clips
@@ -99,12 +99,24 @@ export function readFades(state) {
 		const own = sentence.words.filter(({ settings }) => settings.fade !== undefined).flatMap(({ parts, settings }) => parts.map(({ id }) => [id, settings.fade]));
 		return [sentence.id, { usual: getSettings(sentence).fade, own: new Map(own) }];
 	}));
+	const getOwn = (clip, isStart) => sentences.get(clip.sentence)?.own.get(clip.parts.at(isStart === Boolean(clip.reversed) ? -1 : 0));
 	return (first, second) => {
-		const { usual, own } = sentences.get(second.sentence) || { usual: USUAL_SETTINGS.fade, own: new Map() };
-		if (own.size === 0) return usual;
-		const getOwn = (clip, isStart) => own.get(clip.parts.at(isStart === Boolean(clip.reversed) ? -1 : 0));
+		const { usual } = sentences.get(second.sentence) || { usual: USUAL_SETTINGS.fade };
 		return getOwn(second, true) ?? getOwn(first, false) ?? usual;
 	};
+}
+
+// The same for alternatives, as how long each run fades into the next one for. Without a sentence, it's what new ones have
+export function getRunFades(runs, chosen, sentence = null) {
+	// Which word each unit is in, as pauses have no pieces. The runs have all of the same ones in order, see getRuns
+	const words = chosen.flatMap((pieces, i) => (pieces || []).filter(({ unit, isHeld }) => unit && !isHeld).map(() => sentence && sentence.words[i]));
+	const usual = sentence ? getSettings(sentence).fade : USUAL_SETTINGS.fade;
+	const getOwn = (word) => word ? word.settings.fade : undefined;
+	let next = 0;
+	return runs.slice(0, -1).map((run) => {
+		next += run.length;
+		return getOwn(words[next]) ?? getOwn(words[next - 1]) ?? usual;
+	});
 }
 
 // "missing" if some of it couldn't be said, "similar" if it only sounds like it, or "found"
@@ -267,6 +279,7 @@ function choose(state, sentence, layout, changed, voices, chosen = null) {
 			const isSame = before && ["type", "key", "said", "group"].every((name) => before[name] === part[name]) && ["start", "end"].every((name) => Math.abs(before[name] - part[name]) < TOUCHING);
 			if (isSame) Object.assign(part, { start: before.start, end: before.end });
 			part.id = isSame ? before.id : sentence.nextPart++;
+			if (!isSame) delete word.cut; // It isn't a piece of the old word any more
 			const replaced = before || old[0];
 			if (!isSame && replaced) replace(layout, part.id, replaced.id, Boolean(before));
 			return part;
@@ -500,7 +513,7 @@ export function joinClips(state, ids, read) {
 		const sources = old ? old.sources : [read(clips[0].group).key];
 		sentence.sources = joinSources(sentence.sources, sources);
 		// Settings which were for all of it are only for its own words now
-		const settings = old ? Object.fromEntries(Object.entries(getSettings(old)).filter(([name, value]) => value !== getSettings(sentence)[name])) : {};
+		const settings = old ? getOwnSettings(old, sentence) : {};
 		const owners = new Map((old ? old.words : []).flatMap((word) => word.parts.map((part) => [part.id, { word, part }])));
 		const waiting = old ? [...old.words] : []; // To keep words which nothing could say
 		const parts = old && getParts(old);
@@ -538,6 +551,158 @@ export function joinClips(state, ids, read) {
 	const replaced = new Set(pieces.map(({ old }) => old));
 	state.sentences = [...state.sentences.filter((other) => !replaced.has(other)), sentence];
 	return sentence;
+}
+
+/* Cutting sentences apart, and putting them back together. Cutting a clip into "ma" and "ny" leaves pieces of a word, which have "cut" until something
+   else is chosen for them. It's the same number for all of its pieces, and negative for those which aren't the word any more */
+
+function createPiece(part, settings, cut) {
+	const isSound = part.type === "sound";
+	return { text: part.key, key: part.key, pause: false, say: isSound ? null : [part.key], settings: isSound ? {} : { ...settings }, parts: [part], cut: -cut };
+}
+
+// Gives both sides of a time their own sentence, so each can be moved and changed by itself. Nothing sounds different. Clips across the time stay on the left
+export function splitSentence(state, id, time) {
+	const sentence = findById(state.sentences, id);
+	if (!sentence) return;
+	const sides = [[], []];
+	for (const clip of getSentenceClips(state, id)) sides[clip.start > time - TOUCHING ? 1 : 0].push(clip);
+	if (sides.some((clips) => clips.length === 0)) return;
+	// The part of the recording which one side plays, or null
+	const getHeard = (part, clips) => {
+		const ranges = clips.filter((clip) => clip.parts.includes(part.id)).map((clip) => ({ start: Math.max(part.start, clip.offset), end: Math.min(part.end, getSourceEnd(clip)) })).filter(({ start, end }) => end - start >= TOUCHING);
+		return ranges.length > 0 ? { start: Math.min(...ranges.map(({ start }) => start)), end: Math.max(...ranges.map(({ end }) => end)) } : null;
+	};
+	const lists = [[], []];
+	let side = 0; // Anything which can't be heard stays with what's before it
+	for (const word of sentence.words) {
+		const pieces = [[], []];
+		for (const part of word.parts) {
+			const heard = sides.map((clips) => getHeard(part, clips));
+			if (heard[0] && heard[1]) {
+				const half = (part.end - part.start) / 2;
+				heard.forEach((range, i) => {
+					const length = range.end - range.start;
+					const isMost = i === 0 ? length > half - SAME_TIME : length > half + SAME_TIME;
+					pieces[i].push({ ...part, ...range, ...(isMost ? {} : { type: "sound", key: "", said: "", isLocked: false }) });
+				});
+				side = 1;
+			} else {
+				if (heard[0] || heard[1]) side = heard[0] ? 0 : 1;
+				pieces[side].push(part);
+			}
+		}
+		const real = pieces.map((parts) => parts.filter(({ type }) => type !== "sound"));
+		if (word.parts.length === 0) {
+			lists[side].push(word);
+		} else if (pieces.some((parts) => parts.length === 0) || !isSpoken(word) || real.every((parts) => parts.length === word.parts.length)) {
+			pieces.forEach((parts, i) => parts.length > 0 && lists[i].push({ ...word, settings: { ...word.settings }, parts: parts }));
+		} else {
+			// Whichever side has the most of it is still the word, and the other only has phonemes or sounds
+			const [left, right] = real.map((parts) => parts.reduce((total, { start, end }) => total + end - start, 0));
+			const cut = Math.abs(word.cut || state.nextId++);
+			pieces.forEach((parts, i) => {
+				const isWord = i === (right > left ? 1 : 0);
+				for (const part of parts) {
+					if (!isWord || part.type === "sound") lists[i].push(createPiece(part, word.settings, cut));
+					else if (part === real[i][0]) lists[i].push({ ...word, settings: { ...word.settings }, parts: real[i], cut: cut });
+				}
+			});
+		}
+	}
+	const text = getText(sentence.words);
+	const other = { ...structuredClone({ ...sentence, words: [] }), id: state.nextId++ };
+	state.sentences.push(other);
+	[sentence, other].forEach((own, i) => {
+		own.words = lists[i];
+		const ids = new Set(own.words.flatMap(({ parts }) => parts).map((part) => part.id));
+		for (const clip of sides[i]) {
+			clip.sentence = own.id;
+			clip.parts = clip.parts.filter((id) => ids.has(id));
+			if (clip.parts.length > 0) continue;
+			// It was trimmed away from everything it used to say
+			const sound = createSound(clip.group, clip.offset, getSourceEnd(clip));
+			Object.assign(sound.parts[0], { id: own.nextPart++, joins: false, isLocked: false });
+			own.words.push(sound);
+			clip.parts = [sound.parts[0].id];
+		}
+		if (getText(own.words) !== text) own.text = getText(own.words);
+	});
+	const [first] = other.words.flatMap(({ parts }) => parts);
+	if (first) first.joins = false;
+}
+
+// Like splitClips, but for when the user asks for it. Sentences are split too, while other edits only split clips to change part of one
+export function splitAt(state, ids, time) {
+	const halves = splitClips(state, ids, time);
+	for (const half of halves) if (half.sentence) splitSentence(state, half.sentence, half.start);
+	return halves;
+}
+
+// What a sentence has which is different from another, so its words can keep it when they move there
+function getOwnSettings(from, to) {
+	const usual = getSettings(to);
+	return Object.fromEntries(Object.entries(getSettings(from)).filter(([name, value]) => value !== usual[name]));
+}
+
+// Puts the two sides of a cut back together, if it was inside a sound or word
+function joinCut(before, after, replacePart) {
+	const [last, first] = [before.at(-1), after[0]];
+	const isSameCut = (a, b) => Boolean(a && b && a.cut && b.cut && Math.abs(a.cut) === Math.abs(b.cut));
+	const areSounds = last && first && !isSpoken(last) && !isSpoken(first) && last.cut === first.cut;
+	if ((areSounds || isSameCut(last, first)) && !(isSpoken(last) && isSpoken(first))) {
+		const [left, right] = [last.parts.at(-1), first.parts[0]];
+		if (left && right && isTouching(left, right)) {
+			if (isSpoken(last) || areSounds) {
+				left.end = right.end;
+				replacePart(right.id, left.id);
+				after.shift();
+			} else {
+				right.start = left.start;
+				replacePart(left.id, right.id);
+				before.pop();
+			}
+		}
+	}
+	const cut = before.at(-1);
+	if (!isSameCut(cut, after[0])) return;
+	const isPiece = (word) => isSpoken(word) && isSameCut(word, cut);
+	const from = before.findLastIndex((word) => !isPiece(word)) + 1;
+	const to = after.findIndex((word) => !isPiece(word));
+	const pieces = [...before.slice(from), ...after.slice(0, to < 0 ? after.length : to)];
+	const words = pieces.filter((word) => word.cut > 0);
+	if (words.length !== 1) return;
+	before.splice(from, before.length, { ...words[0], parts: pieces.flatMap(({ parts }) => parts) });
+	after.splice(0, to < 0 ? after.length : to);
+}
+
+// Makes the sentences of two clips into one, for when they're joined. Everything chosen for both is kept
+export function combineSentences(state, first, second) {
+	if (!first.sentence || !second.sentence || first.sentence === second.sentence) return;
+	// Reversed clips say the end of it first
+	const clips = first.reversed && second.reversed ? [second, first] : [first, second];
+	const [sentence, other] = clips.map((clip) => findById(state.sentences, clip.sentence));
+	if (!sentence || !other) return;
+	const shift = sentence.nextPart;
+	const settings = getOwnSettings(other, sentence);
+	for (const word of other.words) {
+		word.settings = { ...settings, ...word.settings };
+		for (const part of word.parts) part.id += shift;
+	}
+	for (const clip of getSentenceClips(state, other.id)) {
+		clip.sentence = sentence.id;
+		clip.parts = clip.parts.map((id) => id + shift);
+	}
+	sentence.nextPart += other.nextPart;
+	sentence.sources = joinSources(sentence.sources, other.sources);
+	const isUnchanged = [sentence, other].map(({ words }) => words.length).join();
+	joinCut(sentence.words, other.words, (from, to) => {
+		for (const clip of getSentenceClips(state, sentence.id)) clip.parts = [...new Set(clip.parts.map((id) => id === from ? to : id))];
+	});
+	const isSame = isUnchanged === [sentence, other].map(({ words }) => words.length).join();
+	sentence.text = isSame ? [sentence.text, other.text].filter(Boolean).join(" ") : getText([...sentence.words, ...other.words]);
+	sentence.words.push(...other.words);
+	state.sentences = state.sentences.filter((found) => found !== other);
 }
 
 /* Edits. Those which choose recordings return whether there's anything left to hear. If not, they should be cancelled */
@@ -761,13 +926,16 @@ function describeSelection(state, sentence, selection, voices) {
 	return { words: words, before: before };
 }
 
-// Other ways to say whatever is selected, together. Each is { selection, chosen, cost, runs, isCurrent }, with the best first. Nothing else
+// Other ways to say whatever is selected, together. Each is { selection, chosen, cost, runs, fades, isCurrent }, with the best first. Nothing else
 // in the sentence changes, but what's beside the selection still counts. This is a generator, like findAlternatives
 export function* getAlternatives(state, sentence, selection, voices, limit, isLate) {
 	const { words, before } = describeSelection(state, sentence, selection, voices);
 	const current = describeRuns(getRuns(before));
 	const options = yield* findAlternatives(voices.corpus, words, limit, isLate);
-	return options.map((option) => ({ ...option, chosen: spread(sentence.words, option.chosen), selection: selection, isCurrent: describeRuns(option.runs) === current }));
+	return options.map((option) => {
+		const chosen = spread(sentence.words, option.chosen);
+		return { ...option, chosen: chosen, fades: getRunFades(option.runs, chosen, sentence), selection: selection, isCurrent: describeRuns(option.runs) === current };
+	});
 }
 
 // Uses an alternative, and keeps it from then on
@@ -828,7 +996,8 @@ export function getTextAlternatives(text, voices, limit) {
 	const typed = readWords(text, voices);
 	const words = typed.map((word) => ({ key: word.key, pronunciations: getPronunciations(word, voices), settings: DEFAULTS, pause: word.pause, held: null }));
 	const unknown = words.filter(({ key, pronunciations }) => pronunciations.length === 0 && voices.corpus.find("word", key).length === 0).map(({ key }) => key);
-	return { options: words.length > 0 ? finish(findAlternatives(voices.corpus, words, limit)) : [], unknown: [...new Set(unknown)], guessed: words.filter((word, i) => isGuessed(typed[i], voices)) };
+	const options = words.length > 0 ? finish(findAlternatives(voices.corpus, words, limit)) : [];
+	return { options: options.map((option) => ({ ...option, fades: getRunFades(option.runs, option.chosen) })), unknown: [...new Set(unknown)], guessed: words.filter((word, i) => isGuessed(typed[i], voices)) };
 }
 
 // Makes each clip a sentence of its own

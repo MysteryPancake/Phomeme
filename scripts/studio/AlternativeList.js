@@ -5,9 +5,9 @@ import { ClipStrip } from "./ClipStrip.js";
 
 export const LISTEN_DELAY = 80; // Milliseconds over one before it plays, so moving past others is silent
 
-// The same for anything which sounds the same
-export function getSoundKey(runs) {
-	return JSON.stringify(runs.map((run) => [run[0].recording.id, run[0].start, run[run.length - 1].end]));
+// The same for anything which sounds the same. It's for an option, or anything else with { runs, fades }
+export function getSoundKey({ runs, fades = [] }) {
+	return JSON.stringify([runs.map((run) => [run[0].recording.id, run[0].start, run[run.length - 1].end]), fades]);
 }
 
 export class AlternativeList {
@@ -86,7 +86,7 @@ export class AlternativeList {
 			item.title = `${[before, text, after].filter(Boolean).join(" ")} (${names.join(", ")}), ${length}`;
 			const canvas = document.createElement("canvas");
 			item.append(canvas);
-			return { item, strip: new ClipStrip(this.mixing.view, this.mixing.snippets, canvas, option.runs), key: getSoundKey(option.runs), isVisible: false };
+			return { item, strip: new ClipStrip(this.mixing.view, canvas, this.mixing.previews.create(option)), key: getSoundKey(option), isVisible: false };
 		});
 		this.element.hidden = options.length === 0;
 		this.element.replaceChildren(...this.rows.map(({ item }) => item));
@@ -126,7 +126,7 @@ export class AlternativeList {
 
 	drawRow(row) {
 		row.strip.draw(this.getColor(), this.rows.indexOf(row) === this.marked);
-		row.item.classList.toggle("busy", row.strip.pieces.some(({ file, snippet }) => !snippet && !this.broken.has(file)));
+		row.item.classList.toggle("busy", row.strip.preview.pieces.some(({ file, snippet }) => !snippet && !this.broken.has(file)));
 	}
 
 	draw() {
@@ -159,7 +159,7 @@ export class AlternativeList {
 	}
 
 	async loadFile(file) {
-		const { snippets } = this.mixing;
+		const { snippets } = this.mixing.previews;
 		const whole = await snippets.decode(file);
 		if (!whole) {
 			this.broken.add(file);
@@ -168,15 +168,14 @@ export class AlternativeList {
 		}
 		const wanted = this.rows.map((row) => ({ row, pieces: this.getMissing(row).filter((piece) => piece.file === file) })).filter(({ pieces }) => pieces.length > 0);
 		for (const { row, pieces } of wanted) {
-			for (const piece of pieces) piece.snippet = snippets.cut(file, whole, piece.start, piece.end);
+			for (const piece of pieces) piece.snippet = snippets.cut(file, whole, piece.from, piece.to);
 			this.drawRow(row);
 		}
 		// Finding peaks is slower, so the waveforms don't wait for it
 		for (const { row, pieces } of wanted) {
-			if (!row.strip.showsMarks) continue;
-			for (const { snippet } of pieces) {
-				if (!snippets.hasMarks(file, snippet)) await snippets.findMarks(file, whole, snippet);
-			}
+			const unknown = pieces.filter((piece) => row.strip.needsMarks(piece));
+			if (unknown.length === 0) continue;
+			for (const { snippet } of unknown) await snippets.findMarks(file, whole, snippet);
 			if (this.rows.includes(row)) this.drawRow(row);
 		}
 	}

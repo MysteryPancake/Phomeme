@@ -27,7 +27,7 @@ const SCALE_GAP = 24; // The least room between lines on the spectrogram
 const LABEL_ROOM = 16; // The height of their labels, above each line
 const UNKNOWN_MATCH = 0.4; // How alike two clips are, before it's known. This sets the shape of their fade, see getGains
 const LONGEST_DRAGGED = 2; // Seconds of fade to line up the peaks of while it's being dragged
-export const FADE_POINTS = 32; // How many lines each curve is made of
+const FADE_POINTS = 32; // How many lines each curve is made of
 const LONGEST_PERIOD = 1.7; // How many periods apart two peaks can be before the pitch line breaks
 const FONT = "11px \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif";
 
@@ -547,6 +547,30 @@ export class ClipDrawing {
 		const made = this.getFade(fade);
 		if (made) this.matches.set(key, made.match);
 		return this.matches.get(key) ?? UNKNOWN_MATCH;
+	}
+
+	// Each clip has a curve from silent at the bottom to its full volume at the top. What's above it is darker. Two make an X, which isn't darker so they look like one clip
+	drawFade(context, fade, top, height) {
+		const [start, end] = [this.toX(fade.start), this.toX(fade.end)];
+		const [middle, match] = [this.getMiddle(fade), this.getMatch(fade)];
+		const points = Array.from({ length: FADE_POINTS + 1 }, (_, i) => ({ x: start + (end - start) * i / FADE_POINTS, gains: getGains(i / FADE_POINTS, middle, match).map((gain, side) => [fade.first, fade.second][side] ? gain : 0) }));
+		const toY = (gain) => top + height * (1 - gain);
+		if (!fade.first || !fade.second) {
+			context.fillStyle = "rgba(0, 0, 0, 0.3)";
+			context.beginPath();
+			context.moveTo(start, top);
+			for (const { x, gains } of points) context.lineTo(x, toY(Math.max(...gains)));
+			context.lineTo(end, top);
+			context.fill();
+		}
+		context.strokeStyle = "rgba(255, 255, 255, 0.85)";
+		context.lineWidth = 1.5;
+		context.beginPath();
+		[fade.first, fade.second].forEach((clip, side) => {
+			if (clip) points.forEach(({ x, gains }, i) => context[i === 0 ? "moveTo" : "lineTo"](x, toY(gains[side])));
+		});
+		context.stroke();
+		context.lineWidth = 1;
 	}
 
 	drawPiece(context, piece, color, top, height) {

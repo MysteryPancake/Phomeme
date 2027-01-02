@@ -6,9 +6,9 @@ import { addSplitDragging } from "./Controls.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { NoteEditing } from "./NoteEditing.js";
 import { touches } from "./ClipJoins.js";
-import { canJoin, isJoined } from "./Neighbours.js";
+import { canJoin, getBoundaryStep, isJoined } from "./Neighbours.js";
 import { PADDING } from "../psola/VoiceRegions.js";
-import { attachSounds, noteSpan, createMove, createShift, findChange, findNotes, findUnpitched, getMedian, getRatio, toNumber } from "./Notes.js";
+import { attachSounds, noteSpan, createMove, createShift, findChange, findNotes, findUnpitched, getMedian, getPitchBetween, getRatio, toNumber } from "./Notes.js";
 import { getElement } from "./Page.js";
 import { PianoKeys } from "./PianoKeys.js";
 import { Spinners } from "./Spinners.js";
@@ -429,7 +429,28 @@ export class PianoRoll {
 		this.held.set(clip, notes);
 	}
 
-	// Gives notes the pitch they have in a clip. They also get their index out of all those in the recording, and how they were changed
+	// The recorded pitch of the part of a note which a clip plays, so its box stays close to the line. It's the whole note's if none of it is cut off or it can't be heard.
+	// While something is being dragged it's from before that, or the box would go up and down along the line
+	getInsidePitch(clip, note) {
+		if (!this.isHeard(clip, note)) return note.pitch;
+		const { before } = this.view.project;
+		const shown = before ? this.findBefore(before, clip, note) : clip;
+		if (!shown) return note.pitch;
+		const { offset, noteEdges } = shown;
+		const [start, end] = [Math.max(note.start, offset), Math.min(note.end, getSourceEnd(shown))];
+		if (start === note.start && end === note.end) return note.pitch;
+		const { times, pitches } = this.studio.library.pitchLines.getLine(this.getFile(clip)).pieces[note.piece];
+		return getPitchBetween(times, pitches, noteEdges && noteEdges.slides, start, end);
+	}
+
+	// The clip which played a note before the drag. Dragging can split or copy clips, which then have new IDs. Undefined if the drag revealed it
+	findBefore(before, clip, note) {
+		const couldBe = before.clips.filter((other) => other.group === clip.group && this.isHeard(other, note));
+		const overlap = (other) => Math.min(getSourceEnd(other), getSourceEnd(clip)) - Math.max(other.offset, clip.offset);
+		return couldBe.find(({ id }) => id === clip.id) || couldBe.sort((a, b) => overlap(b) - overlap(a))[0];
+	}
+
+	// Gives notes the pitch they have in a clip, and the center it was worked out from, which is in the recording. They also get their index out of all those in the recording, and how they were changed
 	addShifts(clip, list) {
 		if (!this.view.project.isChanging) this.held = null;
 		const held = this.held && this.held.get(clip) || [];
@@ -439,10 +460,11 @@ export class PianoRoll {
 			const source = owner || clip;
 			const change = findChange(source.notes, note.middle ?? (note.start + note.end) / 2) || { shift: 1 };
 			const { drift = 1 } = change;
-			const shift = getRatio(change, note.pitch); // It's different from what's stored if it was part of a longer note when its drift changed
+			const center = this.getInsidePitch(source, note);
+			const shift = getRatio(change, center); // It's different from what's stored if it was part of a longer note when its drift changed
 			const middle = note.middle ?? (note.start + note.end) / 2;
 			const still = held.find(({ start, end }) => middle >= start && middle <= end);
-			return { ...note, soundOnly, owner, index: index, shift: shift, drift: drift, pitch: still ? still.pitch : note.pitch * (source.pitch ?? 1) * shift };
+			return { ...note, soundOnly, owner, index: index, shift: shift, drift: drift, center: center, pitch: still ? still.pitch : center * (source.pitch ?? 1) * shift };
 		});
 	}
 
@@ -698,7 +720,7 @@ export class PianoRoll {
 	}
 
 	// Where clips touch at a note, whether joined or separate. Takes what getShown gives for a track, and returns a list of
-	// { x, time, ids, notes }, with the IDs of both clips and the notes which reach the cut, as { clip, note }
+	// { x, time, ids, notes, joined, canJoin, step }, with the IDs of both clips and the notes which reach the cut, as { clip, note }
 	findClipCuts(items) {
 		const cuts = [];
 		for (const second of items) {
@@ -707,7 +729,7 @@ export class PianoRoll {
 			if (!first) continue;
 			const x = this.view.toX(second.clip.start);
 			const notes = [first, second].flatMap(({ clip, notes }) => notes.filter(({ from, to }) => from <= x + CUT_REACH && to >= x - CUT_REACH).map((note) => ({ clip: clip, note: note })));
-			if (notes.length > 0) cuts.push({ joined: isJoined(first.clip, second.clip), canJoin: canJoin(first.clip, second.clip), x: x, time: second.clip.start, ids: [first.clip.id, second.clip.id], notes: notes });
+			if (notes.length > 0) cuts.push({ step: getBoundaryStep(first.clip, second.clip), joined: isJoined(first.clip, second.clip), canJoin: canJoin(first.clip, second.clip), x: x, time: second.clip.start, ids: [first.clip.id, second.clip.id], notes: notes });
 		}
 		return cuts;
 	}

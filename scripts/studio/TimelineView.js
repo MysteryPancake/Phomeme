@@ -1,9 +1,9 @@
 // Draws the ruler and tracks, with their clips from ClipDrawing.js, and converts between the screen and the project.
 // There's one canvas the size of what's visible, and only the clips in view are drawn, so long projects stay fast
 
-import { BRACKET_WIDTH, ClipDrawing, drawBracket, FADE_POINTS, getSeam, LONGEST_ARM, NAME_HEIGHT, setSize, SMALLEST_LABEL, TIER_HEIGHT } from "./ClipDrawing.js";
+import { BRACKET_WIDTH, ClipDrawing, drawBracket, getSeam, LONGEST_ARM, NAME_HEIGHT, setSize, SMALLEST_LABEL, TIER_HEIGHT } from "./ClipDrawing.js";
 import { clipEnd, findById, fromRecordingTime, getEnd, getHeight, getSourceEnd, rowToY, toRecordingTime, TRACK_COLORS, yToRow } from "./Clips.js";
-import { findEdges, findFades, getGains, getReach } from "./Crossfades.js";
+import { findEdges, findFades, getReach } from "./Crossfades.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { findSnapSize, formatBeats, getBand, getBar, getTicks } from "./Grid.js";
 import { findEdge } from "./Labels.js";
@@ -18,6 +18,7 @@ const LANE_GAP = 1; // Between tracks
 const SMALLEST_BOX = 70; // Pixels, for typing in a label
 const BOUNDARY_REACH = 5;
 const TRIM_COLOR = "rgba(255, 255, 255, 0.6)"; // The brackets on an edge
+const FAINT_COLOR = "rgba(255, 255, 255, 0.3)"; // Those which could be used, but aren't under the mouse
 const RIPPLE_COLOR = "rgba(255, 154, 60, 0.65)";
 const TRIM_GAP = 3; // Pixels around them
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
@@ -92,6 +93,7 @@ export class TimelineView extends ClipDrawing {
 		this.onRetime = () => {}; // Gets how much longer each beat became
 		this.preview = []; // Where dragged files would land: { row, start, duration }
 		this.snapLine = null;
+		this.dragLabel = null; // Text beside the mouse during a drag: { text, x, y }
 		this.getFadeClips = () => []; // Whose fades can be changed from where the mouse is, from findFadeClips
 		this.getFadeHandle = () => null; // Which part of a fade is being dragged or pointed at, from findFadeHandle
 		this.overview = new Overview(document.getElementById("overview"), 0, (start, length, keepEnd) => {
@@ -122,6 +124,7 @@ export class TimelineView extends ClipDrawing {
 		this.glide = null;
 		this.preview = [];
 		this.snapLine = null;
+		this.dragLabel = null;
 	}
 
 	// Clips stay on their beats when the tempo changes, so everything here does too. Then the grid and clips stay still on
@@ -560,7 +563,19 @@ export class TimelineView extends ClipDrawing {
 			context.fillStyle = "#f4f6f8";
 			context.fillRect(Math.round(this.toX(this.snapLine)), 0, 1, height);
 		}
+		if (this.dragLabel) this.drawDragLabel(context, height);
 		this.drawPlayhead();
+	}
+
+	drawDragLabel(context, height) {
+		const { text, x, y } = this.dragLabel;
+		const width = Math.ceil(context.measureText(text).width) + 10;
+		const left = Math.max(0, Math.min(this.width - width, Math.round(x) + 12));
+		const top = Math.max(0, Math.min(height - 18, Math.round(y) - 26));
+		context.fillStyle = "rgba(0, 0, 0, 0.8)";
+		context.fillRect(left, top, width, 18);
+		context.fillStyle = "#ffffff";
+		context.fillText(text, left + 5, top + 9);
 	}
 
 	// How far down the spinner in the corner is. It's on the spectrogram if there is one, or above the phonemes
@@ -645,7 +660,7 @@ export class TimelineView extends ClipDrawing {
 	drawTrimEdge(context, lanes) {
 		const moving = this.getTrimEdge();
 		if (!moving) return;
-		for (const { clip, isStart } of moving.edges) {
+		for (const { clip, isStart, isFaint } of moving.edges) {
 			// Floats inside the clip below its name, or it would run into the name when that's white
 			const lane = lanes.get(clip.track);
 			const width = clip.duration / this.zoom;
@@ -654,7 +669,7 @@ export class TimelineView extends ClipDrawing {
 			const height = lane.height - this.nameHeight - TRIM_GAP * 2;
 			const arm = Math.max(BRACKET_WIDTH, Math.min(LONGEST_ARM, Math.floor(width / 2)));
 			const x = Math.round(this.toX(isStart ? clip.start + gap * this.zoom : clipEnd(clip) - gap * this.zoom));
-			context.fillStyle = moving.isRipple ? RIPPLE_COLOR : TRIM_COLOR;
+			context.fillStyle = moving.isRipple ? RIPPLE_COLOR : isFaint ? FAINT_COLOR : TRIM_COLOR;
 			drawBracket(context, x, top, height, arm, isStart);
 		}
 	}
@@ -740,26 +755,24 @@ export class TimelineView extends ClipDrawing {
 		}
 	}
 
-	// Where a clip's fades are drawn, which is around its waveform, as { top, height, cornerTop }. The triangles are above any words, right below the title
+	// Where a clip's fades are drawn, as { top, height }. It's everything below the title, over any words, so the curves line up with the triangles
 	getFadeArea(clip) {
 		const { tracks } = this.project.state;
 		const row = tracks.findIndex((track) => track.id === clip.track);
-		const margin = this.getFiles(clip).transcript && this.getShownTiers(clip, row).length > 0 ? TIER_HEIGHT : 0;
-		const cornerTop = rowToY(tracks, row) - this.scroller.scrollTop + this.nameHeight;
-		return { top: cornerTop + margin, height: getHeight(tracks[row]) - LANE_GAP - this.nameHeight - margin * 2, cornerTop };
+		return { top: rowToY(tracks, row) - this.scroller.scrollTop + this.nameHeight, height: getHeight(tracks[row]) - LANE_GAP - this.nameHeight };
 	}
 
 	// What can be dragged on a clip's fades, as { clip, isStart, part, time, x, y, top, height }. The part is "corner" for the triangles or "middle" for the dot.
 	// Even clips which don't fade have corners, but only once there's enough room for them. A fade between two clips only has one dot, on the second
 	getFadeHandles(clip) {
 		if (this.isSingle || clip.id === null || clip.duration / this.zoom < SMALLEST_FADING || !this.getFiles(clip).audio || this.isClipMissing("audio", clip)) return [];
-		const { top, height, cornerTop } = this.getFadeArea(clip);
+		const { top, height } = this.getFadeArea(clip);
 		if (height < CORNER_SIZE * 2) return [];
 		const handles = [];
 		for (const isStart of [true, false]) {
 			const fade = (this.edges.get(clip.id) || {})[isStart ? "before" : "after"];
 			const time = isStart ? (fade ? fade.end : clip.start) : fade ? fade.start : clipEnd(clip);
-			handles.push({ clip, isStart, part: "corner", time, x: this.toX(time), y: cornerTop, top, height });
+			handles.push({ clip, isStart, part: "corner", time, x: this.toX(time), y: top, top, height });
 			if (!fade || (!isStart && fade.second) || (fade.end - fade.start) / this.zoom < SMALLEST_DOTTED) continue;
 			const middle = (fade.start + fade.end) / 2;
 			handles.push({ clip, isStart, part: "middle", time: middle, x: this.toX(middle), y: top + height * (1 - this.getMiddle(fade)), top, height });
@@ -791,7 +804,7 @@ export class TimelineView extends ClipDrawing {
 		return closest && closest.distance <= CORNER_REACH ? closest.handle : null;
 	}
 
-	// Each clip has a curve from silent at the bottom to its full volume at the top. What's above it is darker. Two make an X, which isn't darker so they look like one clip
+	// The curves of every fade in view, and what can be dragged on them
 	drawFades(context) {
 		const clips = this.project.state.clips.filter((clip) => {
 			const { start, end } = getReach(clip, this.edges);
@@ -804,25 +817,7 @@ export class TimelineView extends ClipDrawing {
 			const clip = fade.second || fade.first;
 			const { top, height } = this.getFadeArea(clip);
 			if (end - start < SMALLEST_FADE || top > this.scroller.clientHeight || top + height < 0) continue;
-			const [middle, match] = [this.getMiddle(fade), this.getMatch(fade)];
-			const points = Array.from({ length: FADE_POINTS + 1 }, (_, i) => ({ x: start + (end - start) * i / FADE_POINTS, gains: getGains(i / FADE_POINTS, middle, match).map((gain, side) => [fade.first, fade.second][side] ? gain : 0) }));
-			const toY = (gain) => top + height * (1 - gain);
-			if (!fade.first || !fade.second) {
-				context.fillStyle = "rgba(0, 0, 0, 0.3)";
-				context.beginPath();
-				context.moveTo(start, top);
-				for (const { x, gains } of points) context.lineTo(x, toY(Math.max(...gains)));
-				context.lineTo(end, top);
-				context.fill();
-			}
-			context.strokeStyle = "rgba(255, 255, 255, 0.85)";
-			context.lineWidth = 1.5;
-			context.beginPath();
-			[fade.first, fade.second].forEach((clip, side) => {
-				if (clip) points.forEach(({ x, gains }, i) => context[i === 0 ? "moveTo" : "lineTo"](x, toY(gains[side])));
-			});
-			context.stroke();
-			context.lineWidth = 1;
+			this.drawFade(context, fade, top, height);
 		}
 		// The author asked for these to be hidden unless the mouse is over the clip, like in FL Studio. Either clip shows the dot between them
 		const hovered = new Set(this.getFadeClips().map((clip) => clip.id));

@@ -1,7 +1,7 @@
 // Every file the sessions can use, and how they belong together. It's kept apart from the sessions' states as audio never
 // changes and is too big to copy. Sessions refer to files by their IDs.
 //
-// A group combines up to one audio file, transcript and video in a recording.
+// A group combines up to one audio file, transcript, video and image in a recording.
 // Imports, presets, sessions and manual grouping all use the same library groups.
 
 import { removeExtension } from "./Clips.js";
@@ -29,7 +29,7 @@ function createPeaks(buffer) {
 
 function getOwnDetails(kind) {
 	if (kind === "audio") return { blob: null, buffer: null, channels: null, peaks: new GrowingPeaks(), isUnsaved: false, detection: [], savedDetection: null };
-	return kind === "video" ? { blob: null } : { tiers: [], importedTiers: [], savedTiers: null };
+	return ["video", "image"].includes(kind) ? { blob: null } : { tiers: [], importedTiers: [], savedTiers: null };
 }
 
 const hashes = new WeakMap(); // By tiers, as those are never changed in place
@@ -72,7 +72,7 @@ export class Library {
 		// The status is "waiting" or "downloading", then "ready" or "failed", or it's "missing" if a session needs a file which isn't here
 		// The problem is why it failed, or null
 		// Files stay here after they're deleted if undo might still need them, but they aren't listed
-		// The folder is the ID of the preset it's from, or null. Files from presets can also have a title to show instead of the name,
+		// The folder is the ID of the one it's in, or null. Files from presets can also have a title to show instead of the name,
 		// which is kept in originalTitle if the user renames it. Recordings and folders have an originalName once they're renamed
 		//
 		// Audio also has { blob, buffer, channels, peaks, isUnsaved }. The blob is the original file. The buffer is null until it's first
@@ -83,12 +83,16 @@ export class Library {
 		//
 		// Videos also have { blob }, which is null if it's from a preset. Those are played from their link instead of being downloaded
 		//
+		// Images also have { blob }. Their duration is only how long a new clip is, see Image.js
+		//
 		// Transcripts also have { tiers, importedTiers, savedTiers }, see Transcripts.js. Replace the whole list to change it.
 		// The imported ones are from before the user changed any timing or text, and the saved ones are from when a session was last saved
 		this.files = new Map();
 		this.groups = []; // { id, name, files, isOpen }, where the files are { kind: ID } and it's open if the Files panel shows them
 		this.groupsByFile = new Map(); // Which group each file ID is in, as there can be thousands. Only addGroup and removeGroups change these
-		this.folders = []; // { id, name, author, description, url, order, isOpen }, for presets
+		// { id, name, order, isOpen, isListed }. Those from presets have { url, author, description } instead of being listed, as they're hidden
+		// while they're empty. The user's own are shown until they're deleted
+		this.folders = [];
 		this.lastId = 0;
 	}
 
@@ -124,14 +128,18 @@ export class Library {
 		return this.add("video", path, { blob: blob, duration: duration });
 	}
 
-	// One from a session, which has everything except the audio and videos. The length is 0 if it was never known
+	addImage(path, blob, duration) {
+		return this.add("image", path, { blob: blob, duration: duration });
+	}
+
+	// One from a session, which has everything except the audio, videos and images. The length is 0 if it was never known
 	addSaved({ kind, path, name = getFileName(path), duration, tiers, importedTiers, detection = [] }) {
 		if (kind !== "transcript") return this.add(kind, path, { name: name, duration: duration || null, status: "missing", ...(kind === "audio" ? { detection: detection, savedDetection: detection } : {}) });
 		return this.add(kind, path, { name: name, duration: duration, status: tiers.length > 0 ? "ready" : "missing", tiers: tiers, importedTiers: importedTiers });
 	}
 
-	// Gives a file its audio, or its video if that's what it is. It might not be the same length, if the user chose a different
-	// file. The contents are decoded audio, or what readVideo returns
+	// Gives a file its audio, or its video or image if that's what it is. It might not be the same length, if the user chose a different
+	// file. The contents are decoded audio, or what readVideo or readImage returns
 	fill(file, path, blob, contents) {
 		const sound = file.kind === "audio" ? { buffer: contents, channels: contents.numberOfChannels, peaks: createPeaks(contents) } : {};
 		return Object.assign(file, { path: path, duration: contents.duration, blob: blob, ...sound, status: "ready", problem: null });

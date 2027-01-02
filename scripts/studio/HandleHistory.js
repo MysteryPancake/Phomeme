@@ -1,5 +1,5 @@
 // Recent file or folder handles. Each list has its own IndexedDB database.
-const LIMIT = 10;
+const USUAL_LIMIT = 10;
 
 function finish(request) {
 	return new Promise(function(resolve, reject) {
@@ -9,7 +9,8 @@ function finish(request) {
 }
 
 export class HandleHistory {
-	constructor(name, store) {
+	constructor(name, store, limit = USUAL_LIMIT) {
+		this.limit = limit;
 		this.name = name;
 		this.store = store;
 		this.handles = [];
@@ -42,14 +43,26 @@ export class HandleHistory {
 		return this.pending;
 	}
 
-	add(handle) {
+	add(...added) {
 		return this.change(async (handles) => {
-			const others = [];
-			for (const other of handles) {
-				if (!(await other.isSameEntry(handle))) others.push(other);
+			const kept = [];
+			for (const handle of [...added, ...handles]) {
+				const named = kept.filter(({ name }) => name === handle.name); // Asking the browser about every one would be slow
+				const same = await Promise.all(named.map((other) => other.isSameEntry(handle)));
+				if (!same.includes(true)) kept.push(handle);
 			}
-			return [handle, ...others].slice(0, LIMIT);
+			return kept.slice(0, this.limit);
 		});
+	}
+
+	// If it can be read without asking the user
+	async isAllowed(handle) {
+		return await handle.queryPermission({ mode: "read" }) === "granted";
+	}
+
+	// Asks if it has to. The browser only lets it soon after a click
+	async request(handle) {
+		return await handle.requestPermission({ mode: "read" }).catch(() => "prompt") === "granted";
 	}
 
 	remove(handle) {

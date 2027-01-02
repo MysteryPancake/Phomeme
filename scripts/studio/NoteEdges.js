@@ -5,14 +5,17 @@ import { clipEnd, findById, fromRecordingTime, getSourceEnd, toRecordingTime, WI
 import { carriesOn, isJoined, joinedNeighbour, slideEdge } from "./Neighbours.js";
 import { findChange, getRatio, noteSpan, SHORTEST_NOTE, toNumber } from "./Notes.js";
 import { slideChanges, slideNotes } from "./NoteSlides.js";
+import { findSection, stretchSection, trimSection } from "./Sections.js";
 import { moveNoteAlone, planStretch, stretchNote } from "./NoteTiming.js";
 
 const EDGE_REACH = 6; // Pixels inside a note
 const MOST_REACH = 1 / 4; // Of a note for that, so there's always room to drag it up and down
 const SAME_TIME = 1e-6;
+const SAME_EDGE = 0.0015; // Seconds. Notes on different tracks are only split exactly at peaks, so they can be off by that
 const HIDDEN = 0.05; // Seconds past the end of a clip where the pitch changes after sliding it, so none of that is heard in the tiny fade there
 const SEARCHED = 5; // Seconds on each side of an edge to find the pitch of before it's slid
 const TOOLS = ["select", "ripple", "slip"]; // The others are for pitch
+const SHORTEST_BESIDE = 0.2; // Seconds of silence or noise beside several notes which make up for stretching them, or else the next note does too
 const SHARED_COLOR = "rgba(255, 255, 255, 0.75)";
 const RIPPLE_COLOR = "rgba(255, 154, 60, 0.85)"; // The same as on the tracks
 
@@ -28,8 +31,8 @@ export class NoteEdges {
 		this.moved = null; // Where the edge being dragged is now
 	}
 
-	// Which edge of a note is at a point, as { clip, note, isStart, held, time, slide }, or null. The start is whichever is on the left. "held" is when the note is in the
-	// project, without what was trimmed off. "slide" is what the slip tool would do
+	// Which edge of a note is at a point, as { clip, note, isStart, held, time, slide, group }, or null. The start is whichever is on the left. "held" is when the note is in the
+	// project, without what was trimmed off. "slide" is what the slip tool would do, and "group" is from findGroup
 	find({ x, y }) {
 		const { view } = this.roll;
 		const tool = this.studio.input.chosenTool;
@@ -71,6 +74,8 @@ export class NoteEdges {
 					edge.held = { start: family[0].start, end: family.at(-1).end };
 				}
 			}
+			edge.group = edge.internal ? null : this.findGroup(edge);
+			if (edge.group) edge.held = { start: edge.group.range.start, end: edge.group.range.end };
 			return edge;
 		}
 		if (internal) {
@@ -81,6 +86,22 @@ export class NoteEdges {
 			edge.slide = { sound: true, at: part.at, low: note.sections[index - 1].start, high: part.end };
 		} else edge.slide = this.findSlide(edge, isAtEnd, joinedNeighbour(view.project.state, clip, isStart));
 		return edge.slide && edge;
+	}
+
+	// If an edge is the start or end of everything selected, and that's several notes, they change together like the selected time on the tracks. This is the time they cover
+	// for Sections.js, and those which reach the edge, as { range, notes }. Null if it's only for the one note
+	findGroup({ clip, note, isStart, time }) {
+		if (!this.editing.isSelected(clip, note)) return null;
+		const { selected } = this.editing;
+		if (selected.length < 2) return null;
+		const spans = selected.map(({ clip, note }) => {
+			const family = this.family(clip, note);
+			return { note: note, track: clip.track, start: family[0].start, end: family.at(-1).end };
+		});
+		const range = { start: Math.min(...spans.map(({ start }) => start)), end: Math.max(...spans.map(({ end }) => end)), tracks: [...new Set(spans.map(({ track }) => track))] };
+		const name = isStart ? "start" : "end";
+		if (Math.abs(range[name] - time) > SAME_EDGE) return null;
+		return { range: range, notes: spans.filter((span) => Math.abs(span[name] - range[name]) <= SAME_EDGE).map(({ note }) => note) };
 	}
 
 	// Either { first, second }, which are the IDs of two clips, or { index }, which is the second of two notes in the same clip. There can be noise or silence between them. Null if there's nothing to slide
@@ -159,7 +180,46 @@ export class NoteEdges {
 		this.moved = { time: drag.edge.time };
 	}
 
+	// How far what's beside several notes can stretch to make up for them, for stretchSection. That's up to the end of the next note, or only the sound without a pitch before it if there's enough
+	findLimits(state, { range, isStart }) {
+		const edge = isStart ? range.start : range.end;
+		return range.tracks.flatMap((track) => {
+			const clips = state.clips.filter((clip) => clip.track === track);
+			const clip = clips.find((clip) => clip.start < edge - SAME_EDGE && clipEnd(clip) > edge + SAME_EDGE) || clips.find((clip) => Math.abs((isStart ? clip.start : clipEnd(clip)) - edge) < SAME_EDGE);
+			if (!clip) return [];
+			const { gap, absorber } = planStretch(state, clip, range, isStart, (clip) => this.getPieces(clip));
+			const isEnough = gap && gap.end - gap.start >= SHORTEST_BESIDE;
+			const beside = isEnough ? gap : absorber;
+			if (!beside) return [];
+			const time = isStart ? beside.start : beside.end;
+			const split = clips.find((clip) => clip.start < time - SAME_EDGE && clipEnd(clip) > time + SAME_EDGE);
+			return split ? [{ id: split.id, time: time }] : [];
+		});
+	}
+
+	// Trims or stretches several notes together, along with anything between them
+	applyGroup(drag, distance) {
+		const { edge: { group: { range }, isStart, time }, before } = drag;
+		const { isRipple, isAlone, isStretching } = this.getMode(drag);
+		const settings = { isRipple, isAlone, allTracks: this.studio.input.ripplesAllTracks };
+		if (isStretching && !isAlone && !drag.limits) drag.limits = this.findLimits(before.state, { range, isStart });
+		distance += this.snap(drag, distance, { isRipple, isStretching, isAlone });
+		const wanted = (isStart ? range.start : range.end) + distance;
+		let changed = range;
+		this.studio.project.update((state) => {
+			if (distance === 0) return;
+			if (isStretching) changed = stretchSection(state, range, wanted, isStart, { ...settings, limits: drag.limits }).range;
+			else changed = trimSection(state, range, wanted, isStart, { ...settings, canSplit: true });
+		});
+		this.moved = { time: isRipple && isStart ? time : isStart ? changed.start : changed.end };
+		this.followSelection(before);
+	}
+
 	apply(drag, distance) {
+		if (drag.edge.group) {
+			this.applyGroup(drag, distance);
+			return;
+		}
 		const { edge, before, keys } = drag;
 		const { project, input } = this.studio;
 		const { clip, isStart, held, slide } = edge;
@@ -213,8 +273,8 @@ export class NoteEdges {
 		const { input, view } = this.studio;
 		view.snapLine = null;
 		if (keys.noSnap) return 0;
-		const { clip, isStart, slide, held } = edge;
-		const moving = new Set(slide && !slide.sound && slide.index === undefined ? [slide.first, slide.second] : plan && !isAlone ? plan.ids : [clip.id]);
+		const { clip, isStart, slide, held, group } = edge;
+		const moving = group && isStretching ? findSection(before.state, group.range) : new Set(slide && !slide.sound && slide.index === undefined ? [slide.first, slide.second] : plan && !isAlone ? plan.ids : [clip.id]);
 		const { clips } = before.state;
 		const time = edge.time + distance;
 		let targets = input.snapsTo.clips ? [0, view.playhead] : [];
@@ -371,10 +431,10 @@ export class NoteEdges {
 		if (result.pair[1]) settings[isLeft ? 1 : 0] = setting;
 		this.applySlide(clip, result, settings);
 		const { start, end } = result.pair[result.pair[1] && isLeft ? 1 : 0];
-		this.roll.hold(clip, [{ start, end, pitch: all[own].pitch * setting.shift * (clip.pitch ?? 1) }]);
+		this.roll.hold(clip, [{ start, end, pitch: setting.pitch }]);
 	}
 
-	// The { shift, drift } which gives a clip the same pitch as one of its notes has where it's heard. It can be in a later clip, if this one only has the "s" beside it
+	// The { shift, drift } which gives a clip the same pitch as one of its notes has where it's heard, and the pitch its box has there. It can be in a later clip, if this one only has the "s" beside it
 	findSetting(state, clip, note, isLeft) {
 		let owner = clip;
 		const seen = new Set();
@@ -388,7 +448,7 @@ export class NoteEdges {
 		if (!this.roll.isHeard(owner, note)) owner = clip;
 		const change = findChange(owner.notes, getMiddle(note)) || { shift: 1 };
 		const shift = getRatio(change, note.pitch) * (owner.pitch ?? 1) / (clip.pitch ?? 1);
-		return { shift: Math.max(1 / WIDEST_SHIFT, Math.min(WIDEST_SHIFT, shift)), drift: change.drift };
+		return { shift: Math.max(1 / WIDEST_SHIFT, Math.min(WIDEST_SHIFT, shift)), drift: change.drift, pitch: this.roll.addShifts(owner, [note])[0].pitch };
 	}
 
 	// Searches around the edge the slip tool is over, as the piano roll could be hidden. Call this while drawing
@@ -452,7 +512,7 @@ export class NoteEdges {
 	/* Drawing */
 
 	light(edge) {
-		const describe = (edge) => edge && [edge.clip.id, edge.note.index, edge.time, edge.isStart].join();
+		const describe = (edge) => edge && [edge.clip.id, edge.note.index, edge.time, edge.isStart, Boolean(edge.group)].join();
 		if (describe(this.lit) !== describe(edge)) this.roll.view.queueDraw();
 		this.lit = edge;
 	}
@@ -471,7 +531,7 @@ export class NoteEdges {
 		const arm = Math.max(BRACKET_WIDTH, Math.min(LONGEST_ARM, Math.floor((view.toX(edge.held.end) - view.toX(edge.held.start)) / 2)));
 		context.fillStyle = mode.isRipple && !edge.slide ? RIPPLE_COLOR : SHARED_COLOR;
 		const draw = (pitch, isStart) => drawBracket(context, x, Math.round(this.roll.toY(toNumber(pitch))) - size, size * 2, arm, isStart);
-		draw(edge.note.pitch, edge.isStart);
+		for (const pitch of new Set([edge.note, ...(edge.group ? edge.group.notes : [])].map(({ pitch }) => pitch))) draw(pitch, edge.isStart);
 		if (mode.isAlone && !edge.slide) return;
 		const beside = edge.beside === undefined ? edge.beside = this.findBeside(edge) : edge.beside;
 		if (beside) draw(beside.pitch, !edge.isStart);

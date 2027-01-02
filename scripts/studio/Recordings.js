@@ -1,10 +1,15 @@
 // A recording groups source files. The timeline only stores the group's ID and an optional single file kind.
 import { findById } from "./Clips.js";
 
-export const KINDS = ["audio", "transcript", "video"];
+export const KINDS = ["audio", "transcript", "video", "image"];
 
 export function getLeadKind(files) {
-	return ["audio", "video", "transcript"].find((kind) => files[kind]);
+	return ["audio", "video", "image", "transcript"].find((kind) => files[kind]);
+}
+
+// Images have no start or end, so clips which are led by one can be any length
+export function isStill(state, clip) {
+	return getLeadKind(getClipFiles(state, clip)) === "image";
 }
 
 // The renderer and playback use the same source window for every file.

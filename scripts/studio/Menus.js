@@ -1,11 +1,11 @@
 import { mouseMatches } from "./MouseBindings.js";
 // What's in every menu. Most items are commands, see Commands.js
 
-import { moveTrack } from "./Clips.js";
+import { getRangeClips, getSourceEnd, moveTrack } from "./Clips.js";
 import { addMenuBar, showMenu } from "./Menu.js";
 import { findControl } from "./MixControls.js";
+import { getContinuedPart } from "./Neighbours.js";
 import { getElement, isTyping } from "./Page.js";
-import { isLink } from "./Presets.js";
 
 export class Menus {
 	constructor(studio) {
@@ -125,7 +125,9 @@ export class Menus {
 			this.studio.getItem("rippleDelete"),
 			this.studio.getItem("rippleAll"),
 			null,
+			this.studio.getItem("overwrite"),
 			this.studio.getItem("split"),
+			this.studio.getItem("splitRange"),
 			this.studio.getItem("join"),
 			this.studio.getItem("reverse"),
 			...this.getGroupingOrLinkingItems(),
@@ -205,11 +207,14 @@ export class Menus {
 				paste,
 				ripplePaste,
 				null,
+				this.studio.getItem("splitRange"),
 				this.studio.getItem("loop"),
 				{ label: "Clear range", action: () => this.studio.clearRange() },
 				this.studio.getItem("delete", { label: "Delete range", action: () => this.studio.editing.deleteRange() }),
 				this.studio.getItem("deleteWhole"),
-				this.studio.getItem("rippleDelete", { label: "Ripple delete range" })
+				this.studio.getItem("rippleDelete", { label: "Ripple delete range" }),
+				null,
+				this.getSingleViewItem(e.clientX - box.left, e.clientY - box.top)
 			];
 		}
 		if (!hit) {
@@ -239,7 +244,7 @@ export class Menus {
 		else if (!this.view.selection.has(hit.clip.id)) this.studio.select(new Set([hit.clip.id]));
 		const audio = this.studio.files.getClipAudio(hit.clip);
 		const cut = this.studio.editing.findCut(this.input.getPoint(e));
-		const continued = this.input.findContinuedClips({ x: e.clientX - box.left, y: e.clientY - box.top }); // The mouse won't be there once the menu is used
+		const continued = this.studio.editing.findMeeting({ x: e.clientX - box.left, y: e.clientY - box.top }); // The mouse won't be there once the menu is used
 		return [
 			...this.getLocateItems(this.view.getFiles(hit.clip)),
 			...this.getSentenceItems(),
@@ -257,13 +262,40 @@ export class Menus {
 			null,
 			...this.getGroupingOrLinkingItems(),
 			null,
-			{ label: "Open recording", action: () => this.studio.tabs.openClip(hit.clip, this.view.toTime(e.clientX - box.left)) },
+			this.getSingleViewItem(e.clientX - box.left, e.clientY - box.top),
 			...this.studio.fileGroups.getTranscriptItems(audio),
 			null,
 			{ label: "Show clip settings", disabled: this.studio.docking.isVisible("clip"), action: () => this.studio.docking.open("clip") },
 			this.studio.getItem("delete", { action: () => this.studio.editing.deleteClips() }),
 			this.studio.getItem("rippleDelete")
 		];
+	}
+
+	// Opens a clip's recording with the same part selected
+	getSingleViewItem(x, y) {
+		const hit = this.view.findClip(x, y);
+		const part = hit && this.getRecordingPart(hit.clip, x, y);
+		return { label: "Open in single view", disabled: !part, action: () => this.studio.tabs.openClip(hit.clip, this.view.toTime(x), part) };
+	}
+
+	// Which part of its recording a point on a clip is for, as { start, end, tier }. It's the selected time if the point is inside it,
+	// even on the clip's title. Otherwise it's the word or phoneme there, or all of the clip. It's null if none of the clip is selected
+	getRecordingPart(clip, x, y) {
+		const { range } = this.view;
+		const row = this.view.toRow(y);
+		const time = this.view.toTime(x);
+		const label = this.view.findLabel(x, y);
+		const tier = label ? label.tier : 0;
+		if (range && row >= range.top && row <= range.bottom && time >= range.start && time <= range.end) {
+			const part = getContinuedPart(getRangeClips(this.project.state, { ...range, top: row, bottom: row }), clip.id);
+			return part && { ...part, tier: tier };
+		}
+		// A clip can cut off its first and last labels, but all of them can be edited
+		if (label) {
+			const { start, end } = this.view.getTiers(clip)[tier].labels[label.index];
+			return { start: start, end: end, tier: tier };
+		}
+		return { start: clip.offset, end: getSourceEnd(clip), tier: tier };
 	}
 
 	// For whatever words are selected
@@ -321,7 +353,7 @@ export class Menus {
 	}
 
 	getGroupingOrLinkingItems() {
-		return (this.studio.area === "files" ? ["group", "ungroup"] : ["link", "unlink"]).map((id) => this.studio.getItem(id));
+		return (this.studio.area === "files" ? ["group", "ungroup"] : ["ungroup", "link", "unlink"]).map((id) => this.studio.getItem(id));
 	}
 
 	getRulerMenu(e) {
@@ -402,6 +434,7 @@ export class Menus {
 		const general = [
 			this.studio.getItem("import"),
 			{ label: "Add preset...", action: () => this.studio.presets.window.show() },
+			{ label: "New folder", action: () => this.studio.fileFolders.create() },
 			this.studio.getItem("selectAll")
 		];
 		if (id === null) return general;
@@ -420,7 +453,7 @@ export class Menus {
 		}
 		const entry = this.studio.files.list.entries.find((entry) => entry.id === id);
 		const files = this.studio.files.getSelected();
-		const failed = files.filter((file) => file.status === "failed" && isLink(file.path));
+		const failed = files.filter((file) => this.studio.presets.canRetry(file));
 		const retry = failed.length > 0 ? [{ label: failed.length === 1 ? "Retry download" : "Retry failed downloads", action: () => this.studio.presets.retry(failed) }] : [];
 		const exporting = { label: "Export preset...", action: () => this.studio.presets.showExport(files) };
 		if (entry.type === "folder") {
@@ -449,6 +482,7 @@ export class Menus {
 			{ label: "Add at playhead", disabled: !this.studio.tabs.hasSession || this.studio.tabs.isFile || !canUse, action: () => this.studio.files.placeEntries([...ids]) },
 			{ label: "Select its clips", disabled: clips.length === 0 || this.studio.tabs.isFile, action: () => this.studio.select(new Set(clips.map((clip) => clip.id))) },
 			null,
+			this.studio.fileFolders.getMoveItem([...ids]),
 			...this.getGroupingOrLinkingItems(),
 			...(audio.length === 1 ? this.studio.fileGroups.getTranscriptItems(audio[0]) : []),
 			null,

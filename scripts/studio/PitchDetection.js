@@ -149,10 +149,7 @@ export class PitchDetection {
 	openClip() {
 		const [clip] = this.studio.clipPanel.mixTargets(this.project.state).filter((clip) => this.view.getFiles(clip).audio);
 		if (!clip) return;
-		const { offset } = clip;
-		const end = getSourceEnd(clip);
-		this.studio.tabs.openClip(clip, clip.start);
-		this.studio.selectRange({ top: 0, bottom: 0, start: offset, end: end });
+		this.studio.tabs.openClip(clip, clip.start, { start: clip.offset, end: getSourceEnd(clip) });
 		this.toggle(true);
 	}
 

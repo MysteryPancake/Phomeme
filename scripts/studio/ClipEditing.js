@@ -1,13 +1,16 @@
 // Editing what's on the timeline: clips, ranges, gaps and tracks. The edits themselves are in Clips.js and
 // this module decides what they're done to
 
-import { addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, closeGap, copyClips, getRangeClips, linkClips, unlinkClips, cutRange, findById, moveClips, pasteClips, pasteOnRow, placeSources, removeClips, removeTrack, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart } from "./Clips.js";
-import { touches } from "./ClipJoins.js";
-import { editBoundaries, findJoinable, findJoinableAt, isJoined } from "./Neighbours.js";
+import { addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, closeGap, copyClips, detachRange, getRangeClips, linkClips, linkedIds, unlinkClips, cutRange, duplicateRange, findById, moveClips, overwriteClips, pasteClips, pasteOnRow, placeSources, removeClips, removeTrack, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, trimEnd, trimStart } from "./Clips.js";
+import { canUngroup, ungroupClips } from "./ClipParts.js";
+import { editBoundaries, findJoinable, findJoinableAt, findOverlap, isJoined, keepHalves, keepMerged, meets, overlaps } from "./Neighbours.js";
 import { count, getElement } from "./Page.js";
+import { findSection } from "./Sections.js";
+import { splitAt } from "./Sentences.js";
 import { applyClipPlan } from "./SplitTool.js";
 
 const RIPPLE_KEY = "phomeme-ripple-all-tracks"; // Where the browser remembers it
+const OVERWRITE_KEY = "phomeme-overwrite";
 
 export class ClipEditing {
 	constructor(studio) {
@@ -16,28 +19,59 @@ export class ClipEditing {
 		Object.assign(this, { project, library, view, input });
 		this.copied = { nextId: 1, clips: [], rows: [], groups: [], sentences: [] };
 		try {
-			this.input.ripplesAllTracks = window.localStorage.getItem(RIPPLE_KEY) !== "false";
+			this.input.ripplesAllTracks = window.localStorage.getItem(RIPPLE_KEY) === "true";
 		} catch (error) {
-			// The browser doesn't allow storage, so it starts turned on
+			// The browser doesn't allow storage, so it starts turned off
 		}
+		try {
+			this.input.overwrites = window.localStorage.getItem(OVERWRITE_KEY) === "true";
+		} catch (error) {
+			// The same as above
+		}
+		getElement("overwrite").setAttribute("aria-pressed", this.input.overwrites);
 	}
 
-	// Runs an edit which returns new clips, and selects them
-	changeAndSelect(edit) {
+	toggleOverwrite() {
+		const input = this.input;
+		input.overwrites = !input.overwrites;
+		getElement("overwrite").setAttribute("aria-pressed", input.overwrites);
+		try {
+			window.localStorage.setItem(OVERWRITE_KEY, input.overwrites);
+		} catch (error) {
+			// It still works until the page is closed
+		}
+		this.studio.setStatus(input.overwrites ? "Clips replace what they land on" : "Clips which overlap fade into each other");
+	}
+
+	// Call this at the end of any edit which can put clips on top of others. It does nothing unless Overwrite is on
+	overwrite(state, project = this.project) {
+		if (this.input.overwrites) overwriteClips(state, project.before);
+	}
+
+	// Runs an edit which returns new clips, and selects them. Ripple edits make room, so they never land on anything
+	changeAndSelect(edit, makesRoom = false) {
 		let created = [];
-		this.project.change(function(state) {
+		this.project.change((state) => {
 			created = edit(state);
+			if (!makesRoom) this.overwrite(state);
 		});
 		if (created.length > 0) this.studio.select(new Set(created.map((clip) => clip.id)));
 	}
 
-	changeSelected(edit) {
-		const ids = this.view.selection;
-		this.project.change(function(state) {
-			for (const clip of state.clips.filter((clip) => ids.has(clip.id))) {
-				edit(state, clip);
-			}
-		});
+	// Runs an edit which splits or joins clips, and leaves the same things selected, including notes and what was clicked last. The function gets
+	// the state and the selected clips, and returns which should be selected now
+	changeAndKeep(edit) {
+		const { studio, view } = this;
+		const { selection, range, isRangeActive } = view;
+		const { area } = studio;
+		const notes = studio.pianoRoll && studio.pianoRoll.editing.remember();
+		let kept = selection;
+		this.project.change((state) => { kept = edit(state, selection); });
+		kept = new Set([...kept].filter((id) => findById(this.project.state.clips, id)));
+		if (isRangeActive) studio.selectRange(range);
+		else if (kept.size !== view.selection.size || [...kept].some((id) => !view.selection.has(id))) studio.select(kept);
+		if (studio.area !== area) studio.setArea(area);
+		if (notes) studio.pianoRoll.editing.follow({ ...notes, clips: new Set() }); // The clips are done
 	}
 
 	// The Files panel has its own undo, so this is for whichever changed last
@@ -72,17 +106,17 @@ export class ClipEditing {
 		this.view.queueDraw(); // The piano roll shows glides, and where notes meet
 	}
 
-	// What the split command would do, as { time, clips }. If the mouse is over a clip that's where it splits, along with everything else which is selected if
+	// What the split command would do, as { time, clips, separate }. The last is clips which meet there, to separate instead. If the mouse is over a clip that's where it splits, along with everything else which is selected if
 	// that clip is. Otherwise it's at the playhead, for the selected clips, or all of them if none are
 	get splitPlace() {
 		const { selected } = this.studio;
 		if (this.hovered) return this.findCut(this.input.hover);
 		const time = this.view.playhead;
 		const clips = selected.length > 0 ? selected : this.project.state.clips;
-		const ids = findJoinableAt(this.project.state, time, isJoined);
+		const ids = findJoinableAt(this.project.state, time, (first, second) => isJoined(first, second) || overlaps(first, second));
 		const tracks = new Set(clips.filter((clip) => ids.has(clip.id)).map((clip) => clip.track));
 		const separate = this.project.state.clips.filter((clip) => ids.has(clip.id) && tracks.has(clip.track));
-		return { time, clips: clips.filter((clip) => canSplit(clip, time)), separate };
+		return { time, clips: clips.filter((clip) => canSplit(clip, time) && !separate.includes(clip)), separate };
 	}
 
 	// The clip under the mouse, or null. Dragging has its own uses for the mouse, so splitting then is at the playhead
@@ -95,6 +129,8 @@ export class ClipEditing {
 	// The point is { x, y, noSnap }, and has to be over a clip
 	findCut({ x, y, noSnap }) {
 		const { clip } = this.view.findClip(x, y);
+		const overlap = findOverlap(this.project.state, clip, this.view.toTime(x));
+		if (overlap) return { time: this.input.snapOverlap(overlap, { x, y, noSnap }), clips: [], separate: overlap };
 		const edge = this.input.splitting && this.input.splitting.findEdge(clip, x);
 		if (edge && edge.pair) return { time: edge.pair[1].start, clips: [], separate: isJoined(...edge.pair) ? edge.pair : [] };
 		const clips = this.view.selection.has(clip.id) ? this.studio.selected : [clip];
@@ -127,29 +163,61 @@ export class ClipEditing {
 			this.studio.setStatus(this.hovered ? "That's too close to the edge of the clip to split it" : "Put the mouse or playhead over a clip to split it there");
 			return;
 		}
-		const { selection, range, isRangeActive } = this.view;
-		this.changeAndSelect((state) => {
-			const apart = editBoundaries(state, new Set(separate.map((clip) => clip.id)), "separate");
-			return [...apart, ...splitClips(state, new Set(clips.map((clip) => clip.id)), time)];
+		this.changeAndKeep((state, selection) => {
+			editBoundaries(state, new Set(separate.map((clip) => clip.id)), "separate", { time });
+			return keepHalves(state, selection, splitAt(state, new Set(clips.map((clip) => clip.id)), time));
 		});
 		this.studio.setStatus(separate.length ? "Separated the clips" : `Split ${count(clips.length, "clip")}`);
-		if (!this.input.isDragging) return;
-		// Normally only the right halves are selected, but then splitting again while dragging would miss the rest
-		if (isRangeActive) {
-			this.studio.selectRange(range);
-		} else {
-			this.studio.select(selection.size > 0 ? new Set([...selection, ...this.view.selection]) : selection);
-		}
 	}
 
-	// What joining would affect, as IDs. That's the clips on both sides of the edge under the mouse, those which are selected, or those which meet at the playhead
+	// The clips which the ends of the selected time go through, including any linked to those it covers
+	get rangeCuts() {
+		if (!this.view.isRangeActive) return [];
+		const { state } = this.project;
+		const { start, end } = this.view.range;
+		const ids = linkedIds(state, findSection(state, this.view.range));
+		return state.clips.filter((clip) => ids.has(clip.id) && ((start > 0 && canSplit(clip, start)) || canSplit(clip, end)));
+	}
+
+	// Splits clips at both ends of the selected time, and selects the pieces inside instead of the time. Then the Clip panel only changes those
+	splitRange() {
+		const { range, isRangeActive } = this.view;
+		const ids = isRangeActive ? findSection(this.project.state, range) : new Set();
+		if (ids.size === 0) {
+			this.studio.setStatus("Select some time on a clip to split it at both ends");
+			return;
+		}
+		const { length } = this.rangeCuts;
+		if (length === 0) {
+			this.studio.select(ids);
+			this.studio.setStatus("The clips already begin and end there");
+			return;
+		}
+		// Splitting at 0:00 would leave a piece which can't be reached
+		const inside = { ...range, start: range.start > 0 ? range.start : -Infinity };
+		let pieces = [];
+		this.project.change((state) => { pieces = detachRange(state, ids, inside, splitAt); });
+		this.studio.select(new Set(pieces.map((clip) => clip.id)));
+		this.studio.setStatus(`Split ${count(length, "clip")}`);
+	}
+
+	// The clips on both sides of the edge or crossfade at a point, as IDs, or null. Crossfades can be big, so if both clips are selected it's for the whole selection instead
+	findMeeting(point) {
+		const ids = this.input.findContinuedClips(point);
+		if (ids) return ids;
+		const hit = this.view.findClip(point.x, point.y);
+		const overlap = hit && findOverlap(this.project.state, hit.clip, this.view.toTime(point.x));
+		return overlap && !overlap.every(({ id }) => this.view.selection.has(id)) ? new Set(overlap.map(({ id }) => id)) : null;
+	}
+
+	// What joining would affect, as IDs. That's the clips which meet under the mouse, those which are selected, or those which meet at the playhead
 	get joinable() {
-		const ids = this.input.hover && this.input.findContinuedClips(this.input.hover);
+		const ids = this.input.hover && this.findMeeting(this.input.hover);
 		if (ids) return ids;
 		const { selection } = this.view;
 		if (this.studio.area === "clips" && selection.size > 1) {
 			if (findJoinable(this.project.state, selection).length) return selection;
-			if (findJoinable(this.project.state, selection, touches).length) return new Set();
+			if (findJoinable(this.project.state, selection, meets).length) return new Set();
 		}
 		return findJoinableAt(this.project.state, this.view.playhead);
 	}
@@ -157,7 +225,7 @@ export class ClipEditing {
 	// Like splitting, but between clips the mouse has to be at their edge
 	get joinsNotes() {
 		if (this.studio.pianoRoll && this.studio.pianoRoll.editing.hover) return true;
-		return this.studio.area === "notes" && !(this.input.hover && this.input.findContinuedClips(this.input.hover));
+		return this.studio.area === "notes" && !(this.input.hover && this.findMeeting(this.input.hover));
 	}
 
 	get canJoin() {
@@ -171,25 +239,24 @@ export class ClipEditing {
 			return;
 		}
 		ids = ids || this.joinable;
-		if (ids.size > 0) this.changeAndSelect((state) => {
+		if (ids.size > 0) this.changeAndKeep((state, selection) => {
+			const kept = keepMerged(state, selection, ids);
 			const clips = editBoundaries(state, ids, "join");
 			if (afterJoin) afterJoin(state, clips);
-			return clips;
+			return kept;
 		});
-		else this.studio.setStatus("Join clips that touch, or merge joined clips that continue in the same recording");
+		else this.studio.setStatus("Join clips that touch or overlap, or merge joined clips that continue in the same recording");
 	}
 
-	// What clicking with the split tool does, from find in ClipSplitting. Unlike the commands, the same clips stay selected, so it can be used several times in a row
+	// What clicking with the split tool does, from find in ClipSplitting. The same clips stay selected, so it can be used several times in a row
 	useSplitTool(plan) {
 		if (plan.type === "none") {
 			this.studio.setStatus(plan.message);
 			return;
 		}
-		const { selection, isRangeActive } = this.view;
-		let kept = selection;
-		this.project.change((state) => { kept = applyClipPlan(state, plan, selection); });
-		if (!isRangeActive && selection.size > 0) this.studio.select(kept);
-		this.studio.setStatus(plan.type === "separate" ? "Separated the clips" : plan.type === "join" ? "Joined the clips" : `Split ${count(plan.ids.size, "clip")}`);
+		this.changeAndKeep((state, selection) => applyClipPlan(state, plan, selection));
+		const done = { separate: "Separated the clips", join: "Joined the clips", merge: "Merged the clips" };
+		this.studio.setStatus(done[plan.type] || `Split ${count(plan.ids.size, "clip")}`);
 	}
 
 	moveToPlayhead(isStart) {
@@ -203,6 +270,7 @@ export class ClipEditing {
 				moveClips(state, new Set([clip.id]), this.view.playhead - edge, 0);
 				moved.add(clip.link);
 			}
+			this.overwrite(state);
 		});
 	}
 
@@ -211,8 +279,12 @@ export class ClipEditing {
 	}
 
 	trimToPlayhead(isStart) {
-		this.changeSelected((state, clip) => {
-			if (canTrim(state, clip, this.view.playhead, isStart)) (isStart ? trimStart : trimEnd)(state, clip, this.view.playhead);
+		const ids = this.view.selection;
+		this.project.change((state) => {
+			for (const clip of state.clips.filter((clip) => ids.has(clip.id))) {
+				if (canTrim(state, clip, this.view.playhead, isStart)) (isStart ? trimStart : trimEnd)(state, clip, this.view.playhead);
+			}
+			this.overwrite(state); // It can also make them longer
 		});
 	}
 
@@ -288,16 +360,26 @@ export class ClipEditing {
 	paste(isRipple = false) {
 		const time = this.view.playhead;
 		const row = this.studio.activeRow;
-		this.changeAndSelect((state) => isRipple ? ripplePasteOnRow(state, this.copied, time, row, this.input.ripplesAllTracks) : pasteOnRow(state, this.copied, time, row));
+		this.changeAndSelect((state) => isRipple ? ripplePasteOnRow(state, this.copied, time, row, this.input.ripplesAllTracks) : pasteOnRow(state, this.copied, time, row), isRipple);
 		// It might have been blank until now
 		this.studio.activateRow(row);
 	}
 
+	// The selected time moves to the copy, so doing it again carries on from there
 	duplicate(isRipple = false) {
+		if (this.view.isRangeActive) {
+			const { range } = this.view;
+			if (this.studio.copyable.length === 0) return;
+			this.changeAndSelect((state) => duplicateRange(state, range, isRipple, this.input.ripplesAllTracks), isRipple);
+			if (this.input.isDragging) return; // Whatever is being held stays where it is
+			this.studio.selectRange({ ...range, start: range.end, end: range.end + range.end - range.start });
+			this.studio.finishRange();
+			return;
+		}
 		const clips = this.studio.selected;
 		if (clips.length === 0) return;
 		const time = Math.max(...clips.map(clipEnd));
-		this.changeAndSelect((state) => isRipple ? ripplePasteClips(state, clips, time, this.input.ripplesAllTracks) : pasteClips(state, clips, time));
+		this.changeAndSelect((state) => isRipple ? ripplePasteClips(state, clips, time, this.input.ripplesAllTracks) : pasteClips(state, clips, time), isRipple);
 	}
 
 	/* Deleting */
@@ -403,6 +485,21 @@ export class ClipEditing {
 
 	unlink() {
 		this.project.change((state) => unlinkClips(state, this.view.selection));
+	}
+
+	get canUngroup() {
+		return this.studio.selected.some((clip) => canUngroup(this.project.state, clip));
+	}
+
+	// The new clips aren't selected, so any of them can be dragged away by itself
+	ungroup() {
+		if (!this.canUngroup) {
+			this.studio.setStatus("None of the selected clips have several files", true);
+			return;
+		}
+		let ungrouped = 0;
+		this.project.change((state) => ungrouped = ungroupClips(state, this.view.selection));
+		this.studio.setStatus(`Ungrouped ${count(ungrouped, "clip")}`);
 	}
 
 	/* Tracks */

@@ -6,6 +6,7 @@
 import { clipEnd, findById, getStretch, toRecordingTime } from "./Clips.js";
 import { isSilenced } from "./Engine.js";
 import { FrameCache } from "./FrameCache.js";
+import { ImageCache } from "./Image.js";
 import { getClipFiles } from "./Recordings.js";
 import { getSource, VideoCell } from "./VideoCell.js";
 
@@ -19,17 +20,22 @@ const USUAL_ASPECT = 16 / 9; // Until there's a picture
 
 // Which tracks have a cell. Overlapping clips on one track are usually a crossfade, so it only shows the last one drawn
 export const VIDEO_MODES = [
-	{ id: "playing", name: "Playing videos", icon: "video-playing" }, // Only those with a picture at the playhead
-	{ id: "tracks", name: "Every track", icon: "video-tracks" }, // Every track with any videos, which stay in the same place
-	{ id: "selected", name: "Selected track", icon: "video-selected" }
+	{ id: "playing", name: "All tracks", icon: "video-playing" }, // Only those with a picture at the playhead
+	{ id: "tracks", name: "Split tracks", icon: "video-tracks" }, // Every track with any videos, which stay in the same place
+	{ id: "selected", name: "Current track", icon: "video-selected" }
 ];
 const USUAL_MODE = "playing";
+
+// Videos and images are both pictures. If something has both, the video is shown
+function getPictureFile({ video, image }) {
+	return video || image;
+}
 
 // The tracks which could have a picture at some point, from top to bottom
 export function getVideoTracks(state, mode, activeTrack) {
 	if (mode === "selected") return state.tracks.filter(({ id }) => id === activeTrack);
 	const groups = new Map(state.groups.map(({ id, files }) => [id, files]));
-	const tracks = new Set(state.clips.filter(({ group, kind = "video" }) => kind === "video" && groups.get(group).video).map(({ track }) => track));
+	const tracks = new Set(state.clips.filter((clip) => getPictureFile(clip.kind ? { [clip.kind]: groups.get(clip.group)[clip.kind] } : groups.get(clip.group))).map(({ track }) => track));
 	return state.tracks.filter(({ id }) => tracks.has(id));
 }
 
@@ -39,11 +45,11 @@ export function getPicture(state, library, track, time) {
 	let picture = null;
 	for (const clip of state.clips) {
 		if (clip.track !== track.id || time < clip.start || time >= clipEnd(clip)) continue;
-		const { video } = getClipFiles(state, clip);
-		if (!video) continue;
-		const file = library.get(video);
+		const id = getPictureFile(getClipFiles(state, clip));
+		if (!id) continue;
+		const file = library.get(id);
 		const position = toRecordingTime(clip, time);
-		if (file.duration && (clip.reversed ? position > file.duration : position >= file.duration)) continue;
+		if (file.kind !== "image" && file.duration && (clip.reversed ? position > file.duration : position >= file.duration)) continue;
 		picture = { file, time: position, reversed: Boolean(clip.reversed), speed: 1 / getStretch(clip), origin: clip.start - clip.offset * getStretch(clip) };
 	}
 	return picture;
@@ -93,6 +99,7 @@ export class VideoPanel {
 		this.cells = new Map(); // By track. They're kept while hidden, as tracks often have short gaps
 		this.visible = false;
 		this.cache = null;
+		this.images = null; // An ImageCache, once there are any
 		this.lookedFrom = null;
 		this.size = { width: 0, height: 0 }; // Of the panel
 		this.largest = { width: 0, height: 0 }; // Of any size it's had, or making it smaller and bigger again would decode everything twice
@@ -183,6 +190,8 @@ export class VideoPanel {
 		this.cells.clear();
 		if (this.cache) this.cache.close();
 		this.cache = null;
+		if (this.images) this.images.close();
+		this.images = null;
 		this.lookedFrom = null;
 	}
 
@@ -190,6 +199,11 @@ export class VideoPanel {
 		if (!this.visible) return this.release();
 		if (this.decodesAhead) this.lookAhead();
 		this.draw();
+	}
+
+	getImage(file) {
+		this.images ??= new ImageCache(LARGEST, () => this.draw());
+		return this.images.get(file.blob);
 	}
 
 	// Many videos at once have to be smaller to fit in memory. It depends on how many there could be instead of how many there are now, as
@@ -231,12 +245,16 @@ export class VideoPanel {
 			// It goes back to the start of the loop
 			return [...find(now, part.end, 0), ...find(part.start, Math.min(part.end, part.start + end - part.end), part.end - now)];
 		};
-		for (const { file } of getSoon(OPEN_AHEAD)) if (file.status === "ready") this.cache.open(getSource(file));
+		for (const { file } of getSoon(OPEN_AHEAD)) {
+			if (file.status !== "ready") continue;
+			if (file.kind === "image") this.getImage(file);
+			else this.cache.open(getSource(file));
+		}
 		const pictures = getSoon(AHEAD);
 		if (!playing && now > 0) pictures.push(...find(Math.max(0, now - BEHIND), now, AHEAD));
 		const frames = [];
 		for (const { file, from, to, wait, speed } of pictures) {
-			if (file.status !== "ready") continue;
+			if (file.status !== "ready" || file.kind === "image") continue;
 			const video = this.cache.open(getSource(file));
 			if (video.status !== "ready") continue;
 			for (const frame of this.cache.findFrames(video, from, to)) frames.push({ ...frame, wait: wait + Math.max(0, Math.abs(frame.time / 1e6 - from) / speed) });
@@ -261,6 +279,10 @@ export class VideoPanel {
 		const shown = [];
 		for (const track of this.tracks) {
 			let picture = getPicture(state, library, track, view.playhead);
+			if (picture && picture.file.kind === "image") {
+				shown.push({ track, picture });
+				continue;
+			}
 			const video = picture && picture.file.status === "ready" && this.cache ? this.cache.open(getSource(picture.file)) : null;
 			const decoded = video && video.status !== "failed" ? video : null;
 			const frame = decoded && decoded.status === "ready" ? this.cache.findFrame(decoded, picture.time) : null;
@@ -273,12 +295,13 @@ export class VideoPanel {
 		for (const { track, picture, video, frame } of shown) {
 			const cell = this.getCell(track.id);
 			if (!picture) cell.showBlank(track.name);
-			else if (picture.file.status !== "ready") cell.showMissing();
+			else if (picture.file.status !== "ready") cell.showMissing(picture.file.kind);
+			else if (picture.file.kind === "image") cell.drawImage(this.getImage(picture.file));
 			else if (video) cell.drawFrame(video, frame, frame && this.cache.get(frame));
 			else cell.updateElement(picture, Boolean(engine.playing));
 		}
 		this.layOut(shown.map(({ track }) => this.getCell(track.id)));
-		const message = shown.length === 0 ? "No video at the playhead" : "";
+		const message = shown.length === 0 ? "No picture at the playhead" : "";
 		if (this.message.textContent !== message) this.message.textContent = message;
 		this.message.hidden = !message;
 	}

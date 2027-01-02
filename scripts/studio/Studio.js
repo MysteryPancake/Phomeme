@@ -28,6 +28,7 @@ import { PianoRoll } from "./PianoRoll.js";
 import { PitchDetection } from "./PitchDetection.js";
 import { Playback } from "./Playback.js";
 import { Preferences } from "./Preferences.js";
+import { FileFolders } from "./FileFolders.js";
 import { PresetFiles } from "./PresetFiles.js";
 import { Project } from "./Project.js";
 import { Recording } from "./Recording.js";
@@ -136,6 +137,7 @@ class Studio {
 		this.fileGroups = new FileGroups(this);
 		this.fileHistory = new FileHistory(this);
 		this.timing = new Timing(this);
+		this.fileFolders = new FileFolders(this);
 		this.presets = new PresetFiles(this);
 		this.missing = new MissingSearch(this);
 		this.saving = new Saving(this);
@@ -514,4 +516,5 @@ class Studio {
 	}
 }
 
-new Studio();
+// Nothing else here uses this. tests/studio/PageChecks.js does, to see what the page did
+export const studio = new Studio();

@@ -101,8 +101,8 @@ export class VideoCell {
 		this.showText(name);
 	}
 
-	showMissing() {
-		this.showText("Video file missing");
+	showMissing(kind) {
+		this.showText(`${kind === "image" ? "Image" : "Video"} file missing`);
 	}
 
 	hide() {
@@ -144,6 +144,12 @@ export class VideoCell {
 		this.context.drawImage(bitmap, 0, 0);
 		this.aspect = bitmap.width / bitmap.height;
 		this.shown = { source: video.source, time: frame.time, bitmap: bitmap };
+	}
+
+	// Takes one from ImageCache
+	drawImage({ blob, bitmap, hasFailed }) {
+		if (hasFailed) this.showText("Can't show this image");
+		else this.drawFrame({ source: blob }, { time: 0 }, bitmap);
 	}
 
 	updateElement(picture, isPlaying) {

@@ -1,9 +1,11 @@
 // Edits to the project's state. These don't know about the screen, so they can be tested alone
 
 import { keepBoundaries } from "./ClipJoins.js";
+import { isStill } from "./Recordings.js";
 import { renderDefaults } from "../psola/Psola.js";
 
 export const MIN_DURATION = 0.001;
+const SAME_TIME = 1e-6;
 export const SILENT = -40; // The lowest volume, in decibels, means off
 // There's meant to be no limit, but the browser's audio can't hold numbers much bigger than a clip and its track both at this
 export const LOUDEST = 300;
@@ -300,9 +302,9 @@ export function setTempo(state, bpm, visible = 0.1) {
 	}
 }
 
-// How long a clip's contents are, including what it hides. Normally that's its recording
-export function getContentLength(state, { group }) {
-	return findById(state.groups, group).duration;
+// How long a clip's contents are, including what it hides. Normally that's its recording, but images never end
+export function getContentLength(state, clip) {
+	return isStill(state, clip) ? Infinity : findById(state.groups, clip.group).duration;
 }
 
 // How much of that comes after the part a clip uses
@@ -312,6 +314,7 @@ function getHiddenEnd(state, clip) {
 
 // How much longer a clip could be made by trimming one of its ends, in the project's time
 export function getSpare(state, clip, isStart) {
+	if (isStill(state, clip)) return Infinity;
 	return (isStart === Boolean(clip.reversed) ? getHiddenEnd(state, clip) : clip.offset) * getStretch(clip);
 }
 
@@ -360,6 +363,23 @@ export function trimLinked(state, held, time, isStart, ripple = false, allTracks
 	for (const clip of members) {
 		if (ripple) rippleEdit(state, clip, edge(clip) + delta, isStart, false, isStretching);
 		else trim(state, clip, edge(clip) + delta);
+	}
+}
+
+// Moves one end of a clip to a time along with its sound, while the other end stays still. So the sound is hidden or revealed at the end which
+// stays, as far as its recording goes. Linked clips move by the same distance
+export function trimWithSound(state, held, time, isStart) {
+	const members = held.link ? state.clips.filter((clip) => clip.link === held.link) : [held];
+	const toLonger = (distance) => isStart ? -distance : distance;
+	const longer = members.reduce((longer, clip) => {
+		const room = isStart ? clip.start - Math.min(0, clip.start) : Infinity; // Like trimming, this can't hide more of it before 0
+		return clamp(longer, MIN_DURATION - clip.duration, Math.min(room, getSpare(state, clip, !isStart)));
+	}, toLonger(time - (isStart ? held.start : clipEnd(held))));
+	for (const clip of members) {
+		const { start } = clip;
+		const end = clipEnd(clip);
+		Object.assign(clip, isStart ? getPart(clip, start, end + longer) : getPart(clip, start - longer, end));
+		clip.start = isStart ? start - longer : start;
 	}
 }
 
@@ -481,6 +501,27 @@ export function slipClips(state, ids, seconds) {
 	}
 }
 
+// Stretches the recording inside clips, which stay where they are. One end of each keeps its sound, and the rest spreads out from there. Each stops at the
+// limits of its stretch, and where speeding up would need more than its recording has. Linked clips stop together
+export function stretchInside(state, ids, ratio, isStartStill) {
+	const clips = state.clips.filter((clip) => ids.has(clip.id));
+	const getLimits = (clip) => {
+		const sourceEnd = getSourceEnd(clip);
+		const isOffsetStill = isStartStill !== Boolean(clip.reversed);
+		const room = isOffsetStill ? sourceEnd + getHiddenEnd(state, clip) - clip.offset : sourceEnd;
+		const stretch = getStretch(clip);
+		const low = Math.min(1, Math.max(SHORTEST_STRETCH / stretch, clip.duration / stretch / room));
+		return { clip, sourceEnd, isOffsetStill, low: low, high: Math.max(1, LONGEST_STRETCH / stretch) };
+	};
+	const limits = clips.map(getLimits);
+	for (const { clip, sourceEnd, isOffsetStill } of limits) {
+		const together = limits.filter((other) => other.clip === clip || (clip.link && other.clip.link === clip.link));
+		const used = clamp(ratio, Math.max(...together.map(({ low }) => low)), Math.min(...together.map(({ high }) => high)));
+		setRatio(clip, "stretch", clamp(getStretch(clip) * used, SHORTEST_STRETCH, LONGEST_STRETCH));
+		if (!isOffsetStill) clip.offset = Math.max(0, sourceEnd - clip.duration / getStretch(clip));
+	}
+}
+
 export function canSplit(clip, time) {
 	return time - clip.start >= MIN_DURATION && clipEnd(clip) - time >= MIN_DURATION;
 }
@@ -502,12 +543,12 @@ export function splitClips(state, ids, time) {
 	return halves;
 }
 
-// Splits clips at both ends of a range, so the parts inside can be moved by themselves. Returns those parts
-export function detachRange(state, ids, range) {
+// Splits clips at both ends of a range, so the parts inside can be changed by themselves. Returns those parts. "split" is for splitting sentences as well
+export function detachRange(state, ids, range, split = splitClips) {
 	const tracks = getRangeTracks(state, range);
 	const inside = linkedIds(state, new Set(state.clips.filter((clip) => ids.has(clip.id) && tracks.includes(clip.track)).map((clip) => clip.id)));
 	for (const time of [range.start, range.end]) {
-		for (const half of splitClips(state, inside, time)) inside.add(half.id);
+		for (const half of split(state, inside, time)) inside.add(half.id);
 	}
 	// Splitting doesn't leave pieces which are too short, so the ends can be off by that much
 	return state.clips.filter((clip) => inside.has(clip.id) && clip.start > range.start - MIN_DURATION && clipEnd(clip) < range.end + MIN_DURATION);
@@ -610,9 +651,10 @@ export function closeGap(state, gap, allTracks = false) {
 	}
 }
 
-// Ranges are { top, bottom, start, end }, where the top and bottom are rows. They can include rows with no track yet
-export function getRangeTracks(state, { top, bottom }) {
-	return state.tracks.slice(top, bottom + 1).map((track) => track.id);
+// Ranges are { top, bottom, start, end }, where the top and bottom are rows. They can include rows with no track yet. Selected notes can be on tracks which
+// aren't beside each other, so those ranges have a list of their IDs instead, as "tracks"
+export function getRangeTracks(state, { top, bottom, tracks }) {
+	return tracks || state.tracks.slice(top, bottom + 1).map((track) => track.id);
 }
 
 // A range reaches linked clips on other tracks without affecting their neighbours.
@@ -632,14 +674,19 @@ export function getRangeClips(state, range) {
 }
 
 // Cuts a range of time out of the clips on its tracks, leaving a gap. Nothing else moves.
-// Clips only hide what was cut, so trimming can bring it back. One clip can be kept as it is
-export function cutRange(state, range, kept = null) {
-	const { start, end } = range;
+// Clips only hide what was cut, so trimming can bring it back. Some clips can be kept as they are
+export function cutRange(state, range, kept = []) {
 	const ids = rangeIds(state, range);
+	for (const clip of kept) ids.delete(clip.id);
+	cutClips(state, ids, range);
+}
+
+// The same, but for clips with these IDs
+export function cutClips(state, ids, { start, end }) {
 	const clips = [];
 	const right = [];
 	for (const clip of state.clips) {
-		if (clip === kept || !ids.has(clip.id) || clipEnd(clip) <= start || clip.start >= end) {
+		if (!ids.has(clip.id) || clipEnd(clip) <= start || clip.start >= end) {
 			clips.push(clip);
 			continue;
 		}
@@ -662,13 +709,39 @@ export function cutRange(state, range, kept = null) {
 	state.clips = clips;
 }
 
+// The time where a clip might have landed on others, as a list of { start, end }. That's all of it if it's new or was moved, or only what it
+// gained if its length changed, as it might already overlap something at its other end
+function findLanded(clip, old) {
+	const [start, end] = [clip.start, clipEnd(clip)];
+	if (!old || old.track !== clip.track) return [{ start, end }];
+	if (Math.abs(clip.duration - old.duration) < SAME_TIME) return Math.abs(start - old.start) < SAME_TIME ? [] : [{ start, end }];
+	return [{ start, end: Math.min(end, old.start) }, { start: Math.max(start, clipEnd(old)), end }].filter((span) => span.end - span.start > SAME_TIME);
+}
+
+// Cuts away what's underneath clips which were added, moved or made longer since an earlier state, on their tracks. They never cut each other.
+// Like cutRange, this takes the same time from anything linked to what's cut, and trimming can bring back whatever wasn't completely covered
+export function overwriteClips(state, before) {
+	const old = new Map(before.clips.map((clip) => [clip.id, clip]));
+	const landed = state.clips.map((clip) => ({ clip, spans: findLanded(clip, old.get(clip.id)) })).filter(({ spans }) => spans.length > 0);
+	const kept = new Set(landed.map(({ clip }) => clip.id));
+	for (const { clip: { track }, spans } of landed) {
+		for (const span of spans) {
+			// Rounding can make clips which only touch overlap slightly
+			const isUnder = (clip) => clip.track === track && !kept.has(clip.id) && Math.min(span.end, clipEnd(clip)) - Math.max(span.start, clip.start) >= MIN_DURATION;
+			const ids = linkedIds(state, new Set(state.clips.filter(isUnder).map((clip) => clip.id)));
+			for (const id of kept) ids.delete(id);
+			if (ids.size > 0) cutClips(state, ids, span);
+		}
+	}
+}
+
 /* Ripple edits also move later clips, to fill the space which was left or make room for more. With every track, they act
    as if the whole project was one tape: time is cut out or added everywhere, through any clips which are there. Otherwise
    only the edited tracks change, and only clips which are being edited get cut */
 
 // Moves clips back to fill spans of time, which are { start, end }. Anything still there keeps its part of the time,
 // so this never makes clips overlap
-function closeSpans(state, trackId, spans) {
+export function closeSpans(state, trackId, spans) {
 	const clips = state.clips.filter((clip) => clip.track === trackId);
 	const edges = [...spans.map(({ start, end }) => [Math.max(0, start), end]), ...clips.map((clip) => [clip.start, clipEnd(clip)])].flat().sort((a, b) => a - b);
 	const empty = [];
@@ -685,8 +758,8 @@ function closeSpans(state, trackId, spans) {
 }
 
 // Cuts spans of time out of every track and joins what's left, like cutting pieces out of a tape. Spans are { start, end }.
-// One clip can be kept as it is, if it has been trimmed already
-function cutTime(state, spans, kept = null) {
+// Some clips can be kept as they are, if they've been changed already
+export function cutTime(state, spans, kept = []) {
 	const merged = [];
 	for (const { start, end } of [...spans].sort((a, b) => a.start - b.start)) {
 		const last = merged[merged.length - 1];
@@ -701,7 +774,7 @@ function cutTime(state, spans, kept = null) {
 		cutRange(state, { top: 0, bottom: state.tracks.length - 1, start: start, end: end }, kept);
 		for (const clip of state.clips) {
 			// Rounding can leave clips slightly before the end
-			if (clip !== kept && clip.start >= end - 1e-6) clip.start = Math.max(start, clip.start - (end - start));
+			if (!kept.includes(clip) && clip.start >= end - 1e-6) clip.start = Math.max(start, clip.start - (end - start));
 		}
 	}
 }
@@ -796,9 +869,9 @@ export function rippleEdit(state, clip, time, isStart, allTracks = false, isStre
 	const added = clip.duration - (end - start);
 	if (allTracks) {
 		if (added < 0) {
-			cutTime(state, [isStart ? { start: start, end: clip.start } : { start: clipEnd(clip), end: end }], clip);
+			cutTime(state, [isStart ? { start: start, end: clip.start } : { start: clipEnd(clip), end: end }], [clip]);
 		} else if (added > 0) {
-			insertTime(state, new Set(state.tracks.map((track) => track.id)), isStart ? start : end, added, clip);
+			insertTime(state, new Set(state.tracks.map((track) => track.id)), isStart ? start : end, added, [clip]);
 		}
 		clip.start = start;
 		return;
@@ -814,12 +887,12 @@ export function rippleEdit(state, clip, time, isStart, allTracks = false, isStre
 }
 
 // Makes room at a time by moving everything after it later, splitting any clips which are in the way.
-// One clip can be kept as it is
-function insertTime(state, tracks, time, duration, kept = null) {
-	const ids = linkedIds(state, new Set(state.clips.filter((clip) => clip !== kept && tracks.has(clip.track) && clipEnd(clip) > time).map((clip) => clip.id)));
+// Some clips can be kept as they are
+export function insertTime(state, tracks, time, duration, kept = []) {
+	const ids = linkedIds(state, new Set(state.clips.filter((clip) => !kept.includes(clip) && tracks.has(clip.track) && clipEnd(clip) > time).map((clip) => clip.id)));
 	for (const half of splitClips(state, ids, time)) ids.add(half.id);
 	for (const clip of state.clips) {
-		if (clip !== kept && ids.has(clip.id) && clip.start > time - MIN_DURATION) clip.start += duration;
+		if (!kept.includes(clip) && ids.has(clip.id) && clip.start > time - MIN_DURATION) clip.start += duration;
 	}
 }
 
@@ -838,6 +911,17 @@ export function ripplePasteOnRow(state, copied, time, row, allTracks = false) {
 export function ripplePasteClips(state, copies, time, allTracks = false) {
 	insertTime(state, new Set(allTracks ? state.tracks.map((track) => track.id) : copies.map((copy) => copy.track)), time, getSpan(copies));
 	return pasteClips(state, copies, time);
+}
+
+// Copies the part of each clip inside a range to straight after it, including any silence at its ends. Rippling makes room for all of it. Returns the new clips
+export function duplicateRange(state, range, isRipple = false, allTracks = false) {
+	const copies = getRangeClips(state, range);
+	if (copies.length === 0) return [];
+	if (isRipple) {
+		const tracks = allTracks ? state.tracks.map((track) => track.id) : [...getRangeTracks(state, range), ...copies.map((copy) => copy.track)];
+		insertTime(state, new Set(tracks), range.end, range.end - range.start);
+	}
+	return pasteClips(state, copies, range.end + Math.min(...copies.map((copy) => copy.start)) - range.start);
 }
 
 // Finds the smallest move which lines up any edge with any target, or 0 if nothing is close

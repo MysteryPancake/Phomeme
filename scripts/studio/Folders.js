@@ -25,10 +25,6 @@ export class Folders extends HandleHistory {
 		}
 	}
 
-	async isAllowed(handle) {
-		return await handle.queryPermission({ mode: "read" }) === "granted";
-	}
-
 	// The folders which need permission first. Those named in the paths of missing files are the most likely, so they come first
 	async getLocked(paths) {
 		await this.loaded;

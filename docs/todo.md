@@ -24,6 +24,8 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- See "Merging at a boundary" in `design.md`
 
 ## Editing
+- [ ] Play animated images, such as GIFs
+	- They only show their first picture. Browsers with `ImageDecoder` can read the rest
 - [ ] Changing the text of labels in the multitrack
 	- Only single view can, as the author asked to leave the multitrack for later. It has to be part of the session's undo, but transcripts aren't in its state
 - [ ] Track folders, which speech to speech needs
@@ -41,7 +43,11 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- The glide between notes which touch is a guess, see `GLIDE` in `Notes.js`
 	- So is how the recorded glides are measured, see `measureGlide`
 - [ ] Maybe moving notes sideways on the piano roll
-	- Their edges can be dragged, but the author doesn't want this for now
+	- Their edges can be dragged, but the author didn't want this at first. They later said overwriting might suit it
+	- Suggestion: Shift+drag sideways cuts the note out with its attached sounds and always overwrites, as two notes at once make no sense for one voice
+- [ ] Overwriting when the edge of a note is dragged over another clip
+- [ ] Maybe reversing several clips together, so their order is reversed too
+- [ ] Maybe changing the gaps between selected clips without stretching them
 - [ ] Maybe separate tools for slow drift and fast vibrato, like Melodyne
 	- The pitch drift tool changes both together
 - [ ] An STFT or other frequency based method, after PSOLA
@@ -50,8 +56,8 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- From the author's `noteinversion` experiment
 
 ## Audio
-- [ ] Crossfades when listening to alternatives for a sentence
-	- The finished sentence fades its joins, but the previews are still cuts
+- [ ] J and K on the piano roll where clips overlap
+	- They work on the tracks, see "Neighbouring clips" in `studio.md`
 - [ ] Changing the two curves of a crossfade separately
 	- See "Crossfades" in `design.md`
 - [ ] Move marks towards the deepest dips, so they land on the same part of each period

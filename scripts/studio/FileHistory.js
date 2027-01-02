@@ -41,7 +41,7 @@ export class FileHistory {
 			places: new Map([...files.values(), ...folders, ...sessions].map(({ id, order, folder }) => [id, { order, folder }])),
 			tabs: { sessions: [...sessions], open: [...open], current: current },
 			groups: groups.map((group) => ({ ...group })),
-			listed: new Map([...files.values()].map((file) => [file.id, file.isListed])),
+			listed: new Map([...files.values(), ...folders].map(({ id, isListed = false }) => [id, isListed])),
 			sessions: new Map(sessions.map(({ session }) => [session, { state: session.state, saved: session.saved }]))
 		};
 	}
@@ -158,7 +158,8 @@ export class FileHistory {
 			this.restoreGroups(entry.groups[to].filter(canRestore), entry.groups[from].filter(canRestore));
 			fileGroups.apply();
 		}
-		const changed = entry.listed.filter(({ id }) => this.library.get(id) && !kept.has(id)).map((change) => [this.library.get(change.id), change[to]]);
+		const find = (id) => this.library.get(id) || this.library.folders.find((folder) => folder.id === id);
+		const changed = entry.listed.filter(({ id }) => find(id) && !kept.has(id)).map((change) => [find(change.id), change[to]]);
 		const removed = changed.filter(([, isListed]) => !isListed).map(([{ id }]) => id);
 		tabs.forget(removed.flatMap((id) => tabs.getFileTabs(id)));
 		for (const [file, isListed] of changed) file.isListed = isListed;
@@ -208,12 +209,16 @@ export class FileHistory {
 
 	restorePlaces({ places, tabs }, to) {
 		const items = new Map([...this.library.files.values(), ...this.library.folders, ...this.studio.tabs.sessions].map((item) => [item.id, item]));
+		const moved = [];
 		for (const change of places) {
 			const item = items.get(change.id);
 			if (!item) continue;
 			item.order = change[to].order;
-			if (change[to].folder !== undefined) item.folder = change[to].folder;
+			if (change[to].folder === undefined || item.folder === change[to].folder) continue;
+			item.folder = change[to].folder;
+			moved.push(item);
 		}
+		this.studio.files.markUnsaved(moved);
 		if (tabs) this.studio.tabs.open = sortTabs(this.studio.tabs.open, tabs[to]);
 	}
 
@@ -234,6 +239,7 @@ export class FileHistory {
 			item.name = now.name;
 			if (!tabs.sessions.includes(item)) {
 				item.originalName = now.originalName;
+				files.markFolderUnsaved(item); // Does nothing for groups
 			} else if (item.handle === old.handle) {
 				item.handle = now.handle;
 			} else {

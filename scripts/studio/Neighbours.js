@@ -4,6 +4,7 @@
 import { changeStretch, clipEnd, dropSingleLinks, findById, getSourceEnd, getStretch, linkedIds, LONGEST_STRETCH, MIN_DURATION, setSource, SHORTEST_STRETCH, splitClips, stretchEdge, trimEnd, trimLinked, trimStart } from "./Clips.js";
 import { applyChanges, cropChanges, mergeEdges } from "./Notes.js";
 import { hasBoundary, touches, TOUCHING } from "./ClipJoins.js";
+import { combineSentences, splitSentence } from "./Sentences.js";
 
 const SAME_TIME = 1e-6;
 const SLIDE_STEPS = 30; // To find how far an edge can slide. Each halves what's left
@@ -17,6 +18,18 @@ export function carriesOn(first, second) {
 	if (first.track !== second.track || first.group !== second.group || first.kind !== second.kind || Boolean(first.reversed) !== Boolean(second.reversed)) return false;
 	const gap = first.reversed ? first.offset - getSourceEnd(second) : second.offset - getSourceEnd(first);
 	return Math.abs(second.start - clipEnd(first)) < TOUCHING && Math.abs(gap) < SAME_TIME;
+}
+
+// The part of a recording played by a clip and those beside it which carry on from each other, as { start, end }. Null if it's not in the list
+export function getContinuedPart(clips, id) {
+	const sorted = [...clips].sort((a, b) => a.start - b.start);
+	const clip = findById(sorted, id);
+	if (!clip) return null;
+	const parts = [clip];
+	const find = (test) => sorted.find((other) => !parts.includes(other) && test(other));
+	for (let before; (before = find((other) => carriesOn(other, parts[0])));) parts.unshift(before);
+	for (let after; (after = find((other) => carriesOn(parts[parts.length - 1], other)));) parts.push(after);
+	return { start: Math.min(...parts.map((part) => part.offset)), end: Math.max(...parts.map(getSourceEnd)) };
 }
 
 export function isJoined(first, second) {
@@ -162,11 +175,66 @@ export function splitJunction(state, { clip, start, time, end, isStart }) {
 	return state.clips.find((other) => ids.has(other.id) && other.track === clip.track && Math.abs(getEdge(other, isStart) - time) < SAME_TIME) || null;
 }
 
+/* Clips which overlap. They have no shared edge until joining or separating them trims both to one */
+
+// If the first clip fades into the second. Not if one is inside the other, as that plays on top instead
+export function overlaps(first, second) {
+	return first.track === second.track && !touches(first, second) && second.start < clipEnd(first) &&
+		second.start - first.start >= MIN_DURATION && clipEnd(second) - clipEnd(first) >= MIN_DURATION;
+}
+
+// The two clips which overlap at a time, in order, where one of them is the clip. Null if there aren't any
+export function findOverlap(state, clip, time) {
+	const isThere = (first, second) => overlaps(first, second) && time >= second.start && time <= clipEnd(first);
+	for (const other of state.clips) {
+		if (isThere(clip, other)) return [clip, other];
+		if (isThere(other, clip)) return [other, clip];
+	}
+	return null;
+}
+
+// Trims overlapping pairs so they meet at a time, or in the middle of each overlap if there isn't one. Linked clips meet at the same time as each other, and those
+// which don't overlap anything are trimmed by the same distance. Returns where each overlap was, as { start, place, end } by the ID of the second clip
+function closeOverlaps(state, pairs, time) {
+	const toKey = (id, isStart) => `${id} ${isStart}`;
+	const done = new Set(pairs.flatMap(([first, second]) => [toKey(first.id, false), toKey(second.id, true)]));
+	const shared = new Map(); // Times by link
+	const plans = pairs.map(([first, second]) => {
+		const [start, end] = [second.start, clipEnd(first)];
+		const links = [[first, false], [second, true]].filter(([clip]) => clip.link).map(([clip, isStart]) => toKey(clip.link, isStart));
+		const wanted = time ?? links.map((link) => shared.get(link)).find((place) => place !== undefined) ?? (start + end) / 2;
+		const place = Math.max(start, Math.min(end, wanted));
+		for (const link of links) if (!shared.has(link)) shared.set(link, place);
+		return { first, second, start, place, end };
+	});
+	const closed = new Map();
+	for (const { first, second, start, place, end } of plans) {
+		// If three overlap, there might not be enough left of the middle one
+		if (place - first.start < MIN_DURATION || clipEnd(second) - place < MIN_DURATION) continue;
+		for (const [held, isStart] of [[first, false], [second, true]]) {
+			const distance = place - getEdge(held, isStart);
+			const trim = isStart ? trimStart : trimEnd;
+			trim(state, held, place);
+			for (const other of state.clips) {
+				if (!held.link || other.link !== held.link || done.has(toKey(other.id, isStart))) continue;
+				done.add(toKey(other.id, isStart));
+				trim(state, other, getEdge(other, isStart) + distance);
+			}
+		}
+		closed.set(second.id, { start, place, end });
+	}
+	return closed;
+}
+
 /* Joining */
+
+export function meets(first, second) {
+	return touches(first, second) || overlaps(first, second);
+}
 
 // J advances each boundary by one step. Only edges already dotted before the edit can merge.
 export function canJoin(first, second) {
-	return touches(first, second) && (!isJoined(first, second) || carriesOn(first, second));
+	return overlaps(first, second) || touches(first, second) && (!isJoined(first, second) || carriesOn(first, second));
 }
 
 // Lists of neighbouring clips, in order. Links bring in the clips on other tracks
@@ -181,21 +249,55 @@ export function findJoinable(state, ids, matches = canJoin) {
 	return lists.filter((list) => list.length > 1);
 }
 
-// The IDs on both sides of matching boundaries at a time
+// The IDs on both sides of matching boundaries at a time, including clips which overlap there
 export function findJoinableAt(state, time, matches = canJoin) {
-	const starting = state.clips.filter((clip) => Math.abs(clip.start - time) < TOUCHING);
-	const pairs = starting.map((second) => [state.clips.find((first) => matches(first, second)), second]).filter(([first]) => first);
+	const isThere = (first, second) => Math.abs(second.start - time) < TOUCHING || (overlaps(first, second) && time >= second.start && time <= clipEnd(first));
+	const starting = state.clips.filter((clip) => clip.start < time + TOUCHING);
+	const pairs = starting.map((second) => [state.clips.find((first) => isThere(first, second) && matches(first, second)), second]).filter(([first]) => first);
 	return new Set(pairs.flat().map((clip) => clip.id));
 }
 
-// The split tool toggles a boundary. K only separates, J only joins or merges.
-export function editBoundaries(state, ids, action) {
-	const lists = findJoinable(state, ids, touches);
+// What clicking a boundary with the split tool does, or null if the clips don't meet. Dotted lines which can't merge become solid instead, and overlaps are cut
+export function getBoundaryStep(first, second) {
+	if (overlaps(first, second)) return "separate";
+	if (!touches(first, second)) return null;
+	if (!isJoined(first, second)) return "join";
+	return carriesOn(first, second) ? "merge" : "separate";
+}
+
+// Forgets what was changed about the crossfade between two clips. Fades which belong to only one of them are kept
+function clearCrossfade(first, second) {
+	delete first.tail;
+	delete second.lead;
+	if (second.fadeIn === undefined) delete second.fadeInMiddle;
+}
+
+// Separating also removes the crossfade, so it looks and sounds like a cut. The action is "separate", or "join" which also merges what's already joined.
+// Clips which overlap are trimmed to touch first. Joining them keeps the crossfade exactly where it was. Separating cuts them at a time, or in the middle without one.
+// Sentences are split and joined along with their clips, unless they're kept
+export function editBoundaries(state, ids, action, { matches = meets, time, keepsSentences = false } = {}) {
+	const lists = findJoinable(state, ids, matches);
+	const pairs = lists.flatMap((list) => list.slice(1).map((second, i) => [list[i], second]));
+	const overlapping = pairs.filter((pair) => overlaps(...pair));
+	const closed = closeOverlaps(state, overlapping, time);
+	const wereApart = new Set(overlapping.map(([, { id }]) => id));
 	const changed = new Set();
+	const changedPairs = [];
 	const merge = new Map();
 	for (const list of lists) {
 		for (const [i, second] of list.slice(1).entries()) {
 			const first = list[i];
+			if (wereApart.has(second.id)) {
+				if (!closed.has(second.id)) continue;
+				const { start, place, end } = closed.get(second.id);
+				first.joinOut = second.joinIn = (action === "join" ? 1 : -1) * state.nextId++;
+				if (action === "join") [first.tail, second.lead] = [end - place, place - start];
+				else clearCrossfade(first, second);
+				changedPairs.push([first, second]);
+				changed.add(first.id);
+				changed.add(second.id);
+				continue;
+			}
 			const joined = isJoined(first, second);
 			if (action === "join" && joined) {
 				if (!carriesOn(first, second)) continue;
@@ -204,13 +306,31 @@ export function editBoundaries(state, ids, action) {
 				if (action === "separate" && !joined) continue;
 				const id = hasBoundary(first, second) ? Math.abs(first.joinOut) : state.nextId++;
 				first.joinOut = second.joinIn = joined ? -id : id;
+				if (joined) clearCrossfade(first, second);
 			}
+			changedPairs.push([first, second]);
 			changed.add(first.id);
 			changed.add(second.id);
 		}
 	}
+	if (!keepsSentences) for (const [first, second] of changedPairs) {
+		if (action === "join") combineSentences(state, first, second);
+		else if (first.sentence && first.sentence === second.sentence) splitSentence(state, first.sentence, second.start);
+	}
 	if (merge.size) mergeClips(state, ids, (first, second) => merge.get(second.id) === first.id);
 	return state.clips.filter((clip) => changed.has(clip.id));
+}
+
+// Splitting and joining leave the same things selected. These return the selection with what belongs to it now: both halves of clips which were
+// split, and all of a merged clip if any of it was selected. The second has to be called before they're merged
+export function keepHalves(state, selection, halves) {
+	const isSelected = (half) => state.clips.some((clip) => selection.has(clip.id) && carriesOn(clip, half));
+	return new Set([...selection, ...halves.filter(isSelected).map(({ id }) => id)]);
+}
+
+export function keepMerged(state, selection, ids) {
+	const lists = findJoinable(state, ids, (first, second) => getBoundaryStep(first, second) === "merge");
+	return new Set([...selection, ...lists.filter((list) => list.some(({ id }) => selection.has(id))).map(([{ id }]) => id)]);
 }
 
 // Everything which was changed about the notes of clips which carry on from each other, as { notes, noteEdges }. The outer ones also keep what was trimmed off

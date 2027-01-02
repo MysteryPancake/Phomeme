@@ -1,5 +1,5 @@
 // Describes what's in the library as rows for the Files panel, see FileList.js. A grouped recording is a row which opens to show
-// its files, and so is the folder of a preset
+// its files, and so is a folder
 
 import { getExtension, removeExtension } from "./Clips.js";
 import { describeChannels, sortGroups } from "./FileColumns.js";
@@ -10,8 +10,8 @@ function isPending({ status }) {
 }
 
 // How much of a recording's bar each kind fills. Sizes aren't known until each download starts, so using those would make it jump.
-// Videos aren't downloaded
-const SHARES = { audio: 9, transcript: 1, video: 0 };
+// Videos and images aren't downloaded
+const SHARES = { audio: 9, transcript: 1, video: 0, image: 0 };
 
 // For the bar on rows which are downloading, from 0 to 1, or null if it isn't known. A recording's combines its files
 function getProgress(files) {
@@ -64,7 +64,7 @@ function describeGroup({ id, name, isOpen }, files) {
 // "uses" is which clips use each file, from getFileUses. "shown" is the IDs of the files in the tab on screen, if it's a recording.
 // The sort is for what's inside folders, see sortGroups in FileColumns.js.
 // Returns { order, rows } for everything which can be moved, which still need sorting. The rows are for FileList, and also have
-// "files", the IDs of every file which belongs to them, and "parent", the ID of the recording if they're inside one
+// "files", the IDs of every file which belongs to them, and "parent", the ID of the recording if they're inside one, and "folder", the same for a folder
 export function getFileRows(library, uses, shown, sort = null) {
 	const countClips = (ids) => new Set(ids.flatMap((id) => [...(uses.get(id) || [])])).size;
 	const isShown = (ids) => shown.length === ids.length && ids.every((id) => shown.includes(id));
@@ -84,16 +84,17 @@ export function getFileRows(library, uses, shown, sort = null) {
 	const createGroup = (recording, depth) => ({ order: recording.files[0].order, rows: describe(recording, depth).map(finish) });
 	const folders = library.folders.map((folder) => {
 		const inside = recordings.filter(({ files }) => files[0].folder === folder.id);
-		if (inside.length === 0) return null; // Everything in it was deleted, or grouped with something outside
+		if (inside.length === 0 && !folder.isListed) return null; // Everything in it was deleted, or grouped with something outside
 		const files = inside.flatMap(({ files }) => files);
 		const waiting = inside.filter(({ files }) => files.some(isPending)).length;
 		const contents = describeContents(Object.fromEntries(files.filter((file) => file.status === "ready").map((file) => [file.kind, true])));
+		const problem = files.length === 0 ? "Empty" : files.some((file) => file.status === "failed") ? "Failed" : "Missing";
 		const row = {
 			id: folder.id, type: "folder", name: folder.name, isOpen: folder.isOpen, isMissing: false, isUnsaved: false, isShown: false, files: files.map((file) => file.id),
-			size: getProperties(files).size, contents: waiting > 0 ? `${inside.length - waiting} of ${inside.length}` : contents || "Failed",
-			isDownloading: waiting > 0, progress: inside.reduce((total, { files }) => total + (getProgress(files) ?? 1), 0) / inside.length, isDecoding: files.some(({ decoding }) => decoding)
+			size: files.length > 0 ? getProperties(files).size : null, contents: waiting > 0 ? `${inside.length - waiting} of ${inside.length}` : contents || problem,
+			isDownloading: waiting > 0, progress: inside.reduce((total, { files }) => total + (getProgress(files) ?? 1), 0) / Math.max(1, inside.length), isDecoding: files.some(({ decoding }) => decoding)
 		};
-		return { order: folder.order, rows: [finish(row), ...(folder.isOpen ? sortGroups(inside.map((recording) => createGroup(recording, 1)), sort).flatMap(({ rows }) => rows) : [])] };
+		return { order: folder.order, rows: [finish(row), ...(folder.isOpen ? sortGroups(inside.map((recording) => createGroup(recording, 1)), sort).flatMap(({ rows }) => rows).map((row) => ({ ...row, folder: folder.id })) : [])] };
 	}).filter(Boolean);
 	const loose = recordings.filter(({ files }) => !files[0].folder).map((recording) => createGroup(recording, 0));
 	return [...folders, ...loose];

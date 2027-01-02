@@ -49,7 +49,7 @@ export function findIndex(text) {
 }
 
 // Removes invisible characters, including those which reverse text to disguise it
-function cleanText(value) {
+export function cleanText(value) {
 	return typeof value === "string" ? value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim().slice(0, LONGEST_NAME) : "";
 }
 
@@ -70,8 +70,8 @@ export function getKey(recording) {
 }
 
 // Such as "Transcript + audio". Each value only has to be something or nothing
-export function describeContents({ transcript, audio, video }) {
-	const parts = [transcript && "transcript", audio && "audio", video && "video"].filter(Boolean).join(" + ");
+export function describeContents({ transcript, audio, video, image }) {
+	const parts = [transcript && "transcript", audio && "audio", video && "video", image && "image"].filter(Boolean).join(" + ");
 	return parts.charAt(0).toUpperCase() + parts.slice(1);
 }
 

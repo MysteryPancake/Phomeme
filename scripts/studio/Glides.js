@@ -3,7 +3,7 @@
 
 import { clipEnd, findById, fromRecordingTime, getStretch, toRecordingTime } from "./Clips.js";
 import { BRACKET_WIDTH, drawBracket, LONGEST_ARM } from "./ClipDrawing.js";
-import { findCrossfades, getUsualLength, limitCrossfade, limitCrossfadeSide, placeCrossfade, resetCrossfade, resizeCrossfade } from "./Crossfades.js";
+import { findCrossfades, getUsualLength, limitCrossfade, limitCrossfadeSide, moveCrossfadeSide, resetCrossfade, resizeCrossfade } from "./Crossfades.js";
 import { applyChanges, findChange, findGlide, GLIDE, measureGlide, moveGlideSide, movePitches, planChanges, resizeGlide, toNumber } from "./Notes.js";
 import { count } from "./Page.js";
 
@@ -99,6 +99,30 @@ export class Glides {
 			}
 		}
 		return [...found.values(), ...this.getCrossfades().filter((glide) => this.isBesideSelected(glide))];
+	}
+
+	// Every glide which isn't a ghost, even off screen. Crossfades need both of their clips to be selected, or in the selected range of time
+	get covered() {
+		const inside = this.roll.editable.flatMap((track) => this.roll.getAllNotes(track)).flatMap(({ clip, note }, i, all) => {
+			const last = all[i - 1];
+			return last && last.clip === clip && note.index === last.note.index + 1 ? this.get(clip, note.index) || [] : [];
+		});
+		return [...inside, ...this.getCrossfades()];
+	}
+
+	// What pressing a glide changes along with it. That's "notes" if it's beside one of several selected notes, "clips" if the selection has several clips, or null for only that
+	// one. Clicking a note always leaves one selected, so a single one doesn't count
+	getScope(glide) {
+		if (this.editing.selected.length > 1) return this.isBesideSelected(glide) ? "notes" : null;
+		if (!this.roll.focus) return null;
+		const clips = new Set(this.roll.editable.flatMap((track) => this.roll.getAllNotes(track)).map(({ clip }) => clip.id));
+		return clips.size > 1 ? "clips" : null;
+	}
+
+	// The glide and everything which changes with it
+	getGroup(glide) {
+		const scope = this.getScope(glide);
+		return scope === "notes" ? this.selected : scope === "clips" ? this.covered : [glide];
 	}
 
 	// Where a glide is on screen, as { left, right, top, bottom }, and which part can be pressed as { from, to }. The edge is where the notes meet, and the widths are
@@ -224,21 +248,32 @@ export class Glides {
 			return [glide, end - start];
 		}));
 		this.studio.project.update((state) => this.apply(state, glides, (glide) => resized.get(glide)));
+		this.showLengths(resized, amount);
+	}
+
+	// The lengths are a Map of each glide, and the amount is how much they changed in seconds
+	showLengths(resized, amount) {
 		const lengths = [...resized].map(([glide, length]) => formatTime(this.toHeard(glide, length)));
 		const isSame = lengths.every((length) => length === lengths[0]);
 		this.studio.setStatus(isSame ? `Pitch glide ${lengths[0]}` : `${count(lengths.length, "pitch glide")} (${amount < 0 ? "\u2212" : "+"}${formatTime(Math.abs(amount))})`);
 	}
 
-	// Moves one side by some seconds on the timeline, and leaves the other where it is. Glides are backwards in reversed clips
-	dragSide(glide, seconds) {
-		const { clip, crossfade, first, second, start, end } = glide;
-		const isLeft = glide.side === "left";
-		const isStart = isLeft !== Boolean(!crossfade && clip.reversed);
-		const time = isStart ? start : end;
-		const wanted = crossfade ? time + seconds : toRecordingTime(clip, fromRecordingTime(clip, time) + seconds);
-		const place = crossfade ? limitCrossfadeSide(crossfade, isStart, wanted) : moveGlideSide(glide, isStart, wanted, first, second);
-		this.studio.project.update((state) => this.change(state, [glide], () => place, () => placeCrossfade(state, crossfade, place.start, place.end)));
-		this.studio.setStatus(`Pitch glide ${formatTime(this.toHeard(glide, place.end - place.start))}`);
+	// Moves the "left" or "right" side of each by some seconds on the timeline, and leaves the other where it is. Glides are backwards in reversed clips
+	dragSide(glides, side, seconds) {
+		const isLeft = side === "left";
+		const places = new Map(glides.map((glide) => {
+			const { clip, crossfade, first, second, start, end } = glide;
+			const isStart = isLeft !== Boolean(!crossfade && clip.reversed);
+			const time = isStart ? start : end;
+			const wanted = crossfade ? time + seconds : toRecordingTime(clip, fromRecordingTime(clip, time) + seconds);
+			const place = crossfade ? limitCrossfadeSide(crossfade, isStart, wanted) : moveGlideSide(glide, isStart, wanted, first, second);
+			return [glide, { ...place, wanted }];
+		}));
+		this.studio.project.update((state) => this.change(state, glides, (glide) => {
+			const { start, end } = places.get(glide);
+			return { start, end };
+		}, (glide) => moveCrossfadeSide(state, glide.crossfade, isLeft, places.get(glide).wanted)));
+		this.showLengths(new Map([...places].map(([glide, { start, end }]) => [glide, end - start])), isLeft ? -seconds : seconds);
 	}
 
 	// Makes them instant, or puts them back if they all are already. Clips which usually don't fade get the usual length, or nothing would happen
@@ -268,10 +303,11 @@ export class Glides {
 		if (!this.isActive) return;
 		const { drag } = this.editing;
 		const held = drag ? drag.glide : this.lit;
+		const scope = held ? this.getScope(held) : null;
 		for (const glide of this.shown) {
 			const { left, right } = glide;
 			const [top, bottom] = [glide.top, glide.bottom].map(Math.round);
-			const isLit = this.isSame(held, glide) || (!held && drag && drag.type === "move" && this.isBesideSelected(glide));
+			const isLit = this.isSame(held, glide) || scope === "clips" || (scope === "notes" && this.isBesideSelected(glide)) || (!held && drag && drag.type === "move" && this.isBesideSelected(glide));
 			const width = Math.max(1, Math.round(right - left));
 			const x = Math.round(Math.min(left, (left + right - width) / 2));
 			context.fillStyle = `rgba(255, 255, 255, ${isLit ? 0.3 : 0.1})`;

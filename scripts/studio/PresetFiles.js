@@ -6,7 +6,6 @@ import { KINDS } from "./Recordings.js";
 import { count, getElement } from "./Page.js";
 import { checkLink, isFromPreset, isLink } from "./Presets.js";
 import { PresetWindow } from "./PresetWindow.js";
-import { getNextOrder } from "./Tab.js";
 
 export class PresetFiles {
 	constructor(studio) {
@@ -47,14 +46,10 @@ export class PresetFiles {
 		return Promise.all(added.map(({ folder, files }) => this.download(folder, files)));
 	}
 
-	// Lists recordings in their preset's folder. Returns whichever files aren't already here. Folders are hidden while they're empty
+	// Lists recordings in their preset's folder. Returns whichever files aren't already here. These folders are hidden while they're empty
 	list(preset, recordings) {
 		const library = this.library;
-		let folder = library.folders.find((folder) => folder.url === preset.url);
-		if (!folder) {
-			folder = { id: library.createId("folder"), name: preset.name, author: preset.author, description: preset.description, url: preset.url, order: getNextOrder(), isOpen: true };
-			library.folders.push(folder);
-		}
+		const folder = library.folders.find((folder) => folder.url === preset.url) || this.studio.fileFolders.add({ name: preset.name, author: preset.author, description: preset.description, url: preset.url });
 		const byPath = new Map(); // The first listed file with each path, as there can be thousands to look for
 		for (const file of library.listed) {
 			if (!byPath.has(file.path)) byPath.set(file.path, file);
@@ -101,17 +96,24 @@ export class PresetFiles {
 		this.studio.update();
 	}
 
-	// Downloads stop if their file is deleted, so this is for when it comes back
+	// Downloads stop if their file is deleted, so this is for when it comes back. It can't ask, so it leaves those the user said not to download
 	resume(files) {
-		const stopped = files.filter((file) => file.folder && file.status === "missing" && isLink(file.path));
+		const stopped = files.filter((file) => !file.isRefused && file.status === "missing" && isLink(file.path));
 		if (stopped.length > 0) this.downloads.add(stopped);
 	}
 
-	retry(files) {
-		return this.downloads.add(files.filter((file) => file.status === "failed" && isLink(file.path)));
+	canRetry(file) {
+		return ["failed", "missing"].includes(file.status) && isLink(file.path);
 	}
 
-	// Sessions can come from anyone, so it asks before using any site which isn't from a preset in the list
+	retry(files) {
+		const wanted = files.filter((file) => this.canRetry(file));
+		for (const file of wanted) file.isRefused = false;
+		return this.downloads.add(wanted);
+	}
+
+	// Sessions can come from anyone, so it asks before using any site which isn't from a preset in the list. It only waits for the files which clips
+	// use, as the rest of a preset's folder can be hundreds
 	async downloadMissing(files, name) {
 		const online = files.filter((file) => file.status === "missing" && isLink(file.path));
 		await this.window.ready;
@@ -119,12 +121,19 @@ export class PresetFiles {
 		if (strange.length > 0) {
 			const hosts = [...new Set(strange.map((file) => new URL(file.path).host))];
 			const answer = await this.studio.ask(`${name} uses ${count(strange.length, "file")} from ${hosts.slice(0, 5).join(", ")}${hosts.length > 5 ? ` and ${count(hosts.length - 5, "other site")}` : ""}. Download ${strange.length === 1 ? "it" : "them"}?`, [["Download", "download"]]);
-			if (answer !== "download") online.splice(0, online.length, ...online.filter((file) => !strange.includes(file)));
+			if (answer !== "download") {
+				online.splice(0, online.length, ...online.filter((file) => !strange.includes(file)));
+				for (const file of strange) file.isRefused = true;
+			}
 		}
 		if (online.length === 0) return;
 		this.studio.setStatus(`Downloading ${online.length === 1 ? online[0].name : count(online.length, "file")}...`);
-		await this.downloads.add(online.filter((file) => file.status === "missing"));
-		for (const file of online) {
+		const used = online.filter((file) => this.studio.files.countClips([file.id]) > 0);
+		const waiting = online.filter((file) => file.status === "missing");
+		const finished = this.downloads.add(waiting.filter((file) => used.includes(file))); // First, so they're first in the queue
+		this.downloads.add(waiting.filter((file) => !used.includes(file)));
+		await finished;
+		for (const file of used) {
 			if (file.status === "ready") await this.studio.files.prepare(file);
 		}
 	}
