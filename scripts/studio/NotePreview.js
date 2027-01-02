@@ -3,7 +3,7 @@
 
 import { findById, getSound, getSourceEnd, toRecordingTime } from "./Clips.js";
 import { createPanner, gainFromDecibels, setPanner, setTrack } from "./Engine.js";
-import { findChange, getRatio, isInsideVoice } from "./Notes.js";
+import { createMove, findChange, getRatio, isInsideVoice } from "./Notes.js";
 import { findReach, LOWEST_PITCH } from "./PitchLines.js";
 
 const MARGIN = 0.2; // Seconds of sound to send on each side of the note, as grains reach past their peaks
@@ -12,13 +12,14 @@ const FADED = 0.1; // Seconds until nothing is left
 
 // The peaks of a note which can be played, as a list of { time, pitch, left, right }, from the pieces in PitchLines.js. The left and right are how far the window goes, and everything
 // is from the recording. Only peaks with voice on both sides count, or the noise beside it would be heard too. Notes which touch share a peak, which is left out
-// as it can have the pitch of the next one
+// as it can have the pitch of the next one. The pitch is after sliding, see createMove in Notes.js
 export function findPeaks(clip, note, pieces) {
 	const [start, end] = [Math.max(clip.offset, note.start), Math.min(getSourceEnd(clip), note.end)];
+	const getMove = createMove(clip.noteEdges && clip.noteEdges.slides);
 	return pieces.flatMap(({ times, pitches }) => times.flatMap((time, i) => {
 		if (time < start || time >= end || !isInsideVoice(times, pitches, i)) return [];
 		const reach = findReach(times, i, 1 / LOWEST_PITCH);
-		return reach ? [{ time: time, pitch: pitches[i], left: reach[0], right: reach[1] }] : [];
+		return reach ? [{ time: time, pitch: pitches[i] * getMove(time), left: reach[0], right: reach[1] }] : [];
 	}));
 }
 

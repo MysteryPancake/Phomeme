@@ -6,6 +6,7 @@ import { applyChanges, cropChanges, mergeEdges } from "./Notes.js";
 
 const TOUCHING = 0.001; // Seconds
 const SAME_TIME = 1e-6;
+const SLIDE_STEPS = 30; // To find how far an edge can slide. Each halves what's left
 
 function getEdge(clip, isStart) {
 	return isStart ? clip.start : clipEnd(clip);
@@ -64,7 +65,8 @@ function limitTrim(state, edges, distance) {
 	}, distance);
 }
 
-function limitStretch(edges, distance) {
+// The same for stretching them
+export function limitStretch(edges, distance) {
 	return edges.reduce((distance, { clip, isStart }) => {
 		const shortest = Math.min(clip.duration, Math.max(MIN_DURATION, clip.duration * SHORTEST_STRETCH / getStretch(clip)));
 		const longest = Math.max(clip.duration, clip.duration * LONGEST_STRETCH / getStretch(clip));
@@ -73,11 +75,22 @@ function limitStretch(edges, distance) {
 	}, distance);
 }
 
-// Whether a shared edge can only be stretched. Clips which carry on from each other at different speeds would repeat or skip some of the recording if
-// they were trimmed
+// Stretches clips so the edges which are held move by the same distance, or as far as all of them can go. Returns how far that was
+export function stretchEdges(edges, wanted) {
+	const distance = limitStretch(edges, wanted);
+	for (const { clip, isStart } of edges) {
+		const end = clipEnd(clip);
+		changeStretch(clip, getStretch(clip) * (clip.duration + (isStart ? -distance : distance)) / clip.duration);
+		if (isStart) clip.start = end - clip.duration;
+	}
+	return distance;
+}
+
+// Whether a shared edge is stretched without a key, which is when there's a dotted line. Trimming those would only slide the split along, which usually can't
+// be heard. The slip tool does that instead, see slideEdge
 export function mustStretch(state, held, isStart) {
 	const neighbour = findNeighbour(state, held, isStart);
-	return neighbour !== null && (isStart ? carriesOn(neighbour, held) : carriesOn(held, neighbour)) && Math.abs(getStretch(held) - getStretch(neighbour)) > SAME_TIME;
+	return neighbour !== null && (isStart ? carriesOn(neighbour, held) : carriesOn(held, neighbour));
 }
 
 // Moves one end of a clip to a time, by trimming or stretching it. Whatever it touches gets shorter or longer to match, unless it moves alone
@@ -89,13 +102,7 @@ export function moveEdge(state, held, time, isStart, { isStretching = false, isA
 	}
 	const wanted = Math.max(0, time) - getEdge(held, isStart);
 	if (isStretching || mustStretch(state, held, isStart)) {
-		const edges = findSharedEdges(state, held, isStart);
-		const distance = limitStretch(edges, wanted);
-		for (const { clip, isStart } of edges) {
-			const end = clipEnd(clip);
-			changeStretch(clip, getStretch(clip) * (clip.duration + (isStart ? -distance : distance)) / clip.duration);
-			if (isStart) clip.start = end - clip.duration;
-		}
+		stretchEdges(findSharedEdges(state, held, isStart), wanted);
 		return;
 	}
 	// A whole recording has nothing more to reveal, so it's left where it is. Otherwise the clip beside it could never be made shorter
@@ -103,6 +110,50 @@ export function moveEdge(state, held, time, isStart, { isStretching = false, isA
 	const edges = findSharedEdges(state, held, isStart).filter((edge) => !isStuck(edge));
 	const distance = limitTrim(state, edges, wanted);
 	for (const { clip, isStart } of edges) (isStart ? trimStart : trimEnd)(state, clip, getEdge(clip, isStart) + distance);
+}
+
+// Where two clips which carry on from each other with different stretches could be split instead, as the new { start, duration, offset, sourceEnd } of both. The outer
+// ends stay still, so both speeds change slightly, by the same ratio. It's null if that's too fast or slow for either one
+function planSlide(first, second, distance) {
+	const [start, edge, end] = [first.start, second.start + distance, clipEnd(second)];
+	const [before, after] = [edge - start, end - edge];
+	if (before < MIN_DURATION || after < MIN_DURATION) return null;
+	const [low, high] = first.reversed ? [second.offset, getSourceEnd(first)] : [first.offset, getSourceEnd(second)];
+	const [slow, fast] = [before * getStretch(second), after * getStretch(first)];
+	const length = (high - low) * slow / (slow + fast); // Of the recording, for the first clip
+	const split = first.reversed ? high - length : low + length;
+	const places = [{ start: start, duration: before, offset: first.reversed ? split : low, sourceEnd: first.reversed ? high : split }, { start: edge, duration: after, offset: first.reversed ? low : split, sourceEnd: first.reversed ? split : high }];
+	const isPossible = places.every(({ duration, offset, sourceEnd }) => duration / (sourceEnd - offset) >= SHORTEST_STRETCH && duration / (sourceEnd - offset) <= LONGEST_STRETCH);
+	return isPossible ? places : null;
+}
+
+// Moves where one clip changes to the next, for the slip tool. Their outer ends and the recording stay where they are. Clips which overlap keep the same
+// amount of overlap. Returns how far it went
+export function slideEdge(state, firstId, secondId, wanted) {
+	const [first, second] = [firstId, secondId].map((id) => findById(state.clips, id));
+	if (!first || !second) return 0;
+	const isTouching = Math.abs(second.start - clipEnd(first)) < TOUCHING;
+	const edges = isTouching ? findSharedEdges(state, first, false) : [first, second].flatMap((held) => state.clips.filter((clip) => clip === held || (held.link && clip.link === held.link)).map((clip) => ({ clip: clip, isStart: held === second })));
+	if (!carriesOn(first, second) || Math.abs(getStretch(first) - getStretch(second)) <= SAME_TIME) {
+		const distance = limitTrim(state, edges, wanted);
+		for (const { clip, isStart } of edges) (isStart ? trimStart : trimEnd)(state, clip, getEdge(clip, isStart) + distance);
+		return distance;
+	}
+	const pairs = edges.filter(({ isStart }) => !isStart).map(({ clip }) => [clip, findNeighbour(state, clip, false)]).filter(([clip, next]) => next && carriesOn(clip, next));
+	const plan = (distance) => pairs.map(([clip, next]) => planSlide(clip, next, distance));
+	const isPossible = (distance) => plan(distance).every(Boolean);
+	let [most, tooFar] = [isPossible(wanted) ? wanted : 0, wanted];
+	for (let i = 0; i < SLIDE_STEPS && most !== tooFar; i++) {
+		const middle = (most + tooFar) / 2;
+		if (isPossible(middle)) most = middle;
+		else tooFar = middle;
+	}
+	if (most === 0) return 0;
+	plan(most).forEach((places, i) => places.forEach(({ start, duration, offset, sourceEnd }, side) => {
+		Object.assign(pairs[i][side], { start, duration });
+		setSource(pairs[i][side], offset, sourceEnd);
+	}));
+	return most;
 }
 
 // Splits a clip around a boundary inside it, so the parts on both sides can be stretched against each other. The junction is

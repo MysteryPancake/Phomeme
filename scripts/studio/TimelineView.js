@@ -87,6 +87,7 @@ export class TimelineView extends ClipDrawing {
 		this.onGlide = () => {};
 		this.onDraw = () => {}; // Called while drawing, once the clips have been. The pitch of anything it finds is searched
 		this.getTrimEdge = () => null; // Which edges have brackets, from findTrimEdge
+		this.drawSplitTool = () => {}; // Draws where the split tool would split or join, from ClipSplitting
 		this.onRetime = () => {}; // Gets how much longer each beat became
 		this.preview = []; // Where dragged files would land: { row, start, duration }
 		this.snapLine = null;
@@ -543,6 +544,7 @@ export class TimelineView extends ClipDrawing {
 			}
 		}
 		this.drawTrimEdge(context, lanes);
+		this.drawSplitTool(context, lanes);
 		context.fillStyle = "rgba(255, 255, 255, 0.14)";
 		for (const { row, start, duration } of this.preview) {
 			context.fillRect(this.toX(start), rowToY(state.tracks, row) - top, duration / this.zoom, getHeight(state.tracks[row]) - LANE_GAP);

@@ -1,13 +1,14 @@
 // Editing the timeline with the mouse
 
 import { getBoundaries, snapSlip } from "./Boundaries.js";
-import { clipEnd, detachRange, findById, findSnap, fromRecordingTime, getRangeClips, getSourceEnd, linkedIds, MIN_DURATION, moveClips, slipClips, toRecordingTime, trimLinked, yToRow } from "./Clips.js";
+import { clipEnd, detachRange, findById, findSnap, fromRecordingTime, getRangeClips, getSourceEnd, getStretch, linkedIds, MIN_DURATION, moveClips, slipClips, toRecordingTime, trimLinked, yToRow } from "./Clips.js";
 import { getCorners, moveFadeMiddles, moveFades, resetFade, setFadeMiddle } from "./Crossfades.js";
 import { mouseMatches } from "./MouseBindings.js";
 import { snapToGrid } from "./Grid.js";
 import { canMoveLabel, findBlock, isLabelInside, isWordEdge, moveBlock, moveBoundary, moveLabel, SHORTEST_LABEL, stretchWords } from "./Labels.js";
 import { carriesOn, findNeighbour, findSharedEdges, moveEdge, mustStretch, splitJunction } from "./Neighbours.js";
 import { SMALLEST_LABEL } from "./ClipDrawing.js";
+import { ClipSplitting, getSplitCursor } from "./SplitTool.js";
 
 const SNAP_REACH = 8; // Pixels
 const DRAG_START = 3; // Pixels before a click becomes a drag
@@ -17,7 +18,7 @@ const JOIN_REACH = 4; // Pixels from the edge between two clips which join them 
 const SAME_TIME = 1e-6; // Seconds between an end of the range and the edge of a clip which are in the same place
 
 export class TimelineInput {
-	// The actions are { openClip(clip, time), openSentence(clip, time), select(ids), selectGap(track, time), activateTrack(id), activateRow(row), seek(time), startSeek(), endSeek(), setRange(range), join(ids), selectRange(range), finishRange(), clearRange() }
+	// The actions are { openClip(clip, time), openSentence(clip, time), select(ids), selectGap(track, time), activateTrack(id), activateRow(row), seek(time), startSeek(), endSeek(), setRange(range), join(ids), useSplitTool(plan), selectRange(range), finishRange(), clearRange() }
 	constructor(view, project, actions) {
 		this.view = view;
 		this.project = project;
@@ -25,11 +26,13 @@ export class TimelineInput {
 		this.ripplesAllTracks = true; // Whether ripple edits move the clips on every track, or only the edited ones
 		this.canSnap = false; // To the grid
 		this.snapsTo = { clips: true, words: true, phonemes: true }; // These work without the grid, but only when they're close
-		this.chosenTool = "select"; // Or "slip", which moves the recording inside clips instead of the clips, or "ripple", where trimming a clip also moves the ones after it, or "drift" or "glide", which are for the piano roll
+		this.chosenTool = "select"; // Or "split", see SplitTool.js, or "slip", which moves the recording inside clips instead of the clips, or "ripple", where trimming a clip also moves the ones after it, or "drift" or "glide", which are for the piano roll
 		this.hover = null; // Where the mouse last was
 		this.drag = null;
 		this.rulerDrag = null;
 		this.isCtrlHeld = false; // Pinching a trackpad says Ctrl is held when it isn't
+		this.splitting = new ClipSplitting(this);
+		this.view.drawSplitTool = (context, lanes) => this.splitting.draw(context, lanes);
 		this.view.onGlide = () => this.updateDrag();
 		this.view.getTrimEdge = () => this.findTrimEdge();
 		this.view.getFadeHandle = () => this.findFadeHandle();
@@ -41,9 +44,9 @@ export class TimelineInput {
 		return Boolean(this.drag || this.rulerDrag);
 	}
 
-	// If clips are being moved or trimmed, instead of a range or the playhead
+	// If clips are being moved or trimmed, instead of a range or the playhead. The split tool only changes them once the mouse is let go
 	get isEditing() {
-		return Boolean(this.drag && this.drag.type !== "range");
+		return Boolean(this.drag && !["range", "split"].includes(this.drag.type));
 	}
 
 	// The others are for clips, so they do nothing to a recording. The drift and glide tools are only for notes, so clips can still be selected
@@ -87,7 +90,7 @@ export class TimelineInput {
 					changed = true;
 				}
 				if (!changed) return;
-				if (this.drag && ["boundary", "start", "end", "fade"].includes(this.drag.type)) this.apply();
+				if (this.drag && ["boundary", "start", "end", "fade", "split"].includes(this.drag.type)) this.apply();
 				else if (this.hover && !this.drag) this.showCursor(this.hover);
 			});
 		}
@@ -212,7 +215,8 @@ export class TimelineInput {
 			stretch: mouseMatches("stretchWord", e),
 			stretchClip: mouseMatches("stretchClip", e),
 			moveAlone: mouseMatches("moveAlone", e),
-			separate: mouseMatches("separateLabels", e)
+			separate: mouseMatches("separateLabels", e),
+			splitAll: mouseMatches("splitAll", e)
 		};
 	}
 
@@ -274,8 +278,13 @@ export class TimelineInput {
 	findTrimEdge() {
 		const describe = (clip, part, isRipple, { moveAlone }) => part === "start" || part === "end" ?
 			{ edges: this.findMovingEdges(clip, part === "start", isRipple || moveAlone), isRipple: isRipple } : null;
+		const slide = this.drag ? this.drag.slide : this.hover && !this.rulerDrag && this.findSlide(this.hover);
+		if (slide) {
+			const sides = [slide.first, slide.second].map((id, i) => ({ clip: findById(this.project.state.clips, id), isStart: i === 1 })).filter(({ clip }) => clip);
+			return { edges: sides, isRipple: false };
+		}
 		if (this.drag) return this.drag.clip && !this.drag.isSlip ? describe(this.drag.clip, this.drag.type, this.drag.isRipple, this.drag.point) : null;
-		if (!this.hover || this.rulerDrag || this.tool === "slip") return null;
+		if (!this.hover || this.rulerDrag || ["slip", "split"].includes(this.tool)) return null;
 		const junction = this.findJunction(this.hover);
 		if (junction) {
 			const { clip: { track }, start, time, end } = junction;
@@ -316,6 +325,22 @@ export class TimelineInput {
 		};
 	}
 
+	// Which two clips the slip tool would slide the edge between from a point, as { first, second } with their IDs, or null. That's where there's a dotted line or a
+	// crossfade. Anywhere else it slides the recording
+	findSlide({ x, y }) {
+		const hit = this.tool === "slip" && !this.view.isSingle && this.view.findClip(x, y);
+		if (!hit) return null;
+		const { before, after } = this.view.edges.get(hit.clip.id) || {};
+		const time = this.view.toTime(x);
+		const isPressed = (fade, part) => fade && fade.first && fade.second && (hit.part === part || (!fade.isJoin && time >= fade.start && time <= fade.end));
+		const fade = [[before, "start"], [after, "end"]].filter(([fade, part]) => isPressed(fade, part)).map(([fade]) => fade)[0];
+		if (fade) return { first: fade.first.id, second: fade.second.id };
+		const ids = this.findContinuedClips({ x, y });
+		if (!ids) return null;
+		const [first, second] = [...ids].map((id) => findById(this.project.state.clips, id)).sort((a, b) => a.start - b.start);
+		return { first: first.id, second: second.id };
+	}
+
 	// The clips on both sides of an edge, as IDs, if the second carries on from the first. Otherwise it's null
 	findContinuedClips({ x, y }) {
 		const hit = this.view.isSingle ? null : this.view.findClip(x, y);
@@ -328,17 +353,22 @@ export class TimelineInput {
 	// The clips which show the handles of their fades. While dragging one, it's only the clip it belongs to, wherever the mouse goes
 	findFadeClips() {
 		if (this.drag) return this.drag.fade ? [this.drag.clip] : [];
-		return this.hover && !this.rulerDrag && this.tool !== "slip" ? this.view.findFadeClips(this.hover.x, this.hover.y) : [];
+		return this.hover && !this.rulerDrag && !["slip", "split"].includes(this.tool) ? this.view.findFadeClips(this.hover.x, this.hover.y) : [];
 	}
 
 	// Which part of a fade is being dragged, or is under the mouse
 	findFadeHandle() {
 		if (this.drag) return this.drag.fade || null;
-		return this.hover && !this.rulerDrag && this.findTarget(this.hover).fade || null;
+		return this.hover && !this.rulerDrag && this.tool !== "split" && this.findTarget(this.hover).fade || null;
 	}
 
 	showCursor(point) {
 		this.view.queueDraw(); // For the brackets on the edge under the mouse
+		const plan = this.tool === "split" && this.splitting.find(point);
+		if (plan) {
+			this.view.lanes.style.cursor = getSplitCursor(plan);
+			return;
+		}
 		const { x, y } = point;
 		const { hit, timing, fade } = this.findTarget(point);
 		if (fade) {
@@ -384,7 +414,7 @@ export class TimelineInput {
 
 	// The edge of a clip which is in the same place as the end of the range at a point, as { clip, part }, or null. Dragging moves both, like in Audacity
 	findSharedEdge(x, y) {
-		const rangeEnd = this.view.isSingle ? null : this.findRangeEnd(x, y);
+		const rangeEnd = this.view.isSingle || this.tool === "split" ? null : this.findRangeEnd(x, y);
 		const track = rangeEnd && this.project.state.tracks[this.view.toRow(y)];
 		if (!track) return null;
 		const isShared = (clip, part) => Math.abs((part === "start" ? clip.start : clipEnd(clip)) - this.view.range[rangeEnd]) < SAME_TIME;
@@ -404,8 +434,8 @@ export class TimelineInput {
 	findRangeEnd(x, y) {
 		const range = this.view.range;
 		if (!range || !this.view.isBesideRange(x, y)) return null;
-		// Slipping is for the clip instead
-		if (this.tool === "slip" && this.view.findClip(x, y)) return null;
+		// Slipping and splitting are for the clip instead
+		if (["slip", "split"].includes(this.tool) && this.view.findClip(x, y)) return null;
 		const start = this.view.toX(range.start);
 		const end = this.view.toX(range.end);
 		const toStart = Math.abs(x - start);
@@ -435,6 +465,7 @@ export class TimelineInput {
 	press(e) {
 		if (e.button !== 0 || this.isDragging) return;
 		const point = this.getPoint(e);
+		if (this.tool === "split" && this.splitting.press(e, point)) return;
 		const { hit, timing, fade, isShared } = this.findTarget(point);
 		const { selection, range } = this.view;
 		const piece = timing || fade ? null : this.findPiece(point);
@@ -466,6 +497,7 @@ export class TimelineInput {
 		};
 		// Clicking does the same as usual, so these only begin once it's dragged
 		this.drag.isSlip = this.tool === "slip" && hit !== null;
+		this.drag.slide = this.drag.isSlip ? this.findSlide(point) : null;
 		this.drag.toDetach = piece;
 		this.drag.toStretch = timing || fade ? null : this.findJunction(point);
 		this.drag.canRipple = this.tool === "ripple" && !piece && (this.drag.type === "start" || this.drag.type === "end") && !rangeEnd;
@@ -483,6 +515,10 @@ export class TimelineInput {
 			return;
 		}
 		this.drag.point = point;
+		if (this.drag.type === "split") {
+			this.apply();
+			return;
+		}
 		if (!this.drag.moved) {
 			if (Math.hypot(point.x - this.drag.startX, point.y - this.drag.startY) < DRAG_START) return;
 			this.start();
@@ -508,6 +544,10 @@ export class TimelineInput {
 			drag.type = "slip";
 			// Pressing below its name doesn't select it
 			if (!this.view.selection.has(drag.clip.id)) this.actions.select(new Set([...drag.kept, drag.clip.id]));
+			if (drag.slide) {
+				drag.type = "slide";
+				drag.clip = findById(this.project.state.clips, drag.slide.second); // Its start is what moves
+			}
 		}
 		if (drag.isShared && !this.view.selection.has(drag.clip.id)) this.actions.select(drag.hitIds);
 		this.prepare();
@@ -585,6 +625,7 @@ export class TimelineInput {
 		// Only line up with things which aren't moving
 		const moving = drag.type === "range" ? new Set() : drag.type === "bar" ? this.view.selection :
 			drag.type === "start" || drag.type === "end" ? new Set(this.findMovingEdges(drag.clip, drag.type === "start", drag.isRipple, state).map(({ clip }) => clip.id)) : linkedIds(state, new Set([drag.clip.id]));
+		if (drag.type === "slide") for (const id of linkedIds(state, new Set([drag.slide.first]))) moving.add(id);
 		if (drag.isRipple) {
 			for (const clip of state.clips) {
 				if (clip.track === drag.clip.track && clip.start > drag.clip.start) moving.add(clip.id);
@@ -781,6 +822,10 @@ export class TimelineInput {
 
 	apply() {
 		const { type, clip, point, startTime, startRow, moved, piece } = this.drag;
+		if (type === "split") {
+			this.showCursor({ ...point, y: this.drag.startY });
+			return;
+		}
 		if (!moved) return;
 		const moveBy = this.view.toTime(point.x) - startTime;
 		if (type === "range") {
@@ -814,6 +859,13 @@ export class TimelineInput {
 			const time = fade.time + moveBy;
 			const to = time + this.snap([time], { nearby: this.getBoundaries(clip) });
 			this.project.update((state) => moveFades(state, this.drag.corners, fade.isStart, to - fade.time));
+		} else if (type === "slide") {
+			const { first: firstId, second: secondId } = this.drag.slide;
+			const [first, second] = [firstId, secondId].map((id) => findById(this.drag.prepared.clips, id));
+			// Words stay where they are, unless the speeds have to change
+			const nearby = getStretch(first) === getStretch(second) ? [first, second].flatMap((clip) => this.getBoundaries(clip, true)) : [];
+			const distance = moveBy + this.snap([...new Set([second.start, clipEnd(first)])].map((time) => time + moveBy), { nearby: nearby });
+			this.project.update((state) => { this.actions.slide(state, firstId, secondId, distance); });
 		} else if (type === "slip") {
 			this.view.snapLine = null;
 			const distance = point.noSnap ? moveBy : this.snapSlip(clip, moveBy);
@@ -842,6 +894,10 @@ export class TimelineInput {
 	release() {
 		if (!this.drag) return;
 		const { type, clip, moved, timing, following } = this.drag;
+		if (type === "split") {
+			this.splitting.release();
+			return;
+		}
 		if (!moved) {
 			this.click();
 		} else if (type === "range") {
@@ -881,7 +937,7 @@ export class TimelineInput {
 	// Between clips, it selects the gap
 	doubleClick(e) {
 		const { x, y } = this.getPoint(e);
-		if (this.isDragging) return;
+		if (this.isDragging || (this.tool === "split" && this.view.findClip(x, y))) return;
 		const { fade } = this.findTarget(this.getPoint(e));
 		if (fade) {
 			this.project.change((state) => fade.part === "middle" ? setFadeMiddle(state, fade.clip.id, fade.isStart) : resetFade(state, fade.clip.id, fade.isStart));

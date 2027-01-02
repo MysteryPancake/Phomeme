@@ -33,6 +33,7 @@
 				<button id="loop" class="icon" title="Loop" aria-label="Loop" aria-pressed="false"><span class="picture loop"></span></button>
 				<div id="tools" class="group" role="group" aria-label="Tools">
 					<button id="selectTool" class="icon" title="Select tool" aria-label="Select tool" aria-pressed="true"><span class="picture select"></span></button>
+					<button id="splitTool" class="icon" title="Split tool" aria-label="Split tool" aria-pressed="false"><span class="picture split"></span></button>
 					<button id="slipTool" class="icon" title="Slip tool" aria-label="Slip tool" aria-pressed="false"><span class="picture slip"></span></button>
 					<button id="rippleTool" class="icon" title="Ripple edit tool" aria-label="Ripple edit tool" aria-pressed="false"><span class="picture ripple"></span></button>
 					<button id="driftTool" class="icon" title="Pitch drift tool" aria-label="Pitch drift tool" aria-pressed="false"><span class="picture drift"></span></button>
@@ -205,13 +206,16 @@
 							<dt>Change the height of the piano keys</dt><dd>Hold Ctrl and scroll over them</dd>
 							<dt>Move a clip</dt><dd>Drag its name, or any word or phoneme’s label</dd>
 							<dt>Move a word or phoneme in single view</dt><dd>Drag its label. Words take their phonemes with them, and phonemes stay inside their word</dd>
-							<dt>Move the edge between two clips which touch</dt><dd>Drag it. Hold Shift to stretch them, or Ctrl to only change one</dd>
+							<dt>Move the edge between two clips which touch</dt><dd>Drag it. Hold Shift to stretch them, or Ctrl to only change one. If the line is dotted, they stretch without Shift</dd>
+							<dt>Move a dotted line or a crossfade without changing the timing</dt><dd>Drag it with the slip tool. What crosses a dotted line takes the pitch of the note it joins. The edge between any two notes on the piano roll works the same way</dd>
+							<dt>Make a note longer or shorter</dt><dd>Drag its start or end on the piano roll. The keys and tools are the same as for clips</dd>
 							<dt>Stretch words against each other</dt><dd>Hold Shift and drag the line between them</dd>
 							<dt>Join clips</dt><dd>Double click a dotted line between them, or press J with the mouse or playhead there</dd>
 							<dt>Trim a clip and move the ones after it</dt><dd>Drag its edges with the ripple edit tool. Hold Shift to stretch it or a word inside it, or Ctrl to leave the others where they are</dd>
 							<dt>Slip the recording inside a clip</dt><dd>Drag the clip with the slip tool</dd>
 							<dt>Select a range</dt><dd>Drag across empty space or a waveform</dd>
 							<dt>Select a word or phoneme</dt><dd>Double click within it</dd>
+							<dt>Split or join with the mouse</dt><dd>Choose the split tool and click a clip or note. Click where two meet to join them again. Hold the mouse to adjust where it splits before letting go, or hold Shift to do every track</dd>
 							<dt>Split a clip</dt><dd>Put the mouse where it should be split and press K. If the mouse isn't over a clip, it's split at the playhead</dd>
 							<dt>Split out a word or phoneme</dt><dd>Hold Shift and drag it. Anywhere in a word works, or drag a phoneme by its label</dd>
 							<dt>Split out the selected time</dt><dd>Hold Shift and drag inside it</dd>

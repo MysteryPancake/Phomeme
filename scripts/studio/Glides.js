@@ -4,7 +4,7 @@
 import { clipEnd, findById, fromRecordingTime, getStretch, toRecordingTime } from "./Clips.js";
 import { BRACKET_WIDTH, drawBracket, LONGEST_ARM } from "./ClipDrawing.js";
 import { findCrossfades, getUsualLength, limitCrossfade, limitCrossfadeSide, placeCrossfade, resetCrossfade, resizeCrossfade } from "./Crossfades.js";
-import { applyChanges, findChange, findGlide, GLIDE, measureGlide, moveGlideSide, planChanges, resizeGlide, toNumber } from "./Notes.js";
+import { applyChanges, findChange, findGlide, GLIDE, measureGlide, moveGlideSide, movePitches, planChanges, resizeGlide, toNumber } from "./Notes.js";
 import { count } from "./Page.js";
 
 const TIME_PER_PIXEL = 0.002; // Seconds
@@ -41,7 +41,7 @@ export class Glides {
 		const known = this.measured.get(all);
 		if (!known.has(index)) {
 			const { times, pitches } = this.studio.library.pitchLines.getLine(this.roll.getFile(clip)).pieces[all[index].piece];
-			known.set(index, measureGlide(times, pitches, all[index - 1], all[index]));
+			known.set(index, measureGlide(times, movePitches(times, pitches, clip.noteEdges && clip.noteEdges.slides), all[index - 1], all[index]));
 		}
 		return known.get(index);
 	}

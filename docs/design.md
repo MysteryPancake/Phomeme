@@ -84,7 +84,7 @@ This is only possible when the recording's next label matches the one being repl
 ## The editor
 A multitrack audio editor with tools specific to phonetics.
 - Loads audio with any supported alignment, or creates the alignment itself
-- Dragging a clip's edge trims it, Shift+dragging the edge stretches it. Where two clips touch, both change so the outer ends stay still, unless Ctrl is held. Clips which carry on from each other look like one clip with a dotted line, and J joins them. On edges and boundaries, the author wants Shift to always mean stretching. Inside a clip it splits instead
+- Dragging a clip's edge trims it, Shift+dragging the edge stretches it. Where two clips touch, both change so the outer ends stay still, unless Ctrl is held. A dotted edge stretches without Shift. Clips which carry on from each other look like one clip with a dotted line, and J joins them. On edges and boundaries, the author wants Shift to always mean stretching. Inside a clip it splits instead
 - All editing is nondestructive: clips store settings, and the source audio is never changed
 - Settings have "reset to defaults" buttons
 - Processing is optional. pitch correction, stretching, alignment to labels and so on are each switched on separately. Most are off unless they make sense for the task. A clip with nothing switched on plays the original audio untouched
@@ -117,7 +117,7 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - Don't fill empty panels with instructions such as "Import some audio to begin"
 - Don't explain what people already expect, such as "Undo brings everything back". Tooltips only name the thing, and messages only say what happened
 - Shortcuts should work while things are being dragged, such as splitting repeatedly while moving a clip or the playhead, unless that would break something
-- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Z, X, C, V and B for the select, slip, ripple edit, pitch drift and pitch glide tools, in the same order as their buttons. They were Q, W, E and D before. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K.
+- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Z, X, C, V, B and N for the select, split, slip, ripple edit, pitch drift and pitch glide tools, in the same order as their buttons. They were Q, W, E and D before. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K.
 - Enter confirms and Escape cancels or closes, everywhere that makes sense, so the editor can be used more from the keyboard. For example, in the Add preset window Enter adds what's ticked and Escape closes it. New windows, menus and text boxes should do the same
 - Right clicking matters. Everything which can be selected should have its own menu, and the browser's menu shouldn't appear
 - Anything the user changes should have a way to reset it, which puts back everything about it. The author asked for this after Reset only put back the timing of a word, and not its text
@@ -151,7 +151,7 @@ When several things are selected and they have different values, a control can't
 - It's one undo, like any other drag
 
 ### Tools
-A toolbar like FL Studio's, in the top bar. It used to be above the track names, but moved when the track list was hidden, and the author didn't like the spacing changing. The author asked for a select tool, with the text cursor as its icon, and a slip tool, which slides the recording inside a clip as if the clip were a window into it. They later asked for Premiere Pro's ripple edit tool, where trimming or extending a clip pushes everything after it. Apart from that, it should work the same as the select tool everywhere. Its icon is a bracket and an arrow, `]->`, as Premiere's looked too much like the slip tool's. More may follow.
+A toolbar like FL Studio's, in the top bar. It used to be above the track names, but moved when the track list was hidden, and the author didn't like the spacing changing. The author asked for a select tool, and a slip tool, which slides the recording inside a clip as if the clip were a window into it. They later asked for Premiere Pro's ripple edit tool, where trimming or extending a clip pushes everything after it. Apart from that, it should work the same as the select tool everywhere. Its icon is a bracket and an arrow, `]->`, as Premiere's looked too much like the slip tool's. They then asked for a split tool beside the select tool, as K and J are hard to reach. Clicking splits a clip or note, and clicking there again joins it, on both the tracks and the piano roll. Its icon is scissors on a dotted line, and the select tool's is a dotted rectangle like a box selection, which was a text cursor before. More may follow.
 
 ### Grid and snapping
 Changing the tempo keeps clips on the same bar and beat, as the author asked. They also stretch to match. The author asked for a tempo and time signature next to the time, which affect the grid and snapping, and for a menu of snap sizes like FL Studio's and Audacity's. They're in the top bar, like FL Studio: clicking the magnet turns snapping on or off, and the dropdown beside it picks the size. It's off by default. The background alternates every 4 bars in 4/4 and every 3 in 3/4, at any zoom, which the author confirmed is what FL Studio does. Snapping should work like FL Studio's, so moving clips and the playhead both follow the grid. Clips, words and phonemes have their own switches in the same menu. The author wants them on by default, wherever they make sense, and to work even when the grid's snapping is off.
@@ -169,7 +169,7 @@ The playhead can be moved, and playback starts from it. It plays even when there
 - Dragging a file, clip or track into the blank space below the tracks adds as many as it takes to reach the mouse. A dragged track goes below the new ones
 - Anything with edges, such as clips, the selected time, words and phonemes, should work the same: drag an edge to move it, and click it to move the playhead there
 - Edits to one side of a clip should show which side, with a bracket like Premiere Pro's on the edge of the clip. The author asked for this, as it was hard to tell which clip would change when two touch. They found a thick red one with a dark outline ugly, and wanted a flat design. It should be thin and see-through, as 4 pixels at 80% was too much
-- The mouse's shape should show what it can do: an open hand over anything which can be moved, a closed one while moving it, arrows over edges, the normal pointer over the ruler, which moves the playhead, and the text cursor where a range can be selected (the author finds the crosshair ugly)
+- The mouse's shape should show what it can do: an open hand over anything which can be moved, a closed one while moving it, arrows over edges, the normal pointer over the ruler, which moves the playhead, and the text cursor where a range can be selected or the split tool would split (the author finds the crosshair ugly, so never use it)
 - Importing from the timeline's right click menu puts the file where the click was
 - Clips can be dragged to begin before 0:00. That part is hidden and silent, but not lost
 - The grid is always visible, even with no tracks or clips, like FL Studio
@@ -261,7 +261,7 @@ The author agreed to this plan for changing them:
 - A pitch glide tool, like Melodyne's, changes how long the pitch takes between notes. It works on one glide or those of every selected note. Between clips it changes how long the crossfade is. The author renamed it from pitch transition
 - Notes can be split and joined, without splitting the clip or changing the transcript
 - Deleting notes should feel like deleting clips, including ripple delete. It cuts them out of the clip. Cut and copy work on them too, and pasting makes clips
-- Only the pitch at first. Moving notes sideways needs the stretch to change partway through a clip
+- Dragging the edges of notes changes their timing with the same keys and tools as clips, and splits the clip to do it. Everything without a pitch between two notes is one piece, which is squashed or stretched as they change. Notes can't be moved sideways for now
 
 **Suggestions:**
 - Moving a box up or down shifts the whole curve inside it, so the natural movement of the voice is kept. Flattening it towards the note would be a separate control, off by default

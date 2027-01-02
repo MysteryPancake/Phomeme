@@ -5,7 +5,7 @@ const LONGEST_PERIOD = 1.7; // How many periods apart two peaks can be before th
 const SETTLED_TIME = 0.08; // Seconds the pitch has to stay in one place
 const SETTLED_RANGE = 1; // Semitones it can wander by while it does
 const SMALLEST_STEP = 1; // Semitones between two places, or they're the same note
-const SHORTEST_NOTE = 0.03; // Seconds. Anything shorter joins the note it touches
+export const SHORTEST_NOTE = 0.03; // Seconds. Anything shorter joins the note it touches
 const SAME_EDGE = 0.014; // Seconds between two times which mean the same edge. Under half of the shortest note, so it's never unclear which
 const FEWEST_PERIODS = 3; // Or it's probably not a voice
 export const GLIDE = 0.04; // Seconds to move between two notes which touch, if they were shifted differently
@@ -106,8 +106,8 @@ function findClosest(times, time, from, last) {
 }
 
 // Divides the pitch into notes, as { start, end, pitch }, which is the middle one. The boundaries are where words start and end, in order.
-// The edges are where the user split or joined notes, see changeEdges. Notes joined across noise or silence also have "gaps", a list of { start, end }
-export function findNotes(times, pitches, boundaries = [], { cuts: wanted = [], joins = [] } = {}) {
+// The edges are where the user split, joined or slid notes, see changeEdges. Sliding only changes the pitch of notes, not where they're divided. Notes joined across noise or silence also have "gaps", a list of { start, end }
+export function findNotes(times, pitches, boundaries = [], { cuts: wanted = [], joins = [], slides } = {}) {
 	const numbers = Array.from(pitches, toNumber);
 	const notes = [];
 	let next = 0; // Boundary
@@ -145,7 +145,25 @@ export function findNotes(times, pitches, boundaries = [], { cuts: wanted = [], 
 			Object.assign(note, { start: times[note.first], end: times[last] });
 		});
 	}
-	return notes.map(({ first, last, ...note }) => ({ ...note, pitch: getMiddlePitch(pitches.slice(first, last + 1)) }));
+	const moved = movePitches(times, pitches, slides);
+	return notes.map(({ first, last, ...note }) => ({ ...note, pitch: getMiddlePitch(moved.slice(first, last + 1)) }));
+}
+
+// The time of the peak where a note would be split, or null if it's too close to either end. This is the same as adding a cut in findNotes, but quick enough to follow the
+// mouse. Anywhere in the noise between joined notes takes them apart again
+export function findCutTime(times, { start, end, gaps = [] }, time) {
+	if (time <= start || time >= end) return null;
+	const gap = gaps.find((gap) => time > gap.start && time < gap.end);
+	if (gap) return (gap.start + gap.end) / 2;
+	let [low, high] = [0, times.length - 1];
+	while (low < high) {
+		const middle = (low + high) >> 1;
+		if (times[middle] < time) low = middle + 1;
+		else high = middle;
+	}
+	const place = low > 0 && time - times[low - 1] < times[low] - time ? times[low - 1] : times[low];
+	const edges = [start, end, ...gaps.flatMap((gap) => [gap.start, gap.end])];
+	return edges.every((edge) => Math.abs(place - edge) >= SHORTEST_NOTE) ? place : null;
 }
 
 // What's between notes, such as an "s", as { start, end, pitch }. It has no pitch, so it gets the one of the closest note, and "middle" is a time inside that
@@ -166,25 +184,62 @@ export function findUnpitched(notes, start, end) {
 }
 
 /* Where the user split and joined notes. A clip stores this as { cuts, joins }, which are lists of times in the recording. Joins take away an edge which would be
-there otherwise */
+there otherwise. If any were moved with the slip tool it also has "slides", see createMove */
 
 // Splits or joins at a time. Returns undefined if there's nothing left to store
-export function changeEdges({ cuts = [], joins = [] } = {}, time, isCut) {
+export function changeEdges({ cuts = [], joins = [], slides } = {}, time, isCut) {
 	const [same, opposite] = isCut ? [cuts, joins] : [joins, cuts];
 	const kept = opposite.filter((other) => !isSameEdge(other, time));
 	const added = kept.length < opposite.length ? same : [...same.filter((other) => !isSameEdge(other, time)), time].sort((a, b) => a - b);
-	if (kept.length + added.length === 0) return undefined;
-	return isCut ? { cuts: added, joins: kept } : { cuts: kept, joins: added };
+	if (kept.length + added.length === 0 && !slides) return undefined;
+	return { ...(isCut ? { cuts: added, joins: kept } : { cuts: kept, joins: added }), ...(slides ? { slides } : {}) };
 }
 
 // For clips which become one. Each is given as { edges, start, end }
 export function mergeEdges(list) {
-	const [cuts, joins] = ["cuts", "joins"].map((name) => list.flatMap(({ edges, start, end }) => edges ? edges[name].filter((time) => time >= start && time < end) : []).sort((a, b) => a - b));
-	return cuts.length + joins.length > 0 ? { cuts, joins } : undefined;
+	let [cuts, joins] = ["cuts", "joins"].map((name) => list.flatMap(({ edges, start, end }) => edges ? edges[name].filter((time) => time >= start && time < end) : []).sort((a, b) => a - b));
+	// Each clip only keeps what its slides do inside it, unless they all have the same one
+	const slides = [];
+	const shared = new Set();
+	const has = ({ edges }, key) => Boolean(edges && edges.slides) && edges.slides.some((slide) => JSON.stringify(slide) === key);
+	for (const { edges, start, end } of list) {
+		for (const slide of edges && edges.slides || []) {
+			const key = JSON.stringify(slide);
+			if (list.every((part) => has(part, key))) {
+				if (!shared.has(key)) slides.push(slide);
+				shared.add(key);
+				continue;
+			}
+			const names = ["start", "end", "recordedStart", "recordedEnd", "edge", "recordedEdge"];
+			const cropped = { ...slide, ...Object.fromEntries(names.map((name) => [name, Math.max(start, Math.min(end, slide[name]))])) };
+			if (cropped.edge === cropped.recordedEdge) continue;
+			slides.push(cropped);
+			if (cropped.edge !== slide.edge && !cuts.some((time) => isSameEdge(time, cropped.edge))) cuts = [...cuts, cropped.edge].sort((a, b) => a - b);
+		}
+	}
+	return cuts.length + joins.length + slides.length > 0 ? { cuts, joins, ...(slides.length > 0 ? { slides } : {}) } : undefined;
 }
 
-export function areEdges(edges) {
-	return [edges.cuts, edges.joins].every((list) => Array.isArray(list) && list.every((time) => Number.isFinite(time) && time >= 0)) && edges.cuts.length + edges.joins.length > 0;
+export function areEdges({ cuts, joins, slides = [] }) {
+	return [cuts, joins].every((list) => Array.isArray(list) && list.every((time) => Number.isFinite(time) && time >= 0)) && cuts.length + joins.length + slides.length > 0 &&
+		Array.isArray(slides) && slides.every((slide) => slide !== null && typeof slide === "object" && isGlide(slide) && [slide.edge, slide.recordedEdge].every((time) => Number.isFinite(time) && time >= 0));
+}
+
+// Where the slip tool slid the edge between two notes, the change from one pitch to the other happens at another time. Each slide is like a glide, as { start, end,
+// recordedStart, recordedEnd, from, to, edge, recordedEdge }, where the edges are between the notes. Returns a function which gives how much to multiply the recorded pitch by at a time.
+// It comes before every other change, as if it was recorded like that
+export function createMove(slides = []) {
+	return (time) => slides.reduce((ratio, { start, end, recordedStart, recordedEnd, from, to }) => {
+		const progress = getProgress(time, start, end) - getProgress(time, recordedStart, recordedEnd);
+		return progress === 0 ? ratio : ratio * Math.pow(to / from, progress);
+	}, 1);
+}
+
+// The pitch at each peak after sliding
+export function movePitches(times, pitches, slides) {
+	if (!slides) return pitches;
+	const getMove = createMove(slides);
+	return pitches.map((pitch, i) => pitch * getMove(times[i]));
 }
 
 /* Changes to notes. A clip only stores those which were changed, as a list of { start, end, shift } in order. The shift is a ratio, and the times are in the recording,

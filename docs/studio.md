@@ -7,6 +7,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 - Moving, trimming, splitting, copying and deleting clips, on any number of tracks
 - Exporting the session or a time selection as stereo or mono WAV or MP3
 - Recording from a chosen microphone, while hearing the other tracks
+- Splitting and joining clips and notes by clicking them, with the split tool
 - Sliding the recording inside a clip, with the slip tool
 - Trimming or stretching a clip and moving the ones after it, with the ripple edit tool
 - Moving the edge between two clips which touch, stretching words against each other, and joining clips, see "Neighbouring clips"
@@ -96,6 +97,9 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `SpectrogramSplit.js` | How much of single view the spectrogram takes up, and whether it's shown |
 | `Notes.js` | Divides the pitch of a recording into notes, and describes those which were changed |
 | `PianoRoll.js` | The piano roll, with its keys, size and scrolling |
+| `NoteEdges.js` | Dragging the start and end of notes |
+| `NoteSlides.js` | Slides the edge between two notes, and the pitch with it |
+| `NoteTiming.js` | Splits clips around notes to change their timing |
 | `NoteEditing.js` | Selecting notes, moving them up or down, splitting, joining, and the pitch drift tool |
 | `Glides.js` | The pitch glide tool, which changes how long the pitch takes between notes, and how long crossfades are |
 | `PitchDetection.js` | The pitch detection settings of recordings, and their part of the Clip panel |
@@ -138,6 +142,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Folders.js` | The folders the user has picked, which the browser remembers |
 | `HandleHistory.js` | Keeps recent session and folder handles in separate IndexedDB databases |
 | `FileFinder.js`, `MissingFiles.js` | Working out which files are the missing ones, and the window which lists them |
+| `SplitTool.js` | The split tool, on the tracks and the piano roll |
 | `Neighbours.js` | Shared edges of clips which touch, and joining clips |
 | `Spinners.js` | Wheels over the timeline and piano roll where something is loading |
 | `NumberEditing.js` | Text boxes for numbers, which can be dragged and scrolled |
@@ -328,11 +333,12 @@ The line in a fade can still step by a semitone or two while dragging. That's re
 - Click a note or drag a box to select, with the same keys as clips to add or remove. Ctrl+A selects every note if the piano roll was used last, which is the "notes" area in `setArea`. Delete then only affects notes, never a selected clip
 - Delete and ripple delete work like they do for clips, as the author asked. `removeParts` cuts the time of the notes out of their clip, and out of anything linked to it, so trimming can bring them back. Other clips which overlap it are left alone, unless every track ripples. Sounds between selected notes which are beside each other are deleted with them, or every "s" would be left behind, but those before the first and after the last stay
 - Cut, copy and ripple cut also work on notes, as the author asked. They're copied as ordinary clips by `copyParts`, which has the same rules as deleting, so pasting them is the same as pasting clips and they can go in any session. Deleting part of a selected clip keeps what's after it selected, and joining clips here keeps the selection from before, or other notes would become ghosts. `canCopy` decides between notes and clips
-- A dotted line shows where the user split a note, like between clips which carry on from each other. It's for splits in `noteEdges`, not the edges which were found. `findClipCuts` also finds notes which are cut because their clip was split on the tracks, if both clips still carry on. Those look the same, as the author asked, and J or double clicking the line joins the clips
+- A dotted line shows where the clip was split, if both halves still carry on from each other, the same as on the tracks. `findClipCuts` finds those, and J or double clicking the line joins the clips. Notes which were split without splitting their clip used to have one too, but the author found it too busy. That's only how it looks: splits in `noteEdges` still work the same
+- Dragging the start or end of a note changes its timing, see "Timing of notes"
 - Drag any selected note to move all of them by whole rows. The author wanted this to work like Melodyne, so notes which are slightly off a key stay that way. The key for ignoring snapping, which is Alt like in Melodyne, moves them freely. The magnet button is only for time
 - Double click a selected note to put all of them on their closest keys, or right click for "Snap to keys". The first click leaves only one selected, so `pressed` remembers what was before it. The others are still drawn as selected for `DOUBLE_CLICK_TIME`, or they'd flash, see `narrow`. Double clicks have to change every selected note, which the author noticed they didn't always:
   - `undoShaking` puts back what moving the mouse by a few pixels during either click did. Going past `MOST_SHAKE` makes it a drag, not a double click
-  - Where two notes meet, it only joins them if there's a dotted line or fewer than two notes were selected, as nothing shows where other edges are
+  - Where two notes meet, it only joins them if the user split them there or fewer than two notes were selected, as nothing shows where other edges are
   - Pressing a note brings its track to the front, and `heldTracks` keeps the tracks of the other selected notes from becoming ghosts
 - The pitch drift tool, V, is beside the other tools, after a gap as the author asked, since it and the pitch glide tool are for notes instead of clips. Dragging down brings the pitch closer to the middle of each note, and dragging up takes it further away, by 1% for each pixel. 100% is how it was recorded, 0% is flat and below that is upside down. `WIDEST_DRIFT` is the most either way, which is 1000%, as the author asked. Double clicking makes the selected notes flat, or puts them back to 100% if they're all flat already, as the author asked. On the timeline it's the same as the select tool
 - The pitch glide tool, B, changes how long the pitch takes to get from one note to the next, as the author asked. It's meant to be like Melodyne's, and works on notes which were never moved too:
@@ -345,18 +351,40 @@ The line in a fade can still step by a semitone or two while dragging. That's re
   - Double clicking a crossfade cuts it, or puts it back to what clips like those usually have. That's `USUAL_SETTINGS.fade` if they usually have none. Only undo can bring back an overlap. "Reset pitch of note" leaves crossfades alone, as they change more than the pitch
 - Clicking nothing moves the playhead, like on the timeline, and has the same cursor, as the author asked. It snaps like clicking the front track would. It keeps the time selection, which only the timeline clears. Dragging selects with a box instead, and leaves the playhead where it is. The time selection isn't drawn on the piano roll, as the author asked, but it decides which notes are shown
 - The arrow keys move them by a row, or an octave with Shift. Right clicking has "Reset pitch of note"
-- K splits a note where the mouse is, or at the playhead if the mouse isn't over any, as the author asked. Selected notes come first there. Right clicking has it too. J joins selected notes which are beside each other. If there are none, it joins the note under the mouse, the only selected one or the one at the playhead, in that order, to the one beside it on the closest side. So J straight after K undoes the split. Double clicking the edge between two which touch also joins them, unless several notes are selected and there's no dotted line. These are the same commands as for clips. The mouse decides which they're for if it's over the piano roll or a clip, or else whichever was used last
+- K splits a note where the mouse is, or at the playhead if the mouse isn't over any, as the author asked. Selected notes come first there. Right clicking has it too. J joins selected notes which are beside each other. If there are none, it joins the note under the mouse, the only selected one or the one at the playhead, in that order, to the one beside it on the closest side. So J straight after K undoes the split. Double clicking the edge between two which touch also joins them, unless several notes are selected and the user didn't split them there. These are the same commands as for clips. The mouse decides which they're for if it's over the piano roll or a clip, or else whichever was used last
 - Notes with noise or silence between them can be joined, as it's hard to see that they don't touch. The note then has `gaps`, and splitting it inside one takes it apart again. It can only happen once everything between them has been searched, which is when they have the same `piece`. Notes can't be shorter than `SHORTEST_NOTE`
 - If joined notes were changed differently, the longest one's pitch and drift are used for all of it, like joining clips
 - The selection is a list of times inside notes, as notes have no IDs and are found again whenever more of the pitch is known. It isn't saved or undone
 
 A clip stores what was changed as `notes`, a list of `{ start, end, shift }`, with `{ drift, center }` too if the drift was changed. The center is the pitch of the note in the recording. Times are in the recording, so trimming, stretching, reversing and splitting need nothing special, and the shift is a ratio which multiplies the Pitch knob. Joining clips keeps the part each one had. Sentences drop them if the recording changes:
-- Splits and joins are in `noteEdges`, as `{ cuts, joins }`. Joins are the edges which were taken away. `findNotes` applies both after finding its own, and times within `SAME_EDGE` are the same edge, as it can move slightly when more of the pitch is known. They don't change the sound, or the transcript
+- Splits and joins are in `noteEdges`, as `{ cuts, joins }`. Joins are the edges which were taken away. `findNotes` applies both after finding its own, and times within `SAME_EDGE` are the same edge, as it can move slightly when more of the pitch is known. They don't change the sound, or the transcript. Edges moved with the slip tool also have `slides` in there, which do change the sound, see "Sliding the edge between notes"
 - `createShift` turns the list into a function. It needs the pitch in the recording for the drift. `ShiftWorker.js` gives it to the PSOLA library, which passes it the pitch between each two peaks, and the pitch line uses the same one until the sound is ready, so it doesn't jump once it is
 - If a glide was changed, the second note has a `glide`. `measureGlide` finds when the recording goes from one note to the other, by trying many smooth curves and keeping the closest. `createShift` takes that curve out of the pitch and puts one of the new length in, so vibrato and anything else on the way is kept, and the recorded length changes nothing. Notes which were moved or flattened use the new curve as well
 - Otherwise, notes which touch glide into each other over `GLIDE`, which is a guess nobody has compared by ear. The notes beside a moved one are stored too, with a shift of 1, as a gap in the list means there's silence and nothing to glide to
 - Only the grains near whatever changed are made again, see "Only making what changed" in `psola.md`. `ShiftWorker.js` remembers the last result of each clip for this, up to `MOST_KEPT`. Moving a note in the 259 second "Babysitter" by Rosen takes about 0.15 seconds, which was 2.2
 - The first change to a clip needs the peaks of all of it, which took several seconds for "Babysitter". So `searchAhead` finds the pitch of every clip which can be changed while the piano roll is open, once everything on screen has been searched. The first change then takes about 0.4 seconds
+
+#### Timing of notes
+The author wanted the tracks and the piano roll to be like yin and yang, so both edit the same clips and use the same keys. A clip only has one stretch, so `NoteTiming.js` splits it around the notes and changes the pieces, which then show on the tracks with dotted lines. `NoteEdges.js` decides which edge is pressed, and draws the brackets.
+- Dragging an edge stretches the note, and whatever is beside it makes up for it, so the outer ends stay still. It only trims where the clip ends and nothing carries on from it. Shift always stretches, and Ctrl only changes one note
+- Everything without a pitch between two notes is one piece, as the author asked. That's sounds such as "s" and silence together. It gets squashed or stretched as the notes around it change, so the next note stays still. Once it reaches the limit of stretching, the next note makes up the rest. Without one, the end of the clip moves. Keeping its length and moving it along was tried, and so was separating silence from sounds, but the author didn't want either
+- The ripple edit tool trims, or stretches with Shift, and moves everything after it
+- The slip tool slides where one note becomes the next, see below
+- Dragging an edge straight up or down moves the note, as edges are most of a short one. Dragging notes sideways doesn't move them, as the author asked
+- The pitch tools don't use edges. Once a clip was split, the pitch glide tool changes the crossfade there instead of a glide
+- Joining the pieces evens out their stretch, which loses the timing
+- Pieces of a selected clip get selected too, or their notes would become ghosts, see `followSelection`
+
+#### Sliding the edge between notes
+The slip tool moves the edge between two notes without changing the timing. Whatever crosses it takes the pitch of the note it joins, as the author asked: two halves slid to 25% and 75% have those amounts of each pitch. It used to only move the edge on screen, which couldn't be heard.
+- `NoteSlides.js` works it out. The recording already changes from one pitch to the other somewhere, so a slide takes that change out and puts it at the new edge, like a changed glide. What crosses keeps its vibrato, and there's no bump left behind at the old edge. Sliding it back gives the recording again
+- Slides come before shifts, drift and glides, as if it was recorded like that. `createMove` in `Notes.js` turns them into a function. Anything which reads the pitch of a clip's recording has to use it, such as `ShiftWorker.js`, the pitch line, `NotePreview.js` and measuring glides. Notes are still divided by the original pitch, so the others never change
+- Both notes stay at the same height on the piano roll while dragging, and go to the middle of what's left inside them once the mouse is let go of, as the author asked. Updating it during the drag made them go up and down along the pitch curve. Never updating it was tried too. `hold` in `PianoRoll.js` only changes what's shown
+- It works across noise and silence, which stays where it is. An edge can't be inside that, so nothing changes until it reaches a voice
+- On the piano roll it stops before either note disappears. The first and last edges have nothing to slide against
+- Sliding a dotted line between clips does the same, from the tracks or the piano roll, with `slideClips` in `NoteEdges.js`. Each clip has its own copy of the slides. A clip can take several notes, which all get the pitch of the one beside its end. The change is `HIDDEN` seconds past the end of the clip, so the tiny fade there doesn't have both pitches. If a clip only has noise, the pitch comes from the note in the clip after that, see `findSetting`
+- Clips which don't carry on from each other keep their pitch, as what's revealed isn't from the other clip
+- The tracks need the pitch too, so `searchSlide` finds it around the edge under the mouse, even if the piano roll is hidden
 
 #### Hearing notes
 A note is heard while the mouse holds it, as the author asked. `NotePreview.js` repeats the peak closest to the mouse at the pitch it has now, so moving sideways plays through the note at any speed.
@@ -725,11 +753,11 @@ A bracket, `[` or `]`, marks each edge which is being moved, or would be from wh
 
 ### Neighbouring clips
 Clips which touch on the same track share their edge. The author wanted to swap between trimming, changing neighbours and joining without tools, as they dislike joining and splitting all the time in Melodyne. The edits are in `Neighbours.js`.
-- Dragging a shared edge trims both clips, so the outer ends stay still. Shift (`stretchClip`) stretches both. Ctrl (`moveAlone`) only changes the clip which was pressed, which is how to overlap clips that touch. They can be pressed or let go of halfway. Single view uses the same keys for words
+- Dragging a shared edge trims both clips, so the outer ends stay still. If the line is dotted it stretches both instead, as the author asked, see `mustStretch`. Trimming those only slid the split along, which usually couldn't be heard. Shift (`stretchClip`) always stretches both. Ctrl (`moveAlone`) only changes the clip which was pressed, which is how to overlap clips that touch. They can be pressed or let go of halfway. Single view uses the same keys for words
 - If the second clip carries straight on in the recording, even with different settings, the line between them is dotted. `carriesOn` works it out, so nothing is saved: moving a clip away separates it, and putting it back brings the dots back. Each piece still moves by its own name
 - J joins the clips on both sides of a dotted line under the mouse, every selected clip which carries on from another, or those which meet at the playhead. Double clicking a dotted line also does it. `mergeClips` keeps both ends where they are. One clip can only have one stretch, so different ones are evened out, and everything else comes from the longest clip
 - Shift+dragging the line beside a word inside a clip (`findJunction`) splits out what's on both sides, up to the next word boundaries, and stretches them against each other. It only splits once it's dragged, and it's one undo. Shift+dragging the middle of a word still splits it out. Inside the selected time, only its ends do this
-- Clips which carry on from each other with different stretches always stretch when their edge is dragged, see `mustStretch`. Trimming them would repeat or skip some of the recording
+- The slip tool slides a dotted line or a crossfade instead, with `slideEdge`. If the clips have different stretches, trimming would repeat or skip some of the recording, so both speeds change slightly by the same ratio to keep the outer ends still. The pitch follows, see "Sliding the edge between notes"
 - If the clip beside has no more recording to reveal, it stays still and only the pressed one is trimmed. Otherwise a clip beside a whole recording could never be made shorter
 - `findSharedEdges` brings in linked clips on other tracks, and what those touch. The Clip panel and trimming to the playhead only change one side
 - The ripple edit tool also only changes one side, as what's beside it moves along instead. Shift stretches the clip, or the word on the side of the line which was pressed, and the rest still carries on from it. `rippleEdit` does both. Trimming a dotted edge cuts out or repeats some of the recording, so that line becomes solid
@@ -787,13 +815,26 @@ Everything which opens should work without the mouse, as the author asked. Enter
 ### Greying things out
 K splits the clip under the mouse, as the author asked, along with everything else selected if that clip is. It snaps like the playhead does. If the mouse isn't over a clip, or something is being dragged, it splits at the playhead: the selected clips, or all of them if none are. `splitPlace` in `ClipEditing.js` decides, and right clicking has "Split here".
 
+### Split tool
+The author asked for this as K and J are hard to reach. It's in `SplitTool.js`, with `ClipSplitting` for the tracks and `NoteSplitting` for the piano roll. The commands still work the same.
+- Clicking a clip or note splits it there. Clicking a dotted line, or where two notes meet, joins them. On the piano roll it only splits the note, like K, unless the clip itself was split there
+- `find` says what would happen at a point. That's what is drawn, and letting go of the mouse does exactly that, so holding it and dragging adjusts where. Escape stops it
+- Clips snap like the playhead does, and also to the playhead. Notes split at the closest peak, which `findCutTime` finds without dividing the recording into notes again each time the mouse moves. It has to match `findNotes`
+- Shift (`splitAll`) does every track. On the piano roll that's every note which isn't a ghost
+- Only what was clicked is split, with anything linked to it, not everything selected like K. The same things stay selected afterwards, so it can be used several times in a row
+- The second click of a double click is ignored, or it would undo the first
+- Clicking within `JOIN_REACH` of an edge which can't be joined does nothing but say why, or it would leave a sliver
+- Notes with up to `WIDEST_GAP` of noise between them can be joined by clicking the gap. Otherwise clicking the same place twice wouldn't put them back
+- Edges between notes are only drawn while this tool is chosen, as the author found them too busy
+- Anywhere else, it selects time or moves the playhead like the select tool
+
 Anything which would do nothing should be greyed out. `canSplit`, `canTrim` and `canRippleCutRange` in `Clips.js` decide for edits which depend on the playhead or range. Main buttons lose their orange when disabled
 
 ### Tools
 The tools are in the top bar, so nothing moves when the track list is resized or hidden. They're disabled for recordings. The button to add a track fills the empty row below the last track, in the track list. It's hidden with the list, but adding tracks is still in the Edit menu, in the right click menu and on a shortcut. Below 150 pixels, tracks hide their volume and panning. When hidden, the list only has no width, as its height is what makes the tracks scroll. The tools have shortcuts like any other command: Q, W and E, in the same order as the buttons. S turns the grid's snapping on or off, the same as Premiere Pro.
 - **Select** does everything described above
 - **Ripple edit** trims or extends a clip, or stretches it with Shift, and moves everything after it. The author wants it to be the same as the select tool everywhere else, including fades, the selected time and every key, so only check for it where later clips move (`isRippling`). Ctrl changes one clip by itself and moves nothing else, the same as it does with the select tool. Dragging the start leaves the clip where it is, so later clips move instead. That snaps to the clip's own words and phonemes, or trims in whole steps of the grid
-- **Slip** changes which part of the recording a clip plays, without moving its ends, the same as in FL Studio. Dragging anywhere on a clip slides every selected clip, each as far as its own recording goes. A clip which uses its whole recording can't slide. Clicking, and dragging over empty space, are the same as with the select tool
+- **Slip** changes which part of the recording a clip plays, without moving its ends, the same as in FL Studio. Dragging anywhere on a clip slides every selected clip, each as far as its own recording goes. A clip which uses its whole recording can't slide. On a dotted line or a crossfade, it slides that instead, see `findSlide`. The author chose this over another key. Clicking, and dragging over empty space, are the same as with the select tool
 
 `input.tool` is the current one. To add another, add a button to `#tools` and a command, then decide what it does in `press` and `start` in `TimelineInput.js`.
 

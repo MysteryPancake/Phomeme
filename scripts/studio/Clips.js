@@ -23,13 +23,13 @@ export function getSourceEnd(clip) {
 
 // If a clip can't play its recording as it is. The other settings from getSound do nothing by themselves
 export function isShifted(clip) {
-	return clip.stretch !== undefined || clip.pitch !== undefined || clip.formants !== undefined || clip.notes !== undefined;
+	return clip.stretch !== undefined || clip.pitch !== undefined || clip.formants !== undefined || clip.notes !== undefined || Boolean(clip.noteEdges && clip.noteEdges.slides);
 }
 
 // The PSOLA settings of a clip, see renderDefaults in Psola.js. Clips only have those which were changed.
-// The interpolation isn't here, as it's for everything. ShiftWorker.js adds the notes to the pitch
-export function getSound({ stretch = 1, pitch = 1, formants = 1, blend = renderDefaults.blend, window = renderDefaults.window, notes }) {
-	return { stretch, pitch, formants, blend, window, notes };
+// The interpolation isn't here, as it's for everything. ShiftWorker.js adds the notes and slides to the pitch
+export function getSound({ stretch = 1, pitch = 1, formants = 1, blend = renderDefaults.blend, window = renderDefaults.window, notes, noteEdges }) {
+	return { stretch, pitch, formants, blend, window, notes, slides: noteEdges && noteEdges.slides };
 }
 
 // Which time in the recording is heard at a time in the project. Reversed clips play the same part of it, backwards

@@ -4,6 +4,7 @@
 import { addTrack, canRippleCutRange, canSplit, canTrim, clipEnd, closeGap, copyClips, getRangeClips, linkClips, unlinkClips, cutRange, findById, moveClips, pasteClips, pasteOnRow, placeSources, removeClips, removeTrack, reverseClips, rippleCutRange, ripplePasteClips, ripplePasteOnRow, rippleRemoveClips, rippleTrim, splitClips, trimEnd, trimStart } from "./Clips.js";
 import { findJoinable, findJoinableAt, mergeClips } from "./Neighbours.js";
 import { count, getElement } from "./Page.js";
+import { applyClipPlan } from "./SplitTool.js";
 
 const RIPPLE_KEY = "phomeme-ripple-all-tracks"; // Where the browser remembers it
 
@@ -62,11 +63,12 @@ export class ClipEditing {
 	setTool(tool) {
 		this.input.setTool(tool);
 		getElement("selectTool").setAttribute("aria-pressed", tool === "select");
+		getElement("splitTool").setAttribute("aria-pressed", tool === "split");
 		getElement("rippleTool").setAttribute("aria-pressed", tool === "ripple");
 		getElement("slipTool").setAttribute("aria-pressed", tool === "slip");
 		getElement("driftTool").setAttribute("aria-pressed", tool === "drift");
 		getElement("glideTool").setAttribute("aria-pressed", tool === "glide");
-		this.view.queueDraw(); // The piano roll shows glides
+		this.view.queueDraw(); // The piano roll shows glides, and where notes meet
 	}
 
 	// What the split command would do, as { time, clips }. If the mouse is over a clip that's where it splits, along with everything else which is selected if
@@ -156,6 +158,19 @@ export class ClipEditing {
 		ids = ids || this.joinable;
 		if (ids.size > 0) this.changeAndSelect((state) => mergeClips(state, ids));
 		else this.studio.setStatus("Only clips with a dotted line between them can be joined");
+	}
+
+	// What clicking with the split tool does, from find in ClipSplitting. Unlike the commands, the same clips stay selected, so it can be used several times in a row
+	useSplitTool(plan) {
+		if (plan.type === "none") {
+			this.studio.setStatus(plan.message);
+			return;
+		}
+		const { selection, isRangeActive } = this.view;
+		let kept = selection;
+		this.project.change((state) => { kept = applyClipPlan(state, plan, selection); });
+		if (!isRangeActive && selection.size > 0) this.studio.select(kept);
+		this.studio.setStatus(plan.type === "join" ? "Joined the clips" : `Split ${count(plan.ids.size, "clip")}`);
 	}
 
 	moveToPlayhead(isStart) {

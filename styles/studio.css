@@ -282,6 +282,10 @@ header {
 	mask-image: url("../icons/studio/slip.svg");
 }
 
+.picture.split {
+	mask-image: url("../icons/studio/split.svg");
+}
+
 .picture.snap {
 	mask-image: url("../icons/studio/snap.svg");
 }

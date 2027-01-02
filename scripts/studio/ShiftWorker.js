@@ -1,7 +1,7 @@
 // Runs the PSOLA library for VoiceWorker.js, away from the page so nothing freezes
 import { Kind } from "../psola/PitchMarks.js";
 import { VoiceRegions } from "../psola/VoiceRegions.js";
-import { createShift } from "./Notes.js";
+import { createMove, createShift } from "./Notes.js";
 
 const voices = new Map(); // By the source numbers from VoiceWorker.js
 const MOST_KEPT = 128 * 1024 * 1024; // Bytes of sound to remember, for only making what changed
@@ -31,10 +31,14 @@ onmessage = function({ data }) {
 			postMessage({ id: id, result: voice.findPitch(channels, first, settings) });
 			return;
 		}
-		const { notes, ...others } = settings;
-		if (notes) {
-			const getShift = createShift(notes);
-			others.pitch = (position, original) => settings.pitch * getShift(position / sampleRate, original * sampleRate);
+		const { notes, slides, ...others } = settings;
+		if (notes || slides) {
+			const [getMove, getShift] = [createMove(slides), createShift(notes)];
+			others.pitch = (position, original) => {
+				const time = position / sampleRate;
+				const move = getMove(time);
+				return settings.pitch * move * getShift(time, original * move * sampleRate);
+			};
 		}
 		const { pitch, ...same } = others;
 		const key = JSON.stringify([source, same]);

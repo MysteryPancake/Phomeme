@@ -11,6 +11,7 @@ export const MOUSE = [
 	{ group: "Clips and words", id: "stretchWord", label: "Stretch a word at its boundary", gesture: "Drag", scope: "boundary", keys: ["Shift"] },
 	{ group: "Clips and words", id: "separateLabels", label: "Separate touching words", gesture: "Drag", scope: "boundary", keys: ["Ctrl"] },
 	{ group: "Clips and words", id: "ignoreSnap", label: "Ignore snapping", gesture: "Click or drag", keys: ["Alt"] },
+	{ group: "Clips and words", id: "splitAll", label: "Split or join every track with the split tool", gesture: "Click or drag", keys: ["Shift"] },
 	{ group: "Clips and words", id: "addClips", label: "Add or remove clips from selection", gesture: "Click", keys: ["Ctrl", "Shift"] },
 	{ group: "Clips and words", id: "keepRange", label: "Move the playhead and keep the time selection", gesture: "Click", keys: ["Ctrl", "Shift"] },
 	{ group: "Clips and words", id: "extendRange", label: "Extend the time selection", gesture: "Double click", keys: ["Shift", "Ctrl"] },

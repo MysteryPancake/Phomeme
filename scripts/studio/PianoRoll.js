@@ -7,7 +7,7 @@ import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { NoteEditing } from "./NoteEditing.js";
 import { carriesOn } from "./Neighbours.js";
 import { PADDING } from "../psola/VoiceRegions.js";
-import { createShift, findChange, findNotes, findUnpitched, getMedian, getRatio, isSameEdge, toNumber } from "./Notes.js";
+import { createMove, createShift, findChange, findNotes, findUnpitched, getMedian, getRatio, toNumber } from "./Notes.js";
 import { getElement } from "./Page.js";
 import { PianoKeys } from "./PianoKeys.js";
 import { Spinners } from "./Spinners.js";
@@ -419,13 +419,24 @@ export class PianoRoll {
 		return this.getNotes(this.getFile(clip), this.getLabels(clip), clip.noteEdges).notes;
 	}
 
+	// Keeps some notes of a clip at the same height until the drag is finished, given as a list of { start, end, pitch }. Every update of a drag makes new clips, so this has to be
+	// called by each one
+	hold(clip, notes) {
+		if (!this.held) this.held = new WeakMap();
+		this.held.set(clip, notes);
+	}
+
 	// Gives notes the pitch they have in a clip. They also get their index out of all those in the recording, and how they were changed
 	addShifts(clip, list) {
+		if (!this.view.project.isChanging) this.held = null;
+		const held = this.held && this.held.get(clip) || [];
 		return list.map((note, index) => {
 			const change = findChange(clip.notes, note.middle ?? (note.start + note.end) / 2) || { shift: 1 };
 			const { drift = 1 } = change;
 			const shift = getRatio(change, note.pitch); // It's different from what's stored if it was part of a longer note when its drift changed
-			return { ...note, index: index, shift: shift, drift: drift, pitch: note.pitch * (clip.pitch ?? 1) * shift };
+			const middle = note.middle ?? (note.start + note.end) / 2;
+			const still = held.find(({ start, end }) => middle >= start && middle <= end);
+			return { ...note, index: index, shift: shift, drift: drift, pitch: still ? still.pitch : note.pitch * (clip.pitch ?? 1) * shift };
 		});
 	}
 
@@ -494,6 +505,7 @@ export class PianoRoll {
 	// The view calls this whenever it draws
 	draw() {
 		this.editing.checkTab();
+		this.editing.edges.searchSlide();
 		if (this.pianoRoll.hidden || this.pianoRoll.clientHeight === 0) return;
 		this.pianoRows.style.height = `${this.fullHeight}px`;
 		this.pianoWindow.style.height = `${this.pianoRoll.clientHeight}px`;
@@ -528,6 +540,8 @@ export class PianoRoll {
 		}
 		context.globalAlpha = 1;
 		this.editing.glides.draw(context);
+		this.editing.edges.draw(context);
+		this.editing.splitting.draw(context);
 		this.editing.drawBox(context);
 	}
 
@@ -674,7 +688,6 @@ export class PianoRoll {
 			this.drawPitch(context, clip, file, left, right);
 			context.restore();
 		}
-		if (!isGhost) this.drawCuts(context, clip, notes);
 		if (!isGhost) this.drawText(context, clip, notes, tops, labels);
 		context.restore();
 	}
@@ -693,19 +706,13 @@ export class PianoRoll {
 		return cuts;
 	}
 
-	// Wherever the user split notes without splitting the clip
-	drawCuts(context, clip, notes) {
-		if (!clip.noteEdges) return;
-		notes.slice(1).forEach((note, i) => {
-			const before = notes[i];
-			if (before.end !== note.start || !clip.noteEdges.cuts.some((time) => isSameEdge(time, note.start))) return;
-			this.drawCut(context, this.view.toX(fromRecordingTime(clip, note.start)), [before, note]);
-		});
-	}
-
 	// The line goes through the dots on the clip's waveform. It has no outline, as the author asked
 	drawPitch(context, clip, file, left, right) {
-		const getPitch = (pitch, time, { notes, pitch: knob = 1 }) => pitch * knob * createShift(notes)(time, pitch);
+		// These are a clip, or what getSound gave for one
+		const getPitch = (pitch, time, { notes, noteEdges, slides = noteEdges && noteEdges.slides, pitch: knob = 1 }) => {
+			const moved = pitch * createMove(slides)(time);
+			return moved * knob * createShift(notes)(time, moved);
+		};
 		context.beginPath();
 		this.view.getHeardPitch(clip, file, left, right, getPitch).forEach(({ time, pitch, isStart }, i) => {
 			context[i === 0 || isStart ? "moveTo" : "lineTo"](this.view.toX(time), this.toY(toNumber(pitch)));
@@ -716,7 +723,7 @@ export class PianoRoll {
 		context.stroke();
 	}
 
-	// A dotted line, like between clips which carry on from each other. It reaches the notes on both sides if they were moved apart
+	// A dotted line, like between clips which carry on from each other. Notes which were split without splitting the clip have none, as the author found it too busy, except while using the split tool. It reaches the notes on both sides if they were moved apart
 	drawCut(context, x, notes) {
 		x = Math.round(x);
 		const heights = notes.map(({ pitch }) => this.toY(toNumber(pitch)));

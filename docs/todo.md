@@ -44,8 +44,10 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 - [ ] Listening to moved notes with real voices
 	- The glide between notes which touch is a guess, see `GLIDE` in `Notes.js`
 	- So is how the recorded glides are measured, see `measureGlide`
-- [ ] Moving notes sideways and changing their length on the piano roll
-	- The stretch has to change partway through a clip first. See "Pitch boxes" in `design.md`
+- [ ] Sliding the end of a note past noise or silence which became its own clip
+	- Changing the timing of notes makes those. The slip tool stops when that clip is as short as possible, so it can't reach the next note. Dragging the start of the next note the other way works
+- [ ] Maybe moving notes sideways on the piano roll
+	- Their edges can be dragged, but the author doesn't want this for now
 - [ ] Maybe separate tools for slow drift and fast vibrato, like Melodyne
 	- The pitch drift tool changes both together
 - [ ] An STFT or other frequency based method, after PSOLA

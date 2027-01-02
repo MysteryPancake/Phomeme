@@ -9,7 +9,8 @@ import { PlaybackSettings } from "../../scripts/studio/PlaybackSettings.js";
 import { drawSpectrum, Fourier, getScaleLines, LOWEST, HIGHEST, toFrequency, toHeight } from "../../scripts/audio/Spectrum.js";
 import { getMoments } from "../../scripts/studio/Spectrogram.js";
 import { NoteEditing } from "../../scripts/studio/NoteEditing.js";
-import { applyChanges, areEdges, changeEdges, createShift, cropChanges, findNotes, findUnpitched, measureGlide, planChanges, resizeGlide, toFrequency as toNoteFrequency, toNumber } from "../../scripts/studio/Notes.js";
+import { applyChanges, areEdges, changeEdges, createMove, createShift, cropChanges, findNotes, findUnpitched, measureGlide, mergeEdges, planChanges, resizeGlide, toFrequency as toNoteFrequency, toNumber } from "../../scripts/studio/Notes.js";
+import { slideChanges, slideNotes } from "../../scripts/studio/NoteSlides.js";
 import { createVoice, findPeaks, findPlace } from "../../scripts/studio/NotePreview.js";
 import { PianoRoll } from "../../scripts/studio/PianoRoll.js";
 import { getNoteName, isBlackKey, isSameScale, isTuning, parseScala, Rows, simplify, STANDARD, TUNINGS } from "../../scripts/studio/Tunings.js";
@@ -51,6 +52,7 @@ import { isBuffering } from "../../scripts/studio/VideoCell.js";
 import { getGrid, getPicture, getPictures, getVideoTracks, VideoPanel } from "../../scripts/studio/VideoPanel.js";
 import { VideoReader } from "../../scripts/studio/VideoReader.js";
 import { TimelineInput } from "../../scripts/studio/TimelineInput.js";
+import { ClipSplitting } from "../../scripts/studio/SplitTool.js";
 import { ClipEditing } from "../../scripts/studio/ClipEditing.js";
 import { Downloads } from "../../scripts/studio/Downloads.js";
 import { PresetFiles } from "../../scripts/studio/PresetFiles.js";
@@ -62,7 +64,8 @@ import { addTap, getTappedTempo, TempoTapper } from "../../scripts/studio/TempoT
 import { followTiming } from "../../scripts/studio/ClipTiming.js";
 import { Timing } from "../../scripts/studio/Timing.js";
 import { TimelineView } from "../../scripts/studio/TimelineView.js";
-import { carriesOn, findContinued, findJoinable, findJoinableAt, mergeClips, moveEdge, splitJunction } from "../../scripts/studio/Neighbours.js";
+import { carriesOn, findContinued, findJoinable, findJoinableAt, mergeClips, moveEdge, slideEdge, splitJunction } from "../../scripts/studio/Neighbours.js";
+import { moveNoteAlone, planStretch, stretchNote } from "../../scripts/studio/NoteTiming.js";
 import { createInterpolator } from "../../scripts/audio/Resample.js";
 import { planAudio, renderAudio } from "../../scripts/studio/AudioExport.js";
 import { createWav } from "../../scripts/studio/Wav.js";
@@ -174,10 +177,33 @@ function checkNeighbours() {
 		return describe(state);
 	};
 	const expect = (name, found, wanted) => check(name, found === wanted, found);
-	expect("Dragging a shared edge trims both clips, from either side", [move(create(), 7, false), move(create(), 3, true)].join(" / "), "1 7 0 6, 7 11 6 10 / 1 3 0 2, 3 11 2 10");
+	expect("Dragging a dotted edge stretches both clips, from either side", [move(create(), 7, false), move(create(), 3, true)].join(" / "), "1 7 0 4, 7 11 4 10 / 1 3 0 4, 3 11 4 10");
+	const createSolid = () => {
+		const state = create();
+		slipClips(state, idsOf([state.clips[1]]), 1);
+		return state;
+	};
+	expect("Dragging any other shared edge trims both", [move(createSolid(), 7, false), move(createSolid(), 3, true)].join(" / "), "1 7 0 6, 7 11 5 9 / 1 3 0 2, 3 11 1 9");
+	const slide = (state, distance) => {
+		const [first, second] = [...state.clips].sort((a, b) => a.start - b.start);
+		slideEdge(state, first.id, second.id, distance);
+		return describe(state);
+	};
+	expect("Sliding a dotted edge only moves the split", [slide(create(), 2), slide(create(), -2), slide(create(), 20)].join(" / "), "1 7 0 6, 7 11 6 10 / 1 3 0 2, 3 11 2 10 / 1 10.999 0 9.999, 10.999 11 9.999 10");
+	const overlapping = create();
+	moveEdge(overlapping, overlapping.clips[0], 6, false, { isAlone: true });
+	expect("Sliding a crossfade keeps how long it is", slide(overlapping, 2), "1 8 0 7, 7 11 6 10");
+	for (const reversed of [false, true]) {
+		const state = create((state) => { if (reversed) state.clips[0].reversed = true; });
+		move(state, 7, false);
+		const getRatio = () => state.clips[0].stretch / state.clips[1].stretch;
+		const before = getRatio();
+		slide(state, -1);
+		check(`Sliding keeps different speeds in proportion${reversed ? " when reversed" : ""}`, isClose(getRatio(), before) && findContinued(state).size === 1 && isClose(state.clips[0].start, 1) && isClose(clipEnd(state.clips[0]), 6) && isClose(clipEnd(state.clips[1]), 11), describe(state));
+	}
 	expect("Stretching a shared edge stretches both, and keeps the outer ends", [move(create(), 7, false, { isStretching: true }), move(create(), 3, true, { isStretching: true })].join(" / "), "1 7 0 4, 7 11 4 10 / 1 3 0 4, 3 11 4 10");
 	expect("Either clip can be changed by itself", [move(create(), 4, false, { isAlone: true }), move(create(), 7, false, { isStretching: true, isAlone: true })].join(" / "), "1 4 0 3, 5 11 4 10 / 1 7 0 4, 5 11 4 10");
-	expect("Shared edges stop before either clip disappears", move(create(), 20, false), "1 10.999 0 9.999, 10.999 11 9.999 10");
+	expect("Shared edges stop before either clip disappears", move(createSolid(), 20, false), "1 10.999 0 9.999, 10.999 11 8.999 9");
 	expect("Stretching a shared edge stops at the limit of either clip", move(create(), 20, false, { isStretching: true }), "1 10.4 0 4, 10.4 11 4 10");
 	const uneven = create();
 	move(uneven, 7, false, { isStretching: true });
@@ -220,6 +246,31 @@ function checkNeighbours() {
 	const junction = { clip: unsplit.clips[0], start: 3, time: 5, end: 6, isStart: false };
 	moveEdge(unsplit, splitJunction(unsplit, junction), 4, false, { isStretching: true });
 	expect("Stretching between two words only changes those", describe(unsplit), "1 3 0 2, 3 4 2 4, 4 6 4 5, 6 11 5 10");
+
+	// The timing of notes. There's one from 2 to 4, from 5 to 7 and from 9 to 10
+	const all = [[1, 2, false], [2, 4, true], [4, 5, false], [5, 7, true], [7, 9, false], [9, 10, true], [10, 11, false]].map(([start, end, isNote]) => ({ start, end, isNote }));
+	const getPieces = (clip) => all.map(({ start, end, isNote }) => ({ start: Math.max(start, clip.start), end: Math.min(end, clipEnd(clip)), isNote })).filter(({ start, end }) => end - start > 1e-6);
+	const pull = (i, isStart, distance, edit = () => {}) => {
+		const state = createExample();
+		edit(state);
+		const held = all[i];
+		const clip = state.clips.find((clip) => clip.start <= held.start && clipEnd(clip) >= held.end);
+		stretchNote(state, planStretch(state, clip, held, isStart, getPieces), distance);
+		return describe(state);
+	};
+	expect("What's between notes is squashed in one piece, and the next note stays still", pull(1, false, 0.5), "1 2 0 1, 2 4.5 1 3, 4.5 5 3 4, 5 11 4 10");
+	expect("It's stretched if the next note starts later", pull(3, true, 1), "1 4 0 3, 4 6 3 4, 6 7 4 6, 7 11 6 10");
+	expect("The next note does the rest once it can't be squashed any more", pull(1, false, 1), "1 2 0 1, 2 5 1 3, 5 5.1 3 4, 5.1 7 4 6, 7 11 6 10");
+	expect("The end of a clip stays still", pull(5, false, 0.5), "1 9 0 8, 9 10.5 8 9, 10.5 11 9 10");
+	expect("Unless there's no more room", pull(1, true, -1.5), "0.4 0.5 0 1, 0.5 4 1 3, 4 11 3 10");
+	expect("Notes stretch across a split", pull(1, false, 0.5, (state) => splitClips(state, idsOf(state.clips), 5)), "1 2 0 1, 2 4.5 1 3, 4.5 5 3 4, 5 11 4 10");
+	const pullAlone = (isStart, distance, options) => {
+		const state = createExample();
+		moveNoteAlone(state, { clip: state.clips[0], held: all[3], isStart: isStart }, distance, options);
+		return describe(state);
+	};
+	expect("One note can be cut or stretched by itself", [pullAlone(false, -1), pullAlone(false, -1, { isStretching: true })].join(" / "), "1 6 0 5, 7 11 6 10 / 1 5 0 4, 5 6 4 6, 7 11 6 10");
+	expect("Rippling moves everything after it", [pullAlone(false, -1, { isRipple: true }), pullAlone(false, 1, { isRipple: true, isStretching: true }), pullAlone(true, 1, { isRipple: true })].join(" / "), "1 6 0 5, 6 10 6 10 / 1 5 0 4, 5 8 4 6, 8 12 6 10 / 1 5 0 4, 5 10 5 10");
 	check("They fade into each other once their lengths are different", findFades(unsplit).filter((fade) => fade.isJoin).length === 3 && findFades(create()).length === 0);
 
 	// Ripple stretching, with a clip on another track from 1 to 11 as well
@@ -594,6 +645,49 @@ function checkGlides() {
 	check("Resetting a glide leaves nothing to save", applyChanges(changes, planChanges([first, second], changes, new Map(), new Map([[second, null]]))) === undefined);
 }
 
+function checkSlides() {
+	// Three notes with vibrato. There's noise between the last two
+	const wobble = (time) => 0.2 * Math.sin(time * 35);
+	const ease = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+	const low = createLine(1, (time) => 50 + 5 * ease((time - 0.46) / 0.08) + wobble(time));
+	const high = createLine(0.5, (time) => 60 + wobble(time + 1.2));
+	const [times, pitches] = [[...low.times, ...high.times.map((time) => time + 1.2)], [...low.pitches, ...high.pitches]];
+	const getNotes = (edges) => findNotes(times, pitches, [], edges).map((note) => ({ ...note, piece: 0 }));
+	const slide = (edges, index, time, canPass = false) => {
+		const notes = getNotes(edges);
+		const { slides } = edges || {};
+		const moved = pitches.map((pitch, i) => pitch * createMove(slides)(times[i]));
+		return slideNotes(notes, edges, index, time, { getNotes, measure: (i) => measureGlide(times, moved, notes[i - 1], notes[i]), canPass });
+	};
+	const hear = ({ noteEdges }) => pitches.map((pitch, i) => toNumber(pitch * createMove(noteEdges && noteEdges.slides)(times[i])) - wobble(times[i]));
+	const at = (numbers, time) => numbers[times.findIndex((other) => other >= time)];
+	const show = ({ notes }) => notes.map(({ start, end, pitch }) => `${start.toFixed(1)}-${end.toFixed(1)} ${toNumber(pitch).toFixed(0)}`).join();
+	const left = slide(undefined, 1, 0.25);
+	const heard = hear(left);
+	check("Sliding an edge changes the pitch of what crosses it, and keeps its vibrato", [[0.1, 50], [0.35, 55], [0.5, 55], [0.9, 55]].every(([time, number]) => Math.abs(at(heard, time) - number) < 0.35), [0.1, 0.35, 0.5, 0.9].map((time) => at(heard, time).toFixed(2)).join());
+	const inside = heard.filter((_, i) => times[i] > 0.32 && times[i] < 1);
+	check("There's no bump left where the edge was", Math.max(...inside) - Math.min(...inside) < 0.8, (Math.max(...inside) - Math.min(...inside)).toFixed(2));
+	check("The notes keep their pitch", show(left) === "0.0-0.2 50,0.2-1.0 55,1.2-1.7 60" || show(left) === "0.0-0.3 50,0.3-1.0 55,1.2-1.7 60", show(left));
+	check("Sliding it back in steps gives the recording", slide(slide(left.noteEdges, 1, 0.7).noteEdges, 1, 0.5).noteEdges === undefined);
+	const across = slide(undefined, 2, 0.8);
+	check("Edges can slide past noise, which stays where it is", show(across) === "0.0-0.5 50,0.5-0.8 55,0.8-1.7 60" && Math.abs(at(hear(across), 0.95) - 60) < 0.1 && Math.abs(at(hear(across), 1.4) - 60) < 0.01, show(across));
+	check("Sliding back into the noise leaves nothing to save", slide(across.noteEdges, 2, 1.1).noteEdges === undefined);
+	const past = slide(undefined, 1, 1.4, true);
+	check("Clips can slide past whole notes, which all take the same pitch", show(past) === "0.0-1.4 50,1.4-1.7 60" && Math.abs(at(hear(past), 0.9) - 50) < 0.1 && Math.abs(at(hear(past), 1.3) - 50) < 0.1, show(past));
+	const everything = slide(undefined, 1, 1.75, true);
+	check("They can also take the last one", show(everything) === "0.0-1.7 50" && hear(everything).every((number) => Math.abs(number - 50) < 0.35), show(everything));
+	const chained = slide(slide(undefined, 2, 1.45).noteEdges, 1, 1.35);
+	check("Slides can go over each other", show(chained) === "0.0-1.4 50,1.4-1.5 55,1.5-1.7 60" || (Math.abs(at(hear(chained), 1.3) - 50) < 0.1 && Math.abs(at(hear(chained), 1.4) - 55) < 0.1 && Math.abs(at(hear(chained), 1.6) - 60) < 0.1), show(chained));
+	const recorded = getNotes();
+	const shifted = slideChanges(applyChanges(undefined, planChanges(recorded, undefined, new Map([[recorded[1], { shift: 2 }]]))), slide(undefined, 1, 0.25));
+	check("It gets the shift of the note it joins too", createShift(shifted)(0.35, 200) === 2 && createShift(shifted)(0.1, 200) === 1, JSON.stringify(shifted));
+	const parts = [{ edges: left.noteEdges, start: -Infinity, end: 0.6 }, { edges: left.noteEdges, start: 0.6, end: Infinity }];
+	check("Joining clips keeps slides once, and sessions can save them", JSON.stringify(mergeEdges(parts)) === JSON.stringify(left.noteEdges) && areEdges(left.noteEdges) && !areEdges({ ...left.noteEdges, slides: [{}] }) && !areEdges({ ...left.noteEdges, slides: [null] }));
+	const half = mergeEdges([{ edges: left.noteEdges, start: -Infinity, end: 0.35 }, { start: 0.35, end: Infinity }]);
+	const joined = hear({ noteEdges: half });
+	check("Joining a clip which slid to one which didn't keeps both pitches", Math.abs(at(joined, 0.33) - 55) < 0.35 && Math.abs(at(joined, 0.4) - 50) < 0.35, `${at(joined, 0.33)}, ${at(joined, 0.4)}`);
+}
+
 function checkMovingNotes() {
 	const show = (changes) => (changes || []).map(({ start, end, shift }) => `${start}-${end} ${shift}`).join();
 	const notes = [[0, 1], [1, 2], [2.5, 3], [3, 4]].map(([start, end]) => ({ start, end }));
@@ -619,6 +713,7 @@ function checkMovingNotes() {
 	check("Negative drift turns the pitch upside down", isClose(400 * inverted(0.5, 400), 100) && isClose(100 * inverted(0.5, 100), 400) && isClose(200 * inverted(0.5, 200), 200));
 
 	checkGlides();
+	checkSlides();
 
 	// Dragging them with the mouse
 	const state = createState();
@@ -757,6 +852,115 @@ function checkMovingNotes() {
 	check("Uneven rows have no gaps between them", tall.every(({ y, height }, i) => i === 0 || y === tall[i - 1].y + tall[i - 1].height));
 	while (project.state !== untuned) project.undo();
 	check("Changing the tuning can be undone", !project.state.tuning && pitches() === "50.3,56.0", pitches());
+	const separate = [[0, 0.3], [0.6, 1]].map(([start, end]) => ({ start, end }));
+	const inside = editing.edges.getPieces.call({ roll: { getFile: () => ({}), getClipNotes: () => separate, isHeard: () => true }, getPlace: editing.edges.getPlace }, { start: 1, offset: 0, duration: 2 });
+	check("Everything between two notes is one piece", inside.map(({ start, end, isNote }) => `${start}-${end} ${isNote}`).join() === "1-1.3 true,1.3-1.6 false,1.6-2 true,2-3 false", inside.map(({ start, end, isNote }) => `${start}-${end} ${isNote}`).join());
+	// Dragging the edges of notes. They meet halfway through the clip
+	const untimed = project.state;
+	Object.assign(studio.input, { chosenTool: "select", snapsTo: {}, ripplesAllTracks: true, getBoundaries: () => [], getSnap: () => 0 });
+	Object.assign(view, { edges: new Map(), playhead: 0 });
+	const describeClips = () => [...project.state.clips].sort((a, b) => a.start - b.start).map((clip) => [clip.start, clipEnd(clip), clip.offset].map((value) => value.toFixed(1)).join(" ")).join(", ");
+	const dragTiming = (number, keys, tool = "select", to = 170) => {
+		studio.input.chosenTool = tool;
+		const [first] = roll.getAllNotes(state.tracks[0]);
+		const x = view.toX(fromRecordingTime(first.clip, first.note.end));
+		editing.press(at(number < 53 ? x - 1 : x + 1, number, keys));
+		editing.move(at(to, number, keys));
+		const during = describeClips();
+		editing.release();
+		studio.input.chosenTool = "select";
+		return during;
+	};
+	view.selection = idsOf(project.state.clips);
+	const timed = [dragTiming(50.3), dragTiming(56, {}, "select", 150)];
+	check("Dragging the edge between two notes stretches both, and it can be done again", timed.join(" / ") === "1.0 1.7 0.0, 1.7 2.0 0.5 / 1.0 1.5 0.0, 1.5 2.0 0.5", timed.join(" / "));
+	check("Both pieces stay selected, so neither becomes a ghost", view.selection.size === 2 && roll.getAllNotes(state.tracks[0]).length === 2 && studio.area === "notes", view.selection.size);
+	check("They still have a dotted line", roll.findClipCuts(roll.getShown(state.tracks[0])).length === 1);
+	while (project.state !== untimed) project.undo();
+	const alone = dragTiming(50.3, { ctrlKey: true }, "select", 130);
+	project.undo();
+	check("Holding Ctrl only changes one note", alone === "1.0 1.3 0.0, 1.5 2.0 0.5", alone);
+	const rippled = dragTiming(50.3, {}, "ripple", 130);
+	project.undo();
+	check("The ripple edit tool cuts a note and moves the rest", rippled === "1.0 1.3 0.0, 1.3 1.8 0.5", rippled);
+	const slid = dragTiming(50.3, {}, "slip", 130);
+	const slidNotes = roll.getAllNotes(state.tracks[0]).map(({ note }) => note.end.toFixed(1)).join();
+	check("What crosses over takes the pitch of the note it joins", pitches() === "50.3,56.0" && isClose(12 * Math.log2(createMove(project.state.clips[0].noteEdges.slides)(0.4)), 3.7), pitches());
+	dragTiming(50.3, {}, "slip", 150);
+	check("Sliding it back leaves nothing to save", project.state.clips[0].noteEdges === undefined && pitches() === "50.3,56.0", `${JSON.stringify(project.state.clips[0].noteEdges)} ${pitches()}`);
+	while (project.state !== untimed) project.undo();
+	// These notes rise, so the middle of what's inside them changes as their edge slides
+	const { getLine } = studio.library.pitchLines;
+	const rising = [{ start: 0, end: 1, ...createLine(1, (time) => (time < 0.5 ? 50 : 55) + time * 1.8) }];
+	studio.library.pitchLines.getLine = () => ({ pieces: rising });
+	studio.input.chosenTool = "slip";
+	const heights = [pitches()];
+	const edgeX = view.toX(1 + roll.getAllNotes(state.tracks[0])[0].note.end);
+	editing.press(at(edgeX - 1, toNumber(roll.getAllNotes(state.tracks[0])[0].note.pitch)));
+	for (const x of [130, 115]) {
+		editing.move(at(x, 50.3));
+		heights.push(pitches());
+	}
+	editing.release();
+	heights.push(pitches());
+	const [ends] = roll.getAllNotes(state.tracks[0]);
+	check("Notes stay at the same height while their edge slides, and are updated afterwards", ends.note.end < 0.2 && heights[1] === heights[0] && heights[2] === heights[0] && heights[3] !== heights[0], heights.join(" / "));
+	studio.library.pitchLines.getLine = getLine;
+	studio.input.chosenTool = "select";
+	while (project.state !== untimed) project.undo();
+	// The same between clips, where the second one was moved up after they were split
+	project.change((state) => {
+		const [half] = splitClips(state, idsOf(state.clips), 1.5);
+		half.pitch = 2;
+	});
+	const halved = project.state;
+	const slideHalves = (distance) => {
+		project.change((state) => {
+			const [first, second] = [...state.clips].sort((a, b) => a.start - b.start);
+			editing.edges.slideClips(state, first.id, second.id, distance);
+		});
+		const heard = roll.getAllNotes(state.tracks[0]).map(({ note }) => toNumber(note.pitch).toFixed(1)).join();
+		project.undo();
+		return heard;
+	};
+	const halves = [slideHalves(-0.2), slideHalves(0.2)];
+	check("Sliding the edge between clips does too", halves.join(" / ") === "50.3,68.0 / 50.3,68.0", halves.join(" / "));
+	check("Undoing that puts the clips back", project.state === halved);
+	while (project.state !== untimed) project.undo();
+	check("The slip tool moves where one note becomes the next, without changing the timing", slid === "1.0 2.0 0.0" && slidNotes === "0.3,1.0", `${slid}: ${slidNotes}`);
+	editing.press(at(149, 50.3));
+	editing.move(at(170, 50.3));
+	editing.cancel();
+	check("Cancelling puts the timing back", project.state === untimed && describeClips() === "1.0 2.0 0.0");
+	dragTiming(50.3, {}, "drift");
+	check("The pitch tools don't change the timing", describeClips() === "1.0 2.0 0.0", describeClips());
+	while (project.state !== untimed) project.undo();
+	view.selection = new Set();
+	// The split tool. The notes meet at 150
+	studio.input.chosenTool = "split";
+	editing.clear();
+	const clickNote = (x, number, { keys, to = x, isQuick = false } = {}) => {
+		if (!isQuick) editing.splitting.guard.last = null;
+		editing.press(at(x, number, keys));
+		if (to !== x) editing.move(at(to, number, keys));
+		editing.release();
+		return roll.getAllNotes(state.tracks[0]).length;
+	};
+	const clickedNotes = [clickNote(125, 50.3), clickNote(125, 50.3, { isQuick: true }), clickNote(126, 50.3), clickNote(110, 50.3, { to: 130 }), clickNote(150, 52), clickNote(150, 52)];
+	check("Clicking a note with the split tool splits it, and clicking where notes meet joins them", clickedNotes.join() === "3,3,2,3,2,2", clickedNotes.join());
+	while (project.state !== untimed) project.undo();
+	const planned = editing.splitting.find({ x: 130, y: roll.toY(50.3) });
+	clickNote(130, 50.3);
+	const placed = roll.getAllNotes(state.tracks[0])[0].note.end;
+	check("It's drawn exactly where the note will be split", planned.type === "split" && isClose(planned.cuts[0].time, placed), `${planned.cuts[0].time} ${placed}`);
+	while (project.state !== untimed) project.undo();
+	check("It says when a note can't be split", editing.splitting.find({ x: 102, y: roll.toY(50.3) }).type === "none" && editing.splitting.find({ x: 350, y: roll.toY(50.3) }) === null);
+	editing.selectAll();
+	clickNote(125, 50.3);
+	check("Selected notes stay selected once they're split", editing.selected.length === 3, editing.selected.length);
+	while (project.state !== untimed) project.undo();
+	editing.clear();
+	studio.input.chosenTool = undefined;
 	project.change((state) => splitClips(state, idsOf(state.clips), 1.5));
 	editing.select([roll.getAllNotes(state.tracks[0]).at(-1)]);
 	studio.area = "notes";
@@ -3948,6 +4152,40 @@ function checkNeighbourDrags(example, library, lanes) {
 	const within = drag(495, 595, shift);
 	check("Shift+dragging an edge stretches it even inside the selected time", within === "1-6 6-11", within);
 	project.undo();
+
+	// The split tool
+	view.range = null;
+	while (project.undoStack.length > 0) project.undo();
+	const editing = Object.assign(Object.create(ClipEditing.prototype), { project, view, studio: { select: actions.select, setStatus(text) { this.status = text; } } });
+	actions.useSplitTool = (plan) => editing.useSplitTool(plan);
+	Object.assign(input, { chosenTool: "split", splitting: new ClipSplitting(input) });
+	const clickSplit = (x, keys, to = x, isQuick = false) => {
+		if (!isQuick) input.splitting.guard.last = null;
+		return drag(x, to, keys);
+	};
+	view.selection = new Set();
+	const clicked = [clickSplit(700), clickSplit(702), clickSplit(600, {}, 800), clickSplit(803, {}, 803, true)];
+	check("Clicking with the split tool splits a clip, clicking there again joins it, and dragging chooses where", clicked.join() === "1-7 7-11,1-11,1-8 8-11,1-8 8-11" && project.undoStack.length === 3, clicked.join());
+	check("The second click of a double click is ignored", clicked[3] === clicked[2]);
+	check("Splitting with the tool selects nothing new", view.selection.size === 0, view.selection.size);
+	const heldSplit = drag(400, 500, {}, () => input.cancel());
+	check("Escape stops a split before the mouse is let go", heldSplit === "1-8 8-11" && !input.drag, heldSplit);
+	while (project.undoStack.length > 0) project.undo();
+	view.selection = idsOf(project.state.clips);
+	const tooClose = clickSplit(101);
+	check("Too close to the edge of a clip, it says so", tooClose === "1-11" && /too close/.test(editing.studio.status), `${tooClose} ${editing.studio.status}`);
+	while (project.undoStack.length > 0) project.undo();
+	clickSplit(700);
+	check("Both halves of a selected clip stay selected", view.selection.size === 2, view.selection.size);
+	while (project.undoStack.length > 0) project.undo();
+	project.change((state) => {
+		addTrack(state);
+		const other = structuredClone(state.clips[0]);
+		state.clips.push(Object.assign(other, { id: state.nextId++, track: state.tracks.at(-1).id }));
+	});
+	const counts = [clickSplit(700), clickSplit(900, shift), clickSplit(900, shift), clickSplit(900)].map((text) => text.split(" ").length);
+	check("Shift splits or joins every track", counts.join() === "3,5,3,4", counts.join());
+	input.chosenTool = "select";
 
 	// The ripple edit tool
 	view.range = null;
