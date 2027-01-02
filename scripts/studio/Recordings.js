@@ -1,5 +1,6 @@
 // A recording groups source files. The timeline only stores the group's ID and an optional single file kind.
 import { findById } from "./Clips.js";
+import { stopRemembering } from "./Remembered.js";
 
 export const KINDS = ["audio", "transcript", "video", "image"];
 
@@ -34,6 +35,7 @@ export function getFileUses(state) {
 // Whole recordings follow their leading file. A file placed alone stays independent.
 export function followGroups(state, getGroupFiles) {
 	let changed = false;
+	stopRemembering(state);
 	for (const group of state.groups) {
 		const lead = getLeadKind(group.files);
 		const grouped = getGroupFiles(group.files[lead]);

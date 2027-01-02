@@ -1,8 +1,10 @@
-// The lowest and highest samples of every small block, worked out once, so waveforms draw quickly at any zoom
+// The lowest and highest samples of every small block, so waveforms draw quickly at any zoom. Each section is worked out once it's needed,
+// as doing a whole recording at once made the page freeze, and clips often only show a little of it
 
 const SMALLEST_BLOCK = 64;
 const GROWING_BLOCK = 256;
 const GROWTH = 4; // How much bigger the blocks get on each level
+const SECTION = SMALLEST_BLOCK * GROWTH ** 5; // Samples to work out at once, which is also the biggest block
 
 export class Peaks {
 	constructor(channels) {
@@ -11,23 +13,31 @@ export class Peaks {
 		this.low = 0;
 		this.high = 0;
 		this.levels = [];
-		const count = Math.ceil(this.length / SMALLEST_BLOCK);
-		const first = { size: SMALLEST_BLOCK, lows: new Float32Array(count), highs: new Float32Array(count) };
-		for (let i = 0; i < count; i++) {
-			this.readSamples(i * SMALLEST_BLOCK, Math.min(this.length, (i + 1) * SMALLEST_BLOCK));
-			first.lows[i] = this.low;
-			first.highs[i] = this.high;
+		this.isKnown = new Uint8Array(Math.ceil(this.length / SECTION)); // Which sections have been worked out
+		for (let size = SMALLEST_BLOCK; size <= SECTION; size *= GROWTH) {
+			const count = Math.ceil(this.length / size);
+			this.levels.push({ size: size, lows: new Float32Array(count), highs: new Float32Array(count) });
+			if (count <= 1000) break;
 		}
-		this.levels.push(first);
-		for (let last = first; last.lows.length > 1000; last = this.levels[this.levels.length - 1]) {
-			const size = Math.ceil(last.lows.length / GROWTH);
-			const next = { size: last.size * GROWTH, lows: new Float32Array(size), highs: new Float32Array(size) };
-			for (let i = 0; i < size; i++) {
-				this.readBlocks(last, i * GROWTH, Math.min(last.lows.length, (i + 1) * GROWTH));
-				next.lows[i] = this.low;
-				next.highs[i] = this.high;
-			}
-			this.levels.push(next);
+	}
+
+	// Works out any sections between two samples which aren't known yet
+	prepare(from, to) {
+		const last = Math.min(this.isKnown.length, Math.ceil(to / SECTION));
+		for (let section = Math.floor(from / SECTION); section < last; section++) {
+			if (this.isKnown[section]) continue;
+			this.isKnown[section] = 1;
+			const start = section * SECTION;
+			const end = Math.min(this.length, start + SECTION);
+			this.levels.forEach(({ size, lows, highs }, i) => {
+				const below = this.levels[i - 1];
+				for (let block = start / size; block * size < end; block++) {
+					if (below) this.readBlocks(below, block * GROWTH, Math.min(below.lows.length, (block + 1) * GROWTH));
+					else this.readSamples(block * size, Math.min(end, (block + 1) * size));
+					lows[block] = this.low;
+					highs[block] = this.high;
+				}
+			});
 		}
 	}
 
@@ -45,6 +55,7 @@ export class Peaks {
 			if (candidate.size * 2 <= to - from) level = candidate;
 		}
 		if (level) {
+			this.prepare(Math.floor(from / level.size) * level.size, Math.ceil(to / level.size) * level.size);
 			this.readBlocks(level, Math.floor(from / level.size), Math.ceil(to / level.size));
 		} else {
 			this.readSamples(from, to);

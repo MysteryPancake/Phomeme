@@ -21,7 +21,7 @@ const LARGEST = { width: 1280, height: 720 }; // Bigger pictures would fill the 
 const USUAL_ASPECT = 16 / 9; // Until there's a picture
 
 // Which tracks have a cell. Overlapping clips on one track are usually a crossfade, so it only shows the last one drawn
-export const VIDEO_MODES = [
+const VIDEO_MODES = [
 	{ id: "playing", name: "All tracks", icon: "video-playing" }, // Only those with a picture at the playhead
 	{ id: "tracks", name: "Split tracks", icon: "video-tracks" }, // Every track with any videos, which stay in the same place
 	{ id: "selected", name: "Current track", icon: "video-selected" }

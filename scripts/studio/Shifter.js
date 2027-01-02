@@ -4,6 +4,7 @@
 import { clipEnd, getSound, getSourceEnd, getStretch, canRenderTogether, isShifted, soundKey } from "./Clips.js";
 import { findEdges, findFades, getReach } from "./Crossfades.js";
 import { Peaks } from "./Peaks.js";
+import { recall } from "./Remembered.js";
 import { renderDefaults } from "../psola/Psola.js";
 import { getDetection } from "./VoiceWorker.js";
 
@@ -14,6 +15,10 @@ const LIMIT = 256 * 1024 * 1024; // Bytes of sound to remember, besides what the
 // Different rates add "stretches" in recording order, including unchanged spans at their original speed.
 // Runs are slightly longer than their clips where a sentence joins them to something else, see Crossfades.js
 export function findRuns(state) {
+	return recall(state, findAllRuns);
+}
+
+function findAllRuns(state) {
 	const runs = new Map();
 	const groups = new Map(state.groups.map((group) => [group.id, group.files.audio]));
 	const last = new Map(); // The last run on each track with the same recording and settings
@@ -71,6 +76,7 @@ export class Shifter {
 		this.reaches = new WeakMap(); // How far the PSOLA window around each of those goes, as [left, right]
 		this.peaks = new WeakMap(); // Summaries of finished sounds for drawing, made once they're needed
 		this.interpolation = renderDefaults.interpolation; // For playing. Exports have their own
+		this.keys = new WeakMap(); // The last key of each run, as { key, source, sampleRate, detection, interpolation }
 		this.queue = new Map(); // { file, run, place, interpolation, isKept }, by key. The place is its position out of every run. Anything an export needs is kept, even if the session changes
 		this.current = null; // The key being made
 		this.lastPlace = -1; // Of the last one to be started
@@ -78,13 +84,23 @@ export class Shifter {
 		this.waiting = []; // What to call after each one
 	}
 
-	// Everything which affects the sound, or null if the recording isn't loaded
-	getKey({ audio, start, end, at, ...settings }, interpolation = this.interpolation) {
-		const file = this.library.get(audio);
+	// Everything which affects the sound, or null if the recording isn't loaded. Every draw asks for these, so the last one is remembered
+	getKey(run, interpolation = this.interpolation) {
+		const file = this.library.get(run.audio);
 		if (!file || !file.buffer) return null;
 		const { sampleRate } = file.buffer;
+		const source = this.voices.getSource(file);
+		const { detection } = file;
+		const last = this.keys.get(run);
+		if (last && last.source === source && last.sampleRate === sampleRate && last.detection === detection && last.interpolation === interpolation) return last.key;
+		const key = this.createKey(run, file, source, sampleRate, interpolation);
+		this.keys.set(run, { key, source, sampleRate, detection, interpolation });
+		return key;
+	}
+
+	createKey({ audio, start, end, at, ...settings }, file, source, sampleRate, interpolation) {
 		const rounded = Object.values(settings).map((value) => typeof value === "number" ? value.toFixed(9) : value);
-		return JSON.stringify([this.voices.getSource(file), Math.round(start * sampleRate), Math.round(end * sampleRate), ...rounded, interpolation, getDetection(file, start, end)]);
+		return JSON.stringify([source, Math.round(start * sampleRate), Math.round(end * sampleRate), ...rounded, interpolation, getDetection(file, start, end)]);
 	}
 
 	// An audio buffer, or null if it isn't ready

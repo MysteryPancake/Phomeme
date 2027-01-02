@@ -63,15 +63,6 @@ export function confirmWithEnter() {
 	});
 }
 
-// Fills a slider from its default to its value, and marks it if it was changed
-export function fillSlider(slider) {
-	const percent = (value) => 100 * (value - slider.min) / (slider.max - slider.min);
-	const ends = [percent(slider.defaultValue), percent(slider.value)].sort((a, b) => a - b);
-	slider.style.setProperty("--from", `${ends[0]}%`);
-	slider.style.setProperty("--to", `${ends[1]}%`);
-	slider.parentElement.classList.toggle("changed", slider.value !== slider.defaultValue);
-}
-
 // For the line above something which shares its height with what's above it. Escape puts it back, and double clicking resets it.
 // Shares are fractions of the total, and heights are in pixels
 export function addSplitDragging(edge, { getHeight, getTotal, getShare, change, save, reset }) {

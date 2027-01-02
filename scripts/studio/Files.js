@@ -68,7 +68,7 @@ export class Files {
 		const tabs = this.studio.tabs;
 		const { state } = tabs.sessions.includes(tabs.lastSession) ? tabs.lastSession.session : tabs.nothing.session;
 		const describe = ({ clips }) => ({ clips: clips.length, duration: clips.length > 0 ? Math.max(...clips.map(clipEnd)) : null });
-		const sessions = tabs.sessions.map((tab) => ({ order: tab.order, rows: [{ ...describe(tab.session.state), id: tab.id, type: "session", name: tab.name, fileName: `${tab.name}.phomeme`, format: "PHOMEME", isMissing: false, isUnsaved: isUnsaved(tab.session), isShown: tab === tabs.current }] }));
+		const sessions = tabs.sessions.map((tab) => ({ order: tab.order, rows: [{ ...describe(tab.session.state), id: tab.id, type: "session", name: tab.name, fileName: `${tab.name}.phome`, format: "PHOME", isMissing: false, isUnsaved: isUnsaved(tab.session), isShown: tab === tabs.current }] }));
 		const files = getFileRows(this.library, getFileUses(state), tabs.isFile ? Object.values(tabs.current.files) : [], this.columns.sort);
 		return sortGroups([...sessions, ...files], this.columns.sort).flatMap(({ rows }) => rows);
 	}
@@ -197,7 +197,7 @@ export class Files {
 	// Remembers where files came from, as sessions can't open them by themselves. Transcripts are saved inside sessions, so they're never missing.
 	// Some can be null, if the browser didn't say
 	keep(handles) {
-		const kept = handles.filter((handle) => handle && !isTranscript(handle.name) && !handle.name.endsWith(".phomeme"));
+		const kept = handles.filter((handle) => handle && !isTranscript(handle.name) && !handle.name.endsWith(".phome"));
 		if (kept.length > 0) this.studio.missing.kept.add(...kept);
 	}
 
@@ -462,7 +462,6 @@ export class Files {
 
 	// Gives a file its audio, video or image, once it has been decoded or found
 	fill(file, path, blob, contents) {
-		if (file.kind === "audio" && this.engine.playing && !this.studio.recording.isOn && this.countClips([file.id]) > 0) this.studio.playback.pause(); // Its clips weren't playing
 		const isRenamed = file.name !== getFileName(file.path); // The user's own name for it stays
 		const isDifferent = !isSameName(file.path, path) || (file.duration !== null && !isSameLength(file.duration, contents.duration));
 		this.library.fill(file, path, blob, contents);
@@ -476,6 +475,7 @@ export class Files {
 		this.view.overviewChanged = true;
 		this.view.queueDraw();
 		this.studio.update();
+		this.engine.update(); // If it's playing, clips which were waiting for this join in
 	}
 
 	// For the user. Nothing on their computer is renamed, as its path stays the same

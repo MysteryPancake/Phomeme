@@ -1101,7 +1101,7 @@ function Session(name, duration) {
 	this.playheadTime = 0;
 	this.realName = name;
 	this.selectedClips = new Set();
-	this.name = name + ".phomeme";
+	this.name = name + ".phome";
 	this.type = "session";
 	this.trackList = [];
 	this.clipboard = [];

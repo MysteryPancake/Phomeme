@@ -3,20 +3,30 @@ import { createInterpolator, resampleBlock } from "../audio/Resample.js";
 import { SILENT } from "./Clips.js";
 import { findEdges, findFades, getReach } from "./Crossfades.js";
 import { isSilenced, scheduleClips } from "./Engine.js";
+import { flacHeader, mostFlacSize } from "./Flac.js";
 import { getClipFiles } from "./Recordings.js";
 import { findRuns } from "./Shifter.js";
 import { encodeSamples, wavHeader } from "./Wav.js";
 
-export function planAudio(state, library, { start, end, rate, outputRate, isFloat, quality, mode = "stereo", format = "wav", bitrate }) {
+export function planAudio(state, library, { start, end, rate, outputRate, depth, quality, mode = "stereo", format = "wav", bitrate }) {
 	const first = Math.round(start * rate);
 	const frames = Math.round(end * rate) - first;
 	const length = Math.round(frames * outputRate / rate);
 	if (length < 1) throw new Error("The time range is too short");
 	const count = mode === "stereo" ? 2 : 1;
-	const header = format === "wav" ? wavHeader(count, length, outputRate, isFloat) : null;
-	// MPEG-1 Layer III uses 1152 samples per frame, plus encoder delay and padding.
-	const size = header ? header.byteLength + length * count * (isFloat ? 4 : 2) :
-		Math.ceil(length / 1152 + 1) * 144 * bitrate * 1000 / outputRate;
+	const isFloat = depth === 32;
+	let header = null;
+	let size;
+	if (format === "wav") {
+		header = wavHeader(count, length, outputRate, isFloat);
+		size = header.byteLength + length * count * (isFloat ? 4 : 2);
+	} else if (format === "flac") {
+		header = flacHeader(count, length, outputRate, depth);
+		size = mostFlacSize(count, length, depth);
+	} else {
+		// MPEG-1 Layer III uses 1152 samples per frame, plus encoder delay and padding.
+		size = Math.ceil(length / 1152 + 1) * 144 * bitrate * 1000 / outputRate;
+	}
 	const tracks = new Set(state.tracks.filter((track) => !isSilenced(state, track) && track.volume > SILENT).map((track) => track.id));
 	const files = new Set();
 	const edges = findEdges(findFades(state));
@@ -33,7 +43,7 @@ export function planAudio(state, library, { start, end, rate, outputRate, isFloa
 		return true;
 	});
 	if (!clips.length) throw new Error("There's nothing to hear in this range");
-	return { state: { ...state, clips }, files, format, bitrate, header, size, first, frames, length, rate, outputRate, isFloat, quality, mode };
+	return { state: { ...state, clips }, files, format, bitrate, header, size, first, frames, length, rate, outputRate, depth, isFloat, quality, mode };
 }
 
 // Keep the stereo pan and gain calculations intact, then fold down the finished mix.
@@ -53,29 +63,29 @@ export async function* renderAudio(plan, library, signal, onProgress = () => {})
 	const sounds = findRuns(state).size > 0 ? await library.shifter.prepare(state, signal, plan.quality) : new Map();
 	if (findFades(state).length > 0) await library.crossfades.prepare(state, signal);
 	const blocks = renderMix(plan, library, sounds, signal, onProgress);
-	if (plan.format === "mp3") {
-		yield* encodeMp3(plan, blocks, signal);
-	} else {
-		yield plan.header;
+	if (plan.header) yield plan.header;
+	if (plan.format === "wav") {
 		for await (const channels of blocks) yield encodeSamples(channels, plan.isFloat);
+	} else {
+		yield* encodeInWorker(plan, blocks, signal);
 	}
 	signal.throwIfAborted();
 	onProgress(1);
 }
 
 // Keep one encoder alive across blocks and wait for each write before requesting more.
-async function* encodeMp3({ outputRate, bitrate }, blocks, signal) {
+async function* encodeInWorker({ format, outputRate, bitrate, depth }, blocks, signal) {
 	let worker;
 	function encode(channels) {
 		signal.throwIfAborted();
-		if (!worker) worker = new Worker(new URL("./Mp3Worker.js", import.meta.url), { type: "module" });
+		if (!worker) worker = new Worker(new URL(format === "mp3" ? "./Mp3Worker.js" : "./FlacWorker.js", import.meta.url), { type: "module" });
 		let abort;
 		return new Promise((resolve, reject) => {
 			worker.onmessage = (event) => resolve(event.data);
-			worker.onerror = (event) => reject(new Error(event.message || "the MP3 encoder couldn't be loaded"));
+			worker.onerror = (event) => reject(new Error(event.message || `the ${format.toUpperCase()} encoder couldn't be loaded`));
 			abort = () => reject(signal.reason);
 			signal.addEventListener("abort", abort);
-			worker.postMessage({ channels, outputRate, bitrate }, channels.map((channel) => channel.buffer));
+			worker.postMessage({ channels, outputRate, bitrate, depth }, channels.map((channel) => channel.buffer));
 		}).finally(() => signal.removeEventListener("abort", abort));
 	}
 	try {

@@ -32,6 +32,7 @@ Used by Phomeme:
 - [Gentle](https://github.com/lowerquality/gentle) for aligning transcripts in the old mixer, and its JSON format
 - [Mediabunny](https://mediabunny.dev) by Vanilagy for reading videos
 - [lamejs](https://www.npmjs.com/package/@breezystack/lamejs), a version of [LAME](https://lame.sourceforge.io), for exporting MP3s
+- [FLAC](https://xiph.org/flac/) by Josh Coalson and Xiph.Org for its [file format](https://www.rfc-editor.org/rfc/rfc9639), which audio can be exported to
 - [Praat](https://www.praat.org) by Paul Boersma and David Weenink for four pitch detection methods, translated from [its code](https://github.com/praat/praat.github.io) under GPL v3, and for the TextGrid format, which [WebMAUS](https://clarin.phonetik.uni-muenchen.de/BASWebServices/interface/WebMAUSBasic) can export
 - [pYIN](https://doi.org/10.1109/ICASSP.2014.6853678) by Matthias Mauch and Simon Dixon for pitch detection
 - [YIN](https://doi.org/10.1121/1.1458024) by Alain de Cheveigné and Hideki Kawahara for pitch detection

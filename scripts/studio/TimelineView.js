@@ -70,6 +70,7 @@ export function createViewState() {
 		isRangeSelected: false, // If the range was selected more recently than any clips
 		isLooping: false,
 		gap: null, // The selected space between clips: { track, start, end }
+		playable: new Set(), // The IDs of clips which have been ready to hear, see hasBeenReady in ClipDrawing.js
 		lastSounds: new Map() // The last sounds each shifted clip has needed, as lists of { key, run } by clip ID. See getLastWave
 	};
 }
@@ -670,11 +671,15 @@ export class TimelineView extends ClipDrawing {
 	// A sentence has one bar along the top of its clips, with its text. It's only white if all of it is selected, and grey above clips which are loading
 	drawSentences(context, lanes) {
 		const { sentences, clips, tracks } = this.project.state;
+		const clipsOf = new Map(sentences.map(({ id }) => [id, []])); // Found together, as there can be hundreds of sentences
+		for (const clip of clips) clipsOf.get(clip.sentence)?.push(clip);
 		for (const sentence of sentences) {
-			const own = clips.filter((clip) => clip.sentence === sentence.id);
-			if (own.length === 0) continue;
+			const own = clipsOf.get(sentence.id);
+			// Its bars also cover the gaps between its clips
+			const isInView = own.some((clip) => this.toX(clip.start) < this.width) && own.some((clip) => this.toX(clipEnd(clip)) > 0);
+			if (!isInView) continue;
 			const missing = own.find((clip) => this.isClipMissing("audio", clip));
-			const title = missing ? `Missing: ${this.getName(missing)}` : getTitle(this.project.state, sentence) || this.getName(own[0]);
+			const title = missing ? `Missing: ${this.getName(missing)}` : getTitle({ clips: own }, sentence) || this.getName(own[0]);
 			const isSelected = own.every((clip) => this.selection.has(clip.id)) && !this.isRangeActive;
 			for (const track of tracks) {
 				const row = own.filter((clip) => clip.track === track.id);
@@ -941,6 +946,7 @@ export class TimelineView extends ClipDrawing {
 
 	updateOverview() {
 		const state = this.project.state;
+		this.runs = findRuns(state); // This can be before the first draw
 		const rows = new Map(state.tracks.map((track, i) => [track.id, i]));
 		this.overview.setClips(this.getClips().map((clip) => {
 			const track = state.tracks[rows.get(clip.track)];

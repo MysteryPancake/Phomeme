@@ -6,6 +6,9 @@ import { addLabel, areSameTiers, moveBoundary, renameLabel, resetLabel } from ".
 import { createSession, createState, editHistory, isUnsaved, Project } from "../../scripts/studio/Project.js";
 import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
 import { carriesOn, editBoundaries, isJoined } from "../../scripts/studio/Neighbours.js";
+import { findFades } from "../../scripts/studio/Crossfades.js";
+import { findRuns } from "../../scripts/studio/Shifter.js";
+import { followGroups } from "../../scripts/studio/Recordings.js";
 import { HandleHistory } from "../../scripts/studio/HandleHistory.js";
 import { Saving } from "../../scripts/studio/Saving.js";
 import { loadSetting, loadText, saveSetting, saveText } from "../../scripts/studio/Storage.js";
@@ -98,8 +101,8 @@ async function checkRecent() {
 	const name = "phomeme-check-recent";
 	const root = await navigator.storage.getDirectory();
 	const folder = await root.getDirectoryHandle(name, { create: true });
-	const first = await folder.getFileHandle("one.phomeme", { create: true });
-	const second = await folder.getFileHandle("two.phomeme", { create: true });
+	const first = await folder.getFileHandle("one.phome", { create: true });
+	const second = await folder.getFileHandle("two.phome", { create: true });
 	const subfolder = await folder.getDirectoryHandle("other", { create: true });
 	const sameName = await subfolder.getFileHandle(first.name, { create: true });
 	const before = new HandleHistory(name, "sessions");
@@ -294,6 +297,60 @@ function checkSharing() {
 	check("Editing every step changes each once, and they're shared again", result === session.state && versions.every((state, i) => state.clips.every(({ start }, j) => start === starts[i][j] + 1)) && versions[1].clips[1] === versions[2].clips[0] && versions[1].tracks === versions[2].tracks);
 }
 
+// Fades and runs are remembered for finished states, so they have to be found again after anything changes one
+function checkRemembering() {
+	const project = new Project();
+	project.change((state) => {
+		const group = addGroup(state, "Voice", { audio: "audio1" }, 10);
+		const track = addTrack(state);
+		for (const start of [0, 3, 6]) Object.assign(addClip(state, group, track.id, start), { duration: 3.5, pitch: 1.1 });
+	});
+	// A copy is never remembered, so it's always worked out
+	const isRight = (state = project.state) => [findFades, findRuns].every((find) => JSON.stringify([...find(state)]) === JSON.stringify([...find({ ...state })]));
+	const { state } = project;
+	check("A finished state only has its fades and runs worked out once", findFades(state).length === 2 && findFades(state) === findFades(state) && findRuns(state).size === 3 && findRuns(state) === findRuns(state) && isRight());
+
+	const during = [];
+	const edit = (amount) => (state) => {
+		findFades(state);
+		state.clips[1].start += amount;
+		during.push(findFades(state)[0].start === state.clips[1].start);
+	};
+	project.begin();
+	const steps = [0.1, 0.2].map((amount) => {
+		project.update(edit(amount));
+		return isRight();
+	});
+	project.commit();
+	check("Edits always see the fades as they are now", during.every(Boolean) && steps.every(Boolean) && isRight());
+	const after = [];
+	for (const step of ["undo", "redo", "undo"]) {
+		project[step]();
+		after.push(isRight());
+	}
+	project.begin();
+	project.update(edit(0.3));
+	project.cancel();
+	check("Undo, redo and cancelling find them again", after.every(Boolean) && isRight());
+	const last = project.state;
+	project.change(edit(0.1));
+	check("Older states aren't remembered, or undo would take more memory", findFades(last) !== findFades(last) && findFades(project.state) === findFades(project.state));
+
+	editHistory(project.session, (state) => {
+		findFades(state);
+		for (const clip of state.clips.slice(1)) clip.start += clip.id / 100; // The first step has no clips
+	});
+	const isEdited = isRight();
+	project.notify();
+	findFades(project.state);
+	followGroups(project.state, () => ({ transcript: "transcript1" }));
+	const isUngrouped = isRight();
+	project.notify();
+	findFades(project.state);
+	followGroups(project.state, (id) => ({ audio: id, transcript: "transcript1" }));
+	check("Changing finished states in place finds them again", isEdited && isUngrouped && isRight());
+}
+
 export const sessionChecks = [
-	checkUndo, checkSharing, checkSessions, checkRecent, checkSaving, checkStorage
+	checkUndo, checkSharing, checkRemembering, checkSessions, checkRecent, checkSaving, checkStorage
 ];

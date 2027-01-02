@@ -1,7 +1,6 @@
 import { Psola, windowNames } from "../../scripts/psola/Psola.js";
 import { detectionDefaults, methods } from "../../scripts/psola/Detection.js";
 import { interpolations } from "../../scripts/audio/Resample.js";
-import { fillSlider } from "../../scripts/studio/Controls.js";
 import { formatTime, parseTime } from "../../scripts/studio/Time.js";
 import { Overview } from "../../scripts/studio/Overview.js";
 import { Player } from "./Player.js";
@@ -19,6 +18,15 @@ function ratioFromSemitones(semitones) {
 
 function getElement(id) {
 	return document.getElementById(id);
+}
+
+// Fills a slider from its default to its value, and marks it if it was changed
+function fillSlider(slider) {
+	const percent = (value) => 100 * (value - slider.min) / (slider.max - slider.min);
+	const ends = [percent(slider.defaultValue), percent(slider.value)].sort((a, b) => a - b);
+	slider.style.setProperty("--from", `${ends[0]}%`);
+	slider.style.setProperty("--to", `${ends[1]}%`);
+	slider.parentElement.classList.toggle("changed", slider.value !== slider.defaultValue);
 }
 
 // Lists options under a heading for each quality

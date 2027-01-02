@@ -167,13 +167,8 @@ export function findCutTime(times, { start, end, gaps = [] }, time) {
 	if (time <= start || time >= end) return null;
 	const gap = gaps.find((gap) => time > gap.start && time < gap.end);
 	if (gap) return (gap.start + gap.end) / 2;
-	let [low, high] = [0, times.length - 1];
-	while (low < high) {
-		const middle = (low + high) >> 1;
-		if (times[middle] < time) low = middle + 1;
-		else high = middle;
-	}
-	const place = low > 0 && time - times[low - 1] < times[low] - time ? times[low - 1] : times[low];
+	const next = Math.min(findFirst(times, time), times.length - 1);
+	const place = next > 0 && time - times[next - 1] < times[next] - time ? times[next - 1] : times[next];
 	const edges = [start, end, ...gaps.flatMap((gap) => [gap.start, gap.end])];
 	return edges.every((edge) => Math.abs(place - edge) >= SHORTEST_NOTE) ? place : null;
 }

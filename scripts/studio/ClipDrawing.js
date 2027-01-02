@@ -3,7 +3,7 @@
 
 import { pixelRatio } from "./UiScale.js";
 import { getWordKey } from "../mixing/Corpus.js";
-import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, removeExtension, toRecordingTime, TRACK_COLORS } from "./Clips.js";
+import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, isShifted, removeExtension, toRecordingTime, TRACK_COLORS } from "./Clips.js";
 import { getClipSound, getGains, getMix, getNaturalMiddle, USUAL_MATCH } from "./Crossfades.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { isLabelInside } from "./Labels.js";
@@ -108,6 +108,7 @@ export class ClipDrawing {
 		this.textWidths = new Map(); // Measuring text is slow, and labels repeat
 		this.fittedText = new Map(); // The same for titles which are too long
 		this.titles = new WeakMap(); // What clips say, by the tiers it's from
+		this.playable = new Set(); // The IDs of clips which have been ready to hear, see hasBeenReady
 		this.runs = new Map(); // The clips which were stretched or had their pitch changed, from findRuns
 		this.edges = new Map(); // The fades of clips, from findEdges
 		this.mixes = new Map(); // What both clips of a fade sound like together, by their IDs, see getMixedWave. Those used longest ago are first
@@ -215,17 +216,30 @@ export class ClipDrawing {
 		return this.library.isMissing(findById(this.project.state.groups, clip.group).files[kind]);
 	}
 
-	// If what a clip shows isn't here yet, because it's being downloaded, decoded or read. Those which failed or are missing aren't loading
+	// If what a clip shows isn't here yet, because it's being downloaded, decoded or read, or its sound is being stretched or shifted for the first time. Those which failed or are missing aren't loading
 	isLoading(clip) {
 		if (this.recording && clip.id === null) return false;
 		const files = this.getFiles(clip);
 		const main = getLeadKind(files);
 		const { status, blob, buffer } = this.library.get(files[main]);
-		if (main === "audio" && buffer) return false;
+		if (main === "audio" && buffer) return !this.hasBeenReady(clip);
+		this.playable.delete(clip.id); // If its recording was forgotten, its sound could have been too
 		if (["waiting", "downloading"].includes(status)) return true;
 		if (main === "audio") return Boolean(blob) && status === "ready";
 		const thumbnail = this.getThumbnail(files);
 		return Boolean(thumbnail) && !thumbnail.bitmap && !thumbnail.hasFailed;
+	}
+
+	// If a clip whose recording has loaded could be heard at any point. Opening a session has to make the sound of those which were stretched or shifted, and
+	// they're silent until then. Ones which are changed later keep their colour, as the last sound is still shown
+	hasBeenReady(clip) {
+		if (this.playable.has(clip.id)) return true;
+		const run = this.runs.get(clip.id);
+		const { shifter } = this.library;
+		if (!run && isShifted(clip)) return false; // The runs are from before it was
+		if (run && shifter.isComing(shifter.getKey(run))) return false;
+		this.playable.add(clip.id);
+		return true;
 	}
 
 	getTiers(clip) {
@@ -429,7 +443,8 @@ export class ClipDrawing {
 				toSample: (time) => (time - run.at) * sampleRate, toTime: (sample) => run.at + sample / sampleRate };
 		}
 		const { buffer, sampleRate, peaks } = this.getAudio(clip);
-		return { buffer: buffer, peaks: peaks, rate: sampleRate / getStretch(clip), isBackwards: Boolean(clip.reversed),
+		const isSilent = run && this.isLoading(clip); // A flat line, like while it's decoded, or it would look ready to play
+		return { buffer: isSilent ? null : buffer, peaks: isSilent ? null : peaks, rate: sampleRate / getStretch(clip), isBackwards: Boolean(clip.reversed),
 			toSample: (time) => toRecordingTime(clip, time) * sampleRate, toTime: (sample) => fromRecordingTime(clip, sample / sampleRate) };
 	}
 

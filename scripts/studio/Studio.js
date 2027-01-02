@@ -99,8 +99,10 @@ class Studio {
 		this.library = new Library(this.context);
 		this.view = new TimelineView(this.project, this.library); // Before the engine, which needs the range after a tempo change
 		this.engine = new Engine(this.context, this.project, this.library);
-		this.library.shifter.onMade = () => this.view.queueDraw(); // Waveforms show the new sound
-		this.library.shifter.onReady = () => this.engine.update();
+		this.library.shifter.onMade = () => {
+			this.view.showLoading(); // Waveforms show the new sound
+			this.engine.update();
+		};
 		this.library.crossfades.onReady = () => {
 			this.engine.update();
 			this.view.queueDraw();

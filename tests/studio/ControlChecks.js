@@ -374,7 +374,7 @@ function checkSpinners() {
 	const file = { buffer: null, blob: {}, status: "ready" };
 	const coming = new Set();
 	const library = { get: () => file, isMissing: () => false, shifter: { getKey: (run) => run.key, isComing: (key) => coming.has(key) }, crossfades: { isKnown: (state, fade) => fade.isKnown }, pitchLines: { wanted: [] } };
-	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state }, library: library, recording: null, lanes: { clientWidth: 500 }, scroller: { clientHeight: 300 }, runs: new Map(), edges: new Map(), selection: new Set(), scroll: 0, zoom: 0.01, range: null, isSingle: false });
+	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state }, library: library, recording: null, lanes: { clientWidth: 500 }, scroller: { clientHeight: 300 }, runs: new Map(), playable: new Set(), edges: new Map(), selection: new Set(), scroll: 0, zoom: 0.01, range: null, isSingle: false });
 	const lanes = new Map(state.tracks.map((track, i) => [track.id, { track: track, y: i * 100, height: 99 }]));
 	const find = () => view.getSpinners(lanes, 300);
 	const decoding = find();
@@ -411,8 +411,14 @@ function checkSpinners() {
 	view.runs.set(clip.id, { key: "stretched" });
 	coming.add("stretched");
 	const stretching = find();
+	const changedColor = getColor();
+	view.playable.clear();
+	const opening = find();
+	const wave = view.getWave.call(Object.assign(Object.create(view), { library: { ...library, shifter: { ...library.shifter, find: () => null } } }), clip);
+	check("Clips are grey and flat until their sound is made for the first time, as they're silent", opening.length === 1 && opening[0].x === 350 && !opening[0].back && getColor() === grey && changedColor !== grey && wave.buffer === null && wave.peaks === null, JSON.stringify(opening));
 	coming.clear();
-	check("Clips have one on their name while they're stretched", stretching.length === 1 && stretching[0].x === 390 && stretching[0].y < 17 && Boolean(stretching[0].back) && find().length === 0, JSON.stringify(stretching));
+	check("They get their colour back once it's made", find().length === 0 && getColor() === changedColor);
+	check("Clips have one on their name while they're stretched again", stretching.length === 1 && stretching[0].x === 390 && stretching[0].y < 17 && Boolean(stretching[0].back) && find().length === 0, JSON.stringify(stretching));
 	view.edges.set(clip.id, { before: { isKnown: true }, after: { isKnown: false } });
 	check("They have one until the peaks for their fades are known", find().length === 1);
 	view.zoom = 0.1;

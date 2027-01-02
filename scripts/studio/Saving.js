@@ -12,7 +12,7 @@ import { createProjectFile, readProjectFile } from "./ProjectFile.js";
 import { areSameDetection } from "./PitchDetection.js";
 import { createTab } from "./Tab.js";
 
-const FILE_TYPE = { description: "Phomeme session", accept: { "application/x-phomeme": [".phomeme"] } };
+const FILE_TYPE = { description: "Phomeme session", accept: { "application/x-phomeme": [".phome"] } };
 
 async function writeFile(handle, blob) {
 	const writer = await handle.createWritable();
@@ -103,7 +103,7 @@ export class Saving {
 			await this.forgetHandle(handle);
 			this.studio.tabs.finishEditing();
 			const { files, different, isChanged } = this.addSessionFiles(state, saved, folders);
-			const tab = createTab(state, file.name.replace(/\.phomeme$/, ""), handle);
+			const tab = createTab(state, file.name.replace(/\.phome$/, ""), handle);
 			if (isChanged) tab.session.saved = null;
 			this.studio.tabs.openSession(tab);
 			if (handle) this.recent.add(handle);
@@ -230,15 +230,15 @@ export class Saving {
 		}
 		if (isTyping(document.activeElement)) document.activeElement.blur(); // Applies it, as it could be the name
 		if (tab === this.studio.tabs.current) this.project.commit();
-		const fileName = `${tab.name.replace(/[\\/:*?"<>|]/g, "_")}.phomeme`;
+		const fileName = `${tab.name.replace(/[\\/:*?"<>|]/g, "_")}.phome`;
 		try {
 			if (!tab.handle && window.showSaveFilePicker) {
 				tab.handle = await window.showSaveFilePicker({ suggestedName: fileName, types: [FILE_TYPE] });
-				tab.name = tab.handle.name.replace(/\.phomeme$/, "");
+				tab.name = tab.handle.name.replace(/\.phome$/, "");
 			}
 			await this.writeSession(tab, fileName);
 			if (tab.handle) this.recent.add(tab.handle);
-			this.studio.setStatus(`Saved ${tab.name}.phomeme`);
+			this.studio.setStatus(`Saved ${tab.name}.phome`);
 			// The recordings might get different names, which the session has to refer to
 			if (await this.offerRecordings(tab) && tab.handle) await this.writeSession(tab, fileName);
 			return true;

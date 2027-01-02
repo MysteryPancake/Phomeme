@@ -63,7 +63,7 @@ export function planFiles(recordings, copiesVideos) {
 }
 
 // Links are relative, so the folder works wherever it's uploaded
-export function createIndex({ name, author, description }, recordings, plan) {
+function createIndex({ name, author, description }, recordings, plan) {
 	return {
 		name: name, author: author, description: description,
 		recordings: recordings.map((recording) => {

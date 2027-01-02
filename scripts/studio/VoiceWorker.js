@@ -2,7 +2,6 @@
 // so anything one of them searched for its pitch is ready for the other
 
 import { cropParts } from "../psola/Detection.js";
-import { mixToMono } from "../psola/Psola.js";
 import { getNeeded, PADDING } from "../psola/VoiceRegions.js";
 
 // The pitch detection settings which affect some of a recording, as a list of parts in seconds
@@ -54,8 +53,8 @@ export class VoiceWorker {
 			id: ++this.lastId, type: type, source: source, sampleRate: sampleRate, channels: channels.map((samples) => samples.slice(first, last)), first: first,
 			settings: { ...settings, start: from, end: to, detection: detection }, isReversed: isReversed
 		};
-		// The worker needs all of it once, to measure how loud it is. That only uses one channel, so the others aren't copied
-		if (!this.measured.has(source)) job.whole = [mixToMono(channels)];
+		// The worker needs all of it once, to measure how loud it is. It also mixes the channels together, as doing that here made the page freeze
+		if (!this.measured.has(source)) job.whole = channels.map((samples) => samples.slice());
 		this.measured.add(source);
 		if (!this.worker) this.start();
 		return new Promise((resolve, reject) => {

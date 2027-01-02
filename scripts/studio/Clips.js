@@ -129,7 +129,7 @@ export function addTrack(state) {
 
 /* Track heights, in pixels. Tracks only have a height once they've been resized */
 
-export const TRACK_HEIGHT = 116; // The style sheet uses the same number for the empty rows
+const TRACK_HEIGHT = 116; // The style sheet uses the same number for the empty rows
 export const SMALLEST_TRACK = 34; // Enough for its name
 export const TALLEST_TRACK = 800;
 

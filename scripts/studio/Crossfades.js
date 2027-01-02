@@ -5,6 +5,7 @@ import { clipEnd, canRenderTogether, getStretch, getSpare, soundKey, MIN_DURATIO
 import { touches } from "./ClipJoins.js";
 import { hasJoinedEnds } from "./Neighbours.js";
 import { findReach, LOWEST_PITCH, PitchLines } from "./PitchLines.js";
+import { recall } from "./Remembered.js";
 import { readFades, USUAL_SETTINGS } from "./Sentences.js";
 import { findRuns } from "./Shifter.js";
 import { alignVoices } from "../psola/Joins.js";
@@ -88,6 +89,10 @@ function findMeetings(state) {
 // A clip can also fade in or out by itself, which only has the second or the first. "middle" is the volume halfway through, if the user chose it.
 // For two clips it's the volume of the second
 export function findFades(state) {
+	return recall(state, findAllFades);
+}
+
+function findAllFades(state) {
 	const { clips, fades } = findMeetings(state);
 	return [...fades, ...findOwnFades(clips, findEdges(fades))];
 }

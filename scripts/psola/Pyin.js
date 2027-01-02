@@ -6,7 +6,7 @@
 // 2. The pitch is split into narrow steps, and the most likely path through them wins. It can only move a little at a time, so it can't
 //    jump by an octave. It carries on moving while there's no voice, so the pitch can be different afterwards
 
-import { findDips, Frame, lagMethods } from "./LagMethods.js";
+import { findDips, lagMethods, measureMoments } from "./LagMethods.js";
 
 const HOP = 256 / 44100; // Seconds between measurements
 const WINDOW = 0.02; // Seconds of audio to compare, or one period of the lowest pitch if that's longer. The original has 0.023, which loses voices whose pitch changes very quickly
@@ -100,23 +100,11 @@ export function findLikelyPath(moments, minLag, maxLag) {
 
 // Returns the same as trackLags in LagMethods.js
 export function trackPyin(audio, options) {
-	const samples = audio.small;
-	const hop = HOP * audio.smallRate;
-	const minLag = Math.max(2, Math.floor(audio.smallRate / options.maxPitch));
-	const maxLag = Math.ceil(audio.smallRate / options.minPitch) + 1;
-	const frame = new Frame(samples, Math.max(maxLag, Math.round(WINDOW * audio.smallRate)), maxLag);
-	const costs = new Float64Array(maxLag + 1);
-	const quietest = audio.smallLoudness * options.silence;
-	const moments = [];
-	for (let center = 0; center < samples.length; center += hop) {
-		frame.center = center;
-		if (frame.volume > quietest) {
-			costs.fill(1);
-			lagMethods.yin.measure(frame, costs, minLag, maxLag);
-			moments.push(judgeDips(findDips(costs, minLag, maxLag)));
-		} else {
-			moments.push([]);
-		}
-	}
+	const { hop, minLag, maxLag, moments } = measureMoments(audio, options, {
+		hop: HOP,
+		getWindow: (maxLag, rate) => Math.max(maxLag, Math.round(WINDOW * rate)),
+		measure: lagMethods.yin.measure,
+		choose: (costs, minLag, maxLag) => judgeDips(findDips(costs, minLag, maxLag))
+	});
 	return { hop: hop, periods: findLikelyPath(moments, minLag - 1, maxLag) };
 }

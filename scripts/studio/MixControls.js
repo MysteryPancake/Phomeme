@@ -21,7 +21,7 @@ function getArc(from, to) {
 	return `M${toPoint(start, RADIUS)}A${RADIUS} ${RADIUS} 0 ${end - start > 180 ? 1 : 0} 1 ${toPoint(end, RADIUS)}`;
 }
 
-export function formatVolume(decibels) {
+function formatVolume(decibels) {
 	return `${decibels <= SILENT ? "-\u221e" : `${decibels > 0 ? "+" : ""}${decibels}`} dB`;
 }
 
@@ -31,7 +31,7 @@ export function parseVolume(text) {
 	return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(clean) ? parseFloat(clean) : null;
 }
 
-export function formatPan(pan) {
+function formatPan(pan) {
 	return pan === 0 ? "0" : `${pan < 0 ? "L" : "R"}${Math.abs(pan)}`;
 }
 

@@ -59,7 +59,7 @@ export class Dropping {
 				const handle = await items[i]?.getAsFileSystemHandle?.().catch(() => null);
 				return handle?.kind === "file" && handle.name === file.name ? handle : null;
 			});
-			const projects = files.filter((file) => file.name.endsWith(".phomeme"));
+			const projects = files.filter((file) => file.name.endsWith(".phome"));
 			if (files.length > projects.length) this.studio.files.keep(await Promise.all(handles));
 			if (projects.length > 0) {
 				// Audio goes first, so the sessions can find it

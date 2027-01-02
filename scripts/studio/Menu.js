@@ -4,7 +4,7 @@ import { uiBounds, uiScale } from "./UiScale.js";
 
 let current = null; // { element, owner, previousFocus }
 
-export function closeMenu() {
+function closeMenu() {
 	if (!current) return;
 	const { element, owner, previousFocus } = current;
 	current = null;

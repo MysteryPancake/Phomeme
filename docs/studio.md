@@ -5,7 +5,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 ## What works
 - Importing audio, videos and images, from the File menu, by right clicking or by dropping files. Anything the browser can decode works. Watch videos with Window > Video
 - Moving, trimming, splitting, copying and deleting clips, on any number of tracks
-- Exporting the session or a time selection as stereo or mono WAV or MP3
+- Exporting the session or a time selection as stereo or mono WAV, FLAC or MP3
 - Recording from a chosen microphone, while hearing the other tracks
 - Splitting and joining clips and notes by clicking them, with the split tool
 - Sliding the recording inside a clip, with the slip tool
@@ -37,7 +37,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 - The track list can be resized by dragging its right edge, or hidden with Window > Track list or by right clicking it. The browser remembers both, and Window > Reset layout restores them
 - Panels which can be moved, stacked as tabs, resized and closed. The browser remembers the layout
 - Undo for everything which changes the project, and for importing, grouping, renaming, reordering and deleting files and sessions
-- Saving and opening sessions as `.phomeme` files, and locating audio which is missing
+- Saving and opening sessions as `.phome` files, and locating audio which is missing
 - Importing Gentle, TextGrid and FacePoser transcripts, including those inside WAVs from Source engine games, and showing their labels on clips
 - Double clicking a word or phoneme to select its time, and dragging words, phonemes or any selected time out of their clip with Shift
 - Sliding words and phonemes, or several at once, and dragging timing boundaries in single view
@@ -89,6 +89,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Menus.js` | What's in every menu |
 | `MouseBindings.js` | Mouse gestures, their default keys and which keys are held |
 | `Project.js` | Holds the session being edited, undo and redo |
+| `Remembered.js` | Remembers what was worked out from a finished state |
 | `ProjectTabs.js` | Draws the row of open sessions and recordings |
 | `Clips.js` | Every edit, as plain functions which change the project's state |
 | `Recordings.js` | Resolving a recording's files for playback and drawing |
@@ -120,7 +121,8 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `RecordingSettings.js` | The chosen microphone, which the browser remembers |
 | `Wav.js` | Encodes WAV headers and samples |
 | `AudioExport.js` | Plans and renders the stereo mix in five-second blocks using `scheduleClips` |
-| `AudioExportWindow.js` | WAV and MP3 options, progress, cancellation and saving |
+| `AudioExportWindow.js` | WAV, FLAC and MP3 options, progress, cancellation and saving |
+| `Flac.js` | The FLAC encoder, which `FlacWorker.js` runs in a worker |
 | `Mp3Worker.js` | Encodes the mix with LAME in a worker, keeping one encoder across blocks |
 | `Grid.js` | Works out the lines on the timeline, and the snap sizes |
 | `TimelineView.js` | Draws the timeline, and converts between pixels, times and tracks |
@@ -139,7 +141,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Shortcuts.js` | Which keys each command uses, and reading them |
 | `Preferences.js` | The Preferences window |
 | `Overview.js` | The bar along the top. `tests/psola/` uses it too |
-| `ProjectFile.js` | Reading and writing `.phomeme` files |
+| `ProjectFile.js` | Reading and writing `.phome` files |
 | `Presets.js` | Downloading presets, and checking they're safe |
 | `PresetWindow.js` | The window for choosing presets, and adding them by link |
 | `Downloads.js` | Downloads the files of presets, a few at a time |
@@ -165,7 +167,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Storage.js` | Loads and saves what the browser remembers. Use it for any new setting, instead of `localStorage`, as it copes with damage and browsers which refuse to store anything |
 | `Controls.js`, `Page.js`, `Time.js` | Small shared helpers. The first decides how much Ctrl slows dragging |
 
-`Clips.js`, `ClipTiming.js`, `Sentences.js`, `Recordings.js`, `Boundaries.js`, `Labels.js`, `Project.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js`, `Transcripts.js`, `FileRows.js`, `FileColumns.js`, `Notes.js` and `Time.js` never touch the page, so they can be tested alone.
+`Clips.js`, `ClipTiming.js`, `Sentences.js`, `Recordings.js`, `Boundaries.js`, `Labels.js`, `Project.js`, `Remembered.js`, `Peaks.js`, `FileFinder.js`, `Wav.js`, `ProjectFile.js`, `Transcripts.js`, `FileRows.js`, `FileColumns.js`, `Notes.js` and `Time.js` never touch the page, so they can be tested alone.
 
 ### How they fit together
 `Studio.js` makes one of each part, such as `studio.files` and `studio.fileGroups`. Each part gets the `Studio`, keeps its own state, and reaches the others through it, for example `this.studio.fileGroups.apply()`. `project`, `library`, `view`, `engine` and `input` are used everywhere, so parts keep their own reference to those.
@@ -202,6 +204,8 @@ Never change `project.state` directly, or undo and redrawing will miss it.
 - For dragging, call `begin()`, then `update((state) => ...)` for each movement, then `commit()` or `cancel()`. Each update starts again from how things were at `begin()`, so give it the total movement, not the difference. The whole drag is one undo
 
 Undo steps share whatever is the same in them. `commit` does this, so a step only takes memory for what it changed. Never change part of an old step in place, as others could have it too. Changes which aren't part of undo, such as correcting a transcript's timing, have to use `editHistory`, unless doing them twice to the same thing does nothing more, like renaming a group.
+
+`findFades` and `findRuns` are needed many times after each change, so `Remembered.js` keeps what they found until the next one. `notify` in `Project.js` starts this for the new state and stops it for the last one, so undo steps don't keep any. States being edited are never remembered, as they change in between. Anything which changes a finished state in place has to call `stopRemembering`, which `editHistory` and `followGroups` do. Don't edit what they return, as it's shared.
 
 Everything on screen updates through `project.onChange`. The selection, range, gap, view and playhead aren't part of the project, so they aren't saved or undone.
 
@@ -448,8 +452,11 @@ Choose File > Export audio... in a session. An active time selection is the defa
 - The playback sample rate skips conversion. Choosing a different rate converts it with the chosen interpolation
 - Interpolation is separate from the playback quality, and starts at 64-point sinc. It's used for clips whose pitch, length or formants were changed, and for converting the sample rate. It's disabled if there's neither. Exporting makes the sounds of those clips again if it's different from playback
 - WAV offers the playback rate plus 44100, 48000 and 96000 Hz. 16-bit PCM clips peaks above full scale. 32-bit float preserves them
+- FLAC offers the same rates, as 16-bit or 24-bit PCM. Both clip peaks above full scale, as FLAC only stores whole numbers. Its size depends on the sound, so the window shows the most it could be
 - MP3 offers 44100 and 48000 Hz and constant bitrates from 128 to 320 kbps. The default is 192 kbps. The size is an estimate. MP3 adds encoder delay and padding, so use WAV for sample-exact cuts
 - Browsers with a save picker write blocks directly to the chosen file. Others collect the blocks for one download. Closing the window stops the export. Standard WAV files must fit the 32-bit RIFF size limit (about 4 GB)
+
+FLAC encoding is our own, in `Flac.js`, as browsers can only decode it. It follows [RFC 9639](https://www.rfc-editor.org/rfc/rfc9639), with blocks of 4096 samples, linear prediction up to order 12 and whichever stereo layout is smallest. The header is written before the sound is made, so it has the length but leaves out the optional MD5 checksum. Some tools warn about that. Each frame still has its own checksums.
 
 MP3 encoding runs locally using [LAME](https://lame.sourceforge.io/) via [@breezystack/lamejs 1.2.7](https://www.npmjs.com/package/@breezystack/lamejs/v/1.2.7). The studio loads the unmodified ES module in `scripts/lib/lamejs.js` only for MP3 exports. See the [source](https://github.com/shijinyu/lamejs), [package notice](../scripts/lib/lamejs-license.txt), [LGPL v3](../scripts/lib/lgpl-3.0.txt) and [GPL v3](../scripts/lib/gpl-3.0.txt).
 
@@ -578,7 +585,7 @@ A session's name is always its file's name, and the editor can't rename files. S
 Alt+W closes a tab, and Alt+Left and Alt+Right switch between them, as browsers keep Ctrl+W and Ctrl+Tab for themselves.
 
 ## Session files
-A `.phomeme` file is JSON: `{ format, files, folders, state }`. There's only `folders` if it has any. It doesn't contain any audio. `files` describes every file by its ID, and transcripts are included whole. The session stores source file groups in `state.groups` and timeline links on each linked clip as `clip.link`.
+A `.phome` file is JSON: `{ format, files, folders, state }`. There's only `folders` if it has any. It doesn't contain any audio. `files` describes every file by its ID, and transcripts are included whole. The session stores source file groups in `state.groups` and timeline links on each linked clip as `clip.link`.
 
     "files": { "file1": { "kind": "audio", "path": "voices/a.wav", "duration": 6 }, "file2": { "kind": "transcript", "path": "a.json", "duration": 5, "tiers": [] } }
 
@@ -1058,7 +1065,7 @@ The view can scroll past the end, like in FL Studio, Premiere Pro and Ableton, a
 - Selecting a range or adding a clip out there makes the timeline longer
 - Single view still stops at the end, as recordings have nothing after it
 
-One canvas covers the visible part of the timeline, and only the clips in view are drawn. The playhead is a separate element, so playing only redraws clips when the view scrolls. That's every frame if the playhead is centred. `getFade` remembers what it found until the frame is finished, as every clip asks for its fades several times. The Files panel isn't updated while dragging. With 2,005 clips on 12 tracks in Chromium on the author's computer, JavaScript took 2.6 ms to draw everything and 5.6 ms per movement while dragging every clip.
+One canvas covers the visible part of the timeline, and only the clips in view are drawn. The playhead is a separate element, so playing only redraws clips when the view scrolls. That's every frame if the playhead is centred. `getFade` remembers what it found until the frame is finished, as every clip asks for its fades several times. The piano roll gives `addShifts` a filter, so it only works out the pitch of the notes each clip plays instead of every note in its recording. `drawSentences` groups the clips by sentence once, and only makes the titles of those on screen. The Files panel isn't updated while dragging. With 2,005 clips on 12 tracks in Chromium on the author's computer, JavaScript took 2.6 ms to draw everything and 5.6 ms per movement while dragging every clip.
 
 ### Spinners
 Anything which makes the user wait for an unknown time has a small turning wheel, as the author asked. Anything with a percentage, a count or a bar doesn't need one.
@@ -1067,13 +1074,15 @@ Anything which makes the user wait for an unknown time has a small turning wheel
 - For text which says what's being waited for, add the `busy` class and the wheel goes after it. `studio.setStatus(text, "busy")` does this for the status bar, until the next status replaces it. So every wait has to end with another status, even if it fails or is cancelled
 - `Spinners.js` is for canvases. The wheels are elements on top, so the canvas isn't drawn again to turn them. Pass `show` everything that's waiting on each draw. Those with the same key as before carry on turning
 - Clips are grey with a wheel in the middle while their recording is downloaded or decoded, or their image is read, as the author asked. `ClipDrawing.isLoading` decides. Each clip has its own, even in sentences, so they get their colour back one by one. If all of a sentence's loading clips are too small for one, it has one on its name instead
-- Once they've loaded, clips have one on their name while their sound is being made, or the peaks on screen or for their fades are being found. They keep their colour, and sentences share one. `TimelineView.isWorking` decides
+- Stretched and shifted clips also stay grey, with a flat line, until their sound has been made for the first time, as they're silent until then. The author found it confusing when a waveform was shown but couldn't be heard. `hasBeenReady` remembers which have been ready
+- After that, clips have one on their name while their sound is being made again, or the peaks on screen or for their fades are being found. They keep their colour, and sentences share one. `TimelineView.isWorking` decides
 - The overview draws clips whose recording is loading in the same grey, with no wheels as there's no room. It's only drawn again when something changes, so call `view.showLoading` when a recording starts or stops loading
 - Nothing redraws the timeline as downloads progress, only when they start and finish. Start them with `PresetFiles.startDownloads`
 - The piano roll has a grey band wherever the notes of a clip aren't known yet, with a wheel for each clip. It covers every row, as the pitch could be anything. `PianoRoll.getLoading` finds them, from when the download starts until the pitch is found. They're elements from `Spinners.js`, so they wait 0.3 seconds too. Ghost notes have none, as they would cover the notes in front
 - Each piece of an alternative is grey until its sound is ready, see `ClipStrip.isLoading`. They share one wheel, as pieces can be tiny
 - The corner of single view has one while the pitch or spectrogram on screen is being found. Searching ahead for clips off screen doesn't count, as that can take minutes
 - A wheel can't appear while the page is frozen, so slow work on the page itself has to be split up or moved to a worker instead
+- Opening a session with many recordings used to freeze the page as each one finished decoding. The wheels weren't the cause, as hiding them made no difference. `Peaks.js` now only reads the parts of a recording which are drawn, `ShiftWorker.js` mixes the channels together instead of the page, `Shifter.getKey` remembers its last answer for each run, and the dictionary lets the page draw before the spellings are read
 
 ## Playback
 A clip with no volume changes plays the original samples exactly, and splitting it can't be heard. This only holds because `scheduleClips` rounds to whole samples, and ends each clip a quarter of a sample early: without that, rounding errors occasionally made a clip one sample too long, which doubled up with the next clip. The checks cover this.
@@ -1093,6 +1102,8 @@ Panning turns down the opposite side, which keeps the centre exact. `StereoPanne
 - Clips which are scheduled late, such as after the page froze, skip what was missed so they stay in time
 - `trim` disconnects clips which have finished, as those use processing time too
 - Each clip gets the volume and panning it has when it's scheduled. Anything else needs playback to restart, see `getTiming`
+
+Playback can begin before everything has loaded. Clips with no sound when they're due are skipped, and `addMissed` starts them partway through once they have some, in time with the rest. If one fades into another clip, playback restarts from the same place instead. `Engine.update` does this, so call it whenever a sound could have become ready. It used to pause when a recording finished loading, which looked like the audio was broken.
 
 For looping, `Engine` schedules each repeat a few seconds early with `scheduleClips`, at exact samples, so there's no silence or overlap between them. Every repeat shares the same track nodes.
 

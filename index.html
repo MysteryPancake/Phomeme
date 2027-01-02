@@ -57,7 +57,7 @@
 					<canvas id="meter" aria-label="Level"></canvas>
 				</div>
 			</div>
-			<input type="file" id="projectFile" accept=".phomeme" tabindex="-1" aria-label="Session file">
+			<input type="file" id="projectFile" accept=".phome" tabindex="-1" aria-label="Session file">
 		</header>
 		<main id="dock"></main>
 		<!-- The panels wait here until they're docked, and return here when closed -->
@@ -229,7 +229,7 @@
 							<dt>Split out the selected time</dt><dd>Hold Shift and drag inside it</dd>
 							<dt>Select all of a clip</dt><dd>Double click between words</dd>
 							<dt>Open a recording in single view</dt><dd>Double click it in the Files panel, or right click a clip and choose Open in single view. The selected time, or the word or phoneme you clicked, is selected there too</dd>
-							<dt>Export audio</dt><dd>Choose File &gt; Export audio... to save the session or a time selection as WAV or MP3</dd>
+							<dt>Export audio</dt><dd>Choose File &gt; Export audio... to save the session or a time selection as WAV, FLAC or MP3</dd>
 							<dt>Preview video</dt><dd>Play or drag the playhead with the Video panel open. If it’s closed, choose Video in the Window menu</dd>
 							<dt>Show an image</dt><dd>Drag it onto the timeline from your computer or the Files panel, then drag its edges to make it any length. Videos without sound work too</dd>
 							<dt>Choose which videos to show</dt><dd>Use the buttons in the corner of the Video panel, or right click it. All tracks shows every video which is playing. Split tracks gives each track with videos its own place, so nothing moves. Current track only shows the selected one</dd>
@@ -322,6 +322,7 @@
 					<label for="audioFormat">Format</label>
 					<select id="audioFormat">
 						<option value="wav">WAV</option>
+						<option value="flac">FLAC</option>
 						<option value="mp3">MP3</option>
 					</select>
 					<label for="audioRange">Range</label>
@@ -340,9 +341,10 @@
 					<select id="audioRate"></select>
 					<label for="audioQuality" title="How to read between samples, for clips whose pitch, stretch or formants were changed and for changing the sample rate. Playback has its own in Preferences">Interpolation</label>
 					<select id="audioQuality"></select>
-					<label for="wavDepth">Bit depth</label>
-					<select id="wavDepth">
+					<label for="audioDepth">Bit depth</label>
+					<select id="audioDepth">
 						<option value="16">16-bit PCM</option>
+						<option value="24">24-bit PCM</option>
 						<option value="32">32-bit float</option>
 					</select>
 					<label for="mp3Bitrate" hidden>Bitrate</label>

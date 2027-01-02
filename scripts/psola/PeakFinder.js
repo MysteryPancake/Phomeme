@@ -7,7 +7,7 @@
 //
 // The final pitch is then just the distance between peaks
 
-export const peakDefaults = {
+const peakDefaults = {
 	voicing: 1.5, // How different neighbouring periods can be, up to 2. The method already decided where the voice is, so accept nearly anything which fits
 	silence: 0.01, // Volume which counts as silence, relative to the loud parts
 	width: 0.75, // How much audio to compare on each side of a peak, in periods

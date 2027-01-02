@@ -14,6 +14,7 @@
 // sentences: see Sentences.js. Clips which belong to one also have its ID, as "sentence", and "parts"
 
 import { keepBoundaries } from "./ClipJoins.js";
+import { startRemembering, stopRemembering } from "./Remembered.js";
 
 export const UNDO_LIMIT = 200;
 export const DEFAULT_TEMPO = 120;
@@ -68,7 +69,10 @@ function shareState(before, after) {
 // could be done again by the next. Returns what the edit did for the version it has now
 export function editHistory({ state, undoStack, redoStack }, edit) {
 	const versions = [...undoStack, state, ...[...redoStack].reverse()];
-	for (const version of versions) Object.assign(version, copyState(version));
+	for (const version of versions) {
+		stopRemembering(version);
+		Object.assign(version, copyState(version));
+	}
 	const results = versions.map(edit);
 	for (let i = 1; i < versions.length; i++) shareState(versions[i - 1], versions[i]);
 	return results[undoStack.length];
@@ -91,6 +95,7 @@ export class Project {
 		this.listeners = [];
 		this.onEdit = () => {}; // Called after each new edit, but not after undo
 		this.session = session;
+		this.remembered = null; // The last finished state. Only one is remembered, as undo can keep hundreds
 	}
 
 	// Finish or cancel any dragging first
@@ -126,6 +131,9 @@ export class Project {
 	}
 
 	notify() {
+		if (this.remembered) stopRemembering(this.remembered);
+		this.remembered = this.state;
+		startRemembering(this.state);
 		for (const listener of this.listeners) {
 			listener();
 		}

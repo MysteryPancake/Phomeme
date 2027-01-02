@@ -7,6 +7,9 @@ import { findRuns } from "./Shifter.js";
 import { download } from "./Saving.js";
 import { formatTime } from "./Time.js";
 
+const TYPES = { wav: "audio/wav", flac: "audio/flac", mp3: "audio/mpeg" };
+const DEPTHS = { wav: ["16", "32"], flac: ["16", "24"] };
+
 export class AudioExportWindow {
 	constructor(studio) {
 		this.studio = studio;
@@ -17,7 +20,7 @@ export class AudioExportWindow {
 		this.channels = getElement("audioChannels");
 		this.rate = getElement("audioRate");
 		this.quality = getElement("audioQuality");
-		this.depth = getElement("wavDepth");
+		this.depth = getElement("audioDepth");
 		this.message = this.dialog.querySelector(".message");
 		this.button = this.dialog.querySelector("[type=submit]");
 		for (const bitrate of [128, 160, 192, 224, 256, 320]) {
@@ -76,21 +79,28 @@ export class AudioExportWindow {
 		const mp3 = format === "mp3";
 		this.depth.hidden = this.depth.labels[0].hidden = mp3;
 		this.bitrate.hidden = this.bitrate.labels[0].hidden = !mp3;
+		if (!mp3) {
+			for (const option of this.depth.options) {
+				option.hidden = option.disabled = !DEPTHS[format].includes(option.value);
+			}
+			// Each has a 16-bit one and a better one
+			if (this.depth.selectedOptions[0].disabled) this.depth.value = DEPTHS[format][1];
+		}
 		for (const option of this.rate.options) {
 			option.hidden = option.disabled = mp3 && ![44100, 48000].includes(Number(option.value));
 		}
 		if (this.rate.selectedOptions[0].disabled) this.rate.value = "48000";
 		const outputRate = Number(this.rate.value);
 		const bitrate = Number(this.bitrate.value);
-		const isFloat = this.depth.value === "32";
+		const depth = Number(this.depth.value);
 		for (const select of this.dialog.querySelectorAll("select")) select.disabled = Boolean(this.controller);
 		this.quality.disabled = Boolean(this.controller) || (rate === outputRate && findRuns(state).size === 0);
 		this.button.disabled = Boolean(this.controller);
 		if (this.controller) return;
 		try {
 			const mode = this.channels.value;
-			const plan = planAudio(state, library, { start, end, rate, outputRate, format, bitrate, isFloat, mode, quality: this.quality.value });
-			this.showMessage(`${formatTime(end - start)} · ${mp3 ? "~" : ""}${(plan.size / 1000000).toFixed(2)} MB`);
+			const plan = planAudio(state, library, { start, end, rate, outputRate, format, bitrate, depth, mode, quality: this.quality.value });
+			this.showMessage(`${formatTime(end - start)} · ${{ mp3: "~", flac: "Up to " }[format] || ""}${(plan.size / 1000000).toFixed(2)} MB`);
 			return plan;
 		} catch (error) {
 			this.showMessage(error.message, "warning");
@@ -109,7 +119,7 @@ export class AudioExportWindow {
 		const { tabs, library, files } = this.studio;
 		const name = tabs.current.name.replace(/[\\/:*?"<>|]/g, "_");
 		const extension = "." + plan.format;
-		const mime = plan.format === "mp3" ? "audio/mpeg" : "audio/wav";
+		const mime = TYPES[plan.format];
 		const label = plan.format.toUpperCase();
 		const suggestedName = name + (this.range.value === "selection" ? " - selection" : "") + extension;
 		this.controller = new AbortController();

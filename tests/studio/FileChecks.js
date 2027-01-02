@@ -102,7 +102,7 @@ async function checkKeptFiles() {
 	await second.search.searchAllowed();
 	check("A located file is found again when the session is reopened", wasMissing === "missing" && first.file.status === "ready" && second.file.status === "ready", `${wasMissing}, ${first.file.status}, ${second.file.status}`);
 
-	Files.prototype.keep.call({ studio: { missing: second.search } }, [other, null, { name: "Words.json" }, { name: "Session.phomeme" }]);
+	Files.prototype.keep.call({ studio: { missing: second.search } }, [other, null, { name: "Words.json" }, { name: "Session.phome" }]);
 	await second.leave();
 	const third = await visit("Other.wav", 9);
 	await third.search.searchAllowed();
@@ -223,7 +223,7 @@ function checkRenaming() {
 	const view = { queueDraw() {} };
 	const studio = { tabs: { sessions: [tab], open: [tab], getFileTabs: () => [], rename: (tab, name) => { tab.name = name; } }, editing: { copied: createState() }, view, library, update() {} };
 	studio.fileHistory = new FileHistory(studio);
-	const files = Object.assign(Object.create(Files.prototype), { studio, library, view, engine: {} });
+	const files = Object.assign(Object.create(Files.prototype), { studio, library, view, engine: { update() {} } });
 	const describe = () => [group, audio, words, video, state.groups[0]].map(({ name }) => name).join();
 	files.renameEntry(group.id, "Poem");
 	check("Renaming a recording renames its files which had the same name, and its clips", describe() === "Poem,Poem.wav,Poem.json,Camera.mp4,Poem.wav", describe());

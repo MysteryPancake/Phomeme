@@ -48,7 +48,7 @@ export function muffle(samples, sampleRate, maxPitch, step = 1) {
 	return output;
 }
 
-export function findPeak(samples) {
+function findPeak(samples) {
 	let peak = 0;
 	for (const value of samples) peak = Math.max(peak, Math.abs(value));
 	return peak;

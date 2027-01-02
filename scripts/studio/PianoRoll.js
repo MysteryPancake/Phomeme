@@ -450,11 +450,13 @@ export class PianoRoll {
 		return couldBe.find(({ id }) => id === clip.id) || couldBe.sort((a, b) => overlap(b) - overlap(a))[0];
 	}
 
-	// Gives notes the pitch they have in a clip, and the center it was worked out from, which is in the recording. They also get their index out of all those in the recording, and how they were changed
-	addShifts(clip, list) {
+	// Gives notes the pitch they have in a clip, and the center it was worked out from, which is in the recording. They also get their index out of all those in the recording, and how they were changed.
+	// Anything the filter leaves out is skipped before the slow part, as a clip usually only plays a few of the notes in its recording
+	addShifts(clip, list, filter = () => true) {
 		if (!this.view.project.isChanging) this.held = null;
 		const held = this.held && this.held.get(clip) || [];
-		return list.map((note, index) => {
+		return list.flatMap((note, index) => {
+			if (!filter(note)) return [];
 			const soundOnly = !this.isHeard(clip, note);
 			const owner = soundOnly && this.isHeard(clip, noteSpan(note)) && this.editing.edges && this.editing.edges.family(clip, note).find((part) => this.isHeard(part.clip, note))?.clip;
 			const source = owner || clip;
@@ -472,7 +474,7 @@ export class PianoRoll {
 	getHeardNotes(clip) {
 		const { focus } = this;
 		if (!this.getFile(clip)) return [];
-		return this.addShifts(clip, this.getClipNotes(clip)).filter((note) => this.isHeard(clip, noteSpan(note)) && this.isCovered(clip, noteSpan(note), focus));
+		return this.addShifts(clip, this.getClipNotes(clip), (note) => this.isHeard(clip, noteSpan(note)) && this.isCovered(clip, noteSpan(note), focus));
 	}
 
 	// Every note of a track which can be heard and isn't a ghost, even off screen, as a list of { clip, note }
@@ -504,7 +506,7 @@ export class PianoRoll {
 				const [from, to] = [start, end].map((time) => view.toX(fromRecordingTime(clip, time))).sort((a, b) => a - b);
 				return { from, to };
 			};
-			const placed = this.addShifts(clip, notes).filter((note) => this.isHeard(clip, noteSpan(note))).map((note) => {
+			const placed = this.addShifts(clip, notes, (note) => this.isHeard(clip, noteSpan(note))).map((note) => {
 				const sections = note.sections.map((part) => ({ ...part, ...pixels(part) }));
 				return { ...note, ...pixels(noteSpan(note)), sections };
 			}).filter((note) => note.to > left && note.from < right);
@@ -551,11 +553,13 @@ export class PianoRoll {
 		const { places, bands } = this.getLoading(layers);
 		this.spinners.show(places, bands);
 		this.searchAhead();
-		const pitches = this.getPitches();
 		const tab = this.studio.tabs.current;
-		if (pitches.length > 0 && !(this.place && this.place.tab === tab && this.place.track === view.activeTrack)) {
-			this.place = { tab: tab, track: view.activeTrack };
-			if (!this.fitsNotes) this.reveal(pitches);
+		if (!(this.place && this.place.tab === tab && this.place.track === view.activeTrack)) {
+			const pitches = this.getPitches();
+			if (pitches.length > 0) {
+				this.place = { tab: tab, track: view.activeTrack };
+				if (!this.fitsNotes) this.reveal(pitches);
+			}
 		}
 		this.updateFit(layers.flatMap(({ items }) => items));
 		this.drawKeys(track);

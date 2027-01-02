@@ -12,7 +12,7 @@ const OCTAVE = 1200;
 const SAME_STEP = 0.01; // Cents
 const SMALLEST_STEP = 1; // Cents on average, or there would be too many rows to be any use
 const NAMED_RANGE = 50; // Cents from the standard notes, for 12 steps to have the same names
-export const USUAL_A4 = 440;
+const USUAL_A4 = 440;
 export const [LOWEST_A4, HIGHEST_A4] = [300, 600];
 
 const toCents = (ratio) => OCTAVE * Math.log2(ratio);

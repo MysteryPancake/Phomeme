@@ -44,7 +44,7 @@ function createExpect(check, page) {
 
 // Each of these gets a page of its own, so one can't stop the others
 export async function checkPage(check) {
-	for (const run of [checkBasics, checkSentences, checkEfficiency]) {
+	for (const run of [checkBasics, checkSentences, checkEfficiency, checkLoading]) {
 		let opened;
 		try {
 			opened = await openPage();
@@ -685,6 +685,41 @@ async function checkSentences(check, { page, studio }) {
 }
 
 // Things which would only make it slow or use more memory, so nobody would notice them breaking
+// Playing a session before its audio has loaded
+async function checkLoading(check, { page, studio }) {
+	const { addClip, addGroup } = await import("../../scripts/studio/Clips.js");
+	const { createWav } = await import("../../scripts/studio/Wav.js");
+	const expect = createExpect(check, page);
+	const { project, library, view, engine } = studio;
+	page.document.getElementById("newProject").click();
+	const samples = new Float32Array(32000).map((_, i) => Math.sin(i * 0.1) / 2);
+	const blob = new page.Blob([await createWav([samples], 8000, false).arrayBuffer()]);
+	const buffer = await library.decode(blob);
+	const audio = library.addAudio("Voice.wav", blob, buffer);
+	library.unload(audio);
+	project.change((state) => addClip(state, addGroup(state, "Voice", { audio: audio.id }, 4), state.tracks[0].id, 0));
+	studio.playback.play();
+	const count = () => engine.playing ? engine.playing.passes[0].clips.size : "stopped";
+	const before = `${view.isLoading(project.state.clips[0])} ${count()}`;
+	for (let i = 0; i < 100 && !audio.buffer; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+	expect("Clips which load while playing turn from grey and join in", `${before} ${view.isLoading(project.state.clips[0])} ${count()}`, "true 0 false 1");
+	studio.playback.stop();
+
+	// One which is shifted has to be made after that
+	library.unload(audio);
+	project.change((state) => { state.clips[0].pitch = 2; });
+	const [clip] = project.state.clips;
+	view.runs = new Map(); // As if it hadn't been drawn yet
+	studio.playback.play();
+	let isTooEarly = false;
+	for (let i = 0; i < 200 && view.isLoading(clip); i++) {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		if (!view.isLoading(clip) && count() !== 1) isTooEarly = true;
+	}
+	expect("Shifted clips stay grey until they can be heard", `${isTooEarly} ${view.isLoading(clip)} ${count()}`, "false false 1");
+	studio.playback.stop();
+}
+
 async function checkEfficiency(check, { page, studio }) {
 	const { addClip, addGroup } = await import("../../scripts/studio/Clips.js");
 	const { measureMemory } = await page.eval(`import("${new URL("../../scripts/studio/MemoryUse.js", import.meta.url)}")`); // The page's own copy, as each remembers different reversed audio
@@ -742,4 +777,54 @@ async function checkEfficiency(check, { page, studio }) {
 	expect("Clips inside a reversed part share it", `${position} ${inside.buffer === part} ${inside.position} ${getPart("Reversed audio")}`, "0 true 200 4000");
 	getReversed(buffer, -50, buffer.length + 50);
 	expect("Reversed parts never take more than the recording", `${getPart("Reversed audio")} ${getReversed(buffer, -50, 200).position} ${getReversed(buffer, buffer.length, 10)}`, `${buffer.length * 4} -50 null`);
+
+	// Eight notes in the recording, but the clip only plays two of them
+	const { pianoRoll } = studio;
+	const [times, pitches] = [[], []];
+	for (let word = 0; word < 8; word++) {
+		for (let i = 0; i <= 30; i++) {
+			times.push(word * 0.5 + 0.1 + i / 100);
+			pitches.push(100);
+		}
+	}
+	library.pitchLines.getLine(audio).pieces = [{ start: 0, end: 4, times, pitches, silence: [], bursts: [] }];
+	project.change((state) => {
+		state.clips.splice(1);
+		Object.assign(state.clips[0], { offset: 1, duration: 1 });
+	});
+	view.draw();
+	const calls = { getInsidePitch: 0, getPitches: 0 };
+	for (const name of Object.keys(calls)) {
+		const original = pianoRoll[name];
+		pianoRoll[name] = (...options) => {
+			calls[name]++;
+			return original.apply(pianoRoll, options);
+		};
+	}
+	view.draw();
+	for (const name of Object.keys(calls)) delete pianoRoll[name];
+	const [clip] = project.state.clips;
+	expect("The piano roll only works out the notes a clip plays", `${calls.getInsidePitch} of ${pianoRoll.getClipNotes(clip).length}, ${pianoRoll.getHeardNotes(clip).map(({ index }) => index)}`, "2 of 8, 2,3");
+	expect("Notes to scroll to are only found after changing track", calls.getPitches, 0);
+
+	// One sentence on screen and one past the end of it
+	project.change((state) => {
+		const [{ group, track }] = state.clips;
+		state.clips = [];
+		for (const [id, start] of [[1001, 0], [1002, 100]]) {
+			state.sentences.push({ id, text: "hello", words: [], settings: {} });
+			Object.assign(addClip(state, state.groups.find((other) => other.id === group), track, start), { sentence: id, parts: [] });
+		}
+	});
+	view.setView(0, 0.01);
+	const titles = project.state.sentences.map((sentence) => {
+		const title = { made: 0 };
+		Object.defineProperty(sentence, "text", { get: () => {
+			title.made++;
+			return "hello";
+		} });
+		return title;
+	});
+	view.draw();
+	expect("Only sentences on screen get a title", titles.map(({ made }) => made).join(), "1,0");
 }

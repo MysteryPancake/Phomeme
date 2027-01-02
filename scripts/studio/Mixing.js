@@ -56,13 +56,12 @@ export class Mixing {
 		if (this.data) return true;
 		if (!this.loading) {
 			if (!isQuiet) this.studio.setStatus("Loading the dictionary...", "busy");
-			this.loading = Promise.all([load("cmudict.dict").then((response) => response.text()), load("spelling.txt").then((response) => response.text()), load("symbols.json").then((response) => response.json())]);
+			this.loading = this.load();
 		}
 		try {
-			const [text, spelling, tables] = await this.loading;
+			const data = await this.loading;
 			if (!this.data) {
-				const dictionary = new Dictionary(text);
-				this.data = { dictionary: dictionary, guesser: new Guesser(spelling, dictionary), symbols: new Symbols(tables) };
+				this.data = data;
 				if (!isQuiet) this.studio.setStatus("Ready");
 				this.panel.update();
 			}
@@ -72,6 +71,13 @@ export class Mixing {
 			if (!isQuiet) this.studio.setStatus(`Sentences can't be made: ${error.message}`, "error");
 			return false;
 		}
+	}
+
+	async load() {
+		const [text, spelling, tables] = await Promise.all([load("cmudict.dict").then((response) => response.text()), load("spelling.txt").then((response) => response.text()), load("symbols.json").then((response) => response.json())]);
+		const dictionary = new Dictionary(text);
+		await new Promise((resolve) => setTimeout(resolve)); // Both take a moment to read, so the page can draw in between
+		return { dictionary: dictionary, guesser: new Guesser(spelling, dictionary), symbols: new Symbols(tables) };
 	}
 
 	/* The recordings */

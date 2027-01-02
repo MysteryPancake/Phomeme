@@ -109,7 +109,10 @@ export function createSchedule(context, state, library, from, when, until = Infi
 	const getFade = (fade) => {
 		if (!fadesMade.has(fade)) {
 			const isHeard = fade.end * rate > fromSample && fade.start * rate < untilSample;
-			fadesMade.set(fade, isHeard ? library.crossfades.make(state, fade, runs, [fade.first, fade.second].map((clip) => clip && clipsById.has(clip.id) ? getSound(clip) : null), rate, interpolation) : null);
+			const sounds = [fade.first, fade.second].map((clip) => isHeard && clip && clipsById.has(clip.id) ? getSound(clip) : null);
+			const made = isHeard ? library.crossfades.make(state, fade, runs, sounds, rate, interpolation) : null;
+			if (isHeard && [fade.first, fade.second].some((clip, i) => clip && !sounds[i])) return made; // The other clip could be ready by the time it's needed
+			fadesMade.set(fade, made);
 		}
 		return fadesMade.get(fade);
 	};
@@ -130,9 +133,13 @@ export function createSchedule(context, state, library, from, when, until = Infi
 		nodes.sources.push(source);
 	};
 	// The mix is the same clip, with the volume and panning it has now
-	const scheduleClip = function({ clip, end: reachEnd }, mix) {
+	const scheduleClip = function(item, mix) {
+		const { clip, end: reachEnd } = item;
 		const sound = getSound(clip);
-		if (!sound) return;
+		if (!sound) {
+			missed.push(item);
+			return;
+		}
 		const start = Math.round(clip.start * rate);
 		const end = Math.round(clipEnd(clip) * rate);
 		const nodes = { gain: context.createGain(), panner: null, output: tracks.get(clip.track).input, sources: [], endTime: (whenSample + reachEnd - fromSample) / rate };
@@ -165,6 +172,7 @@ export function createSchedule(context, state, library, from, when, until = Infi
 		clips.set(clip.id, nodes);
 	};
 	let next = 0;
+	const missed = []; // Those which were due before their sound was ready
 	return {
 		clips: clips,
 		startTime: whenSample / rate,
@@ -176,6 +184,19 @@ export function createSchedule(context, state, library, from, when, until = Infi
 			for (; next < waiting.length && waiting[next].start < limit; next++) {
 				scheduleClip(waiting[next], mixesById.get(waiting[next].clip.id) || waiting[next].clip);
 			}
+		},
+		// Starts any clips which were missed and have their sound now, partway through so they're in time. Returns true if one fades into another clip instead, as the
+		// other is already playing without that, so everything has to start again
+		addMissed(mixes = state.clips) {
+			const mixesById = new Map(mixes.map((clip) => [clip.id, clip]));
+			for (const item of missed.splice(0)) {
+				const { clip, end } = item;
+				if ((whenSample + end - fromSample) / rate <= context.currentTime) continue;
+				const { before, after } = edges.get(clip.id) || {};
+				if (getSound(clip) && ((before && before.first) || (after && after.second))) return true;
+				scheduleClip(item, mixesById.get(clip.id) || clip);
+			}
+			return false;
 		},
 		// Disconnects the clips which have finished, as they would still use processing time
 		trim() {
@@ -371,13 +392,23 @@ export class Engine {
 	}
 
 	// Edits can be heard while playing. Volumes and panning change straight away, but moving clips waits until they've been dropped.
-	// Stretching and shifting also wait until the sound has been made, and it carries on as it was until then
+	// Stretching and shifting also wait until the sound has been made, and it carries on as it was until then.
+	// Clips which weren't ready when they were due join in as soon as they are. Call this when any could be
 	update() {
 		if (!this.playing) return;
 		const state = this.project.state;
-		const needsRestart = state.bpm !== this.playing.bpm || getTiming(state, this.library) !== this.playing.timing || this.getInterpolation(state) !== this.playing.interpolation || state.tracks.some((track) => !this.playing.tracks.has(track.id)) || this.countShifted(state) > this.playing.shifted || this.countJoined(state) > this.playing.joined;
+		const canRestart = !this.project.isChanging && this.recordingTrack === null;
+		const hasChanged = state.bpm !== this.playing.bpm || getTiming(state, this.library) !== this.playing.timing || this.getInterpolation(state) !== this.playing.interpolation || state.tracks.some((track) => !this.playing.tracks.has(track.id));
+		if (!hasChanged && canRestart) {
+			if (this.playing.passes.some((pass) => pass.addMissed(state.clips))) {
+				this.play(this.position);
+				return;
+			}
+			this.playing.shifted = Math.max(this.playing.shifted, this.countShifted(state)); // They've just joined in
+		}
+		const needsRestart = hasChanged || this.countShifted(state) > this.playing.shifted || this.countJoined(state) > this.playing.joined;
 		const isReady = (findRuns(state).size === 0 || this.library.shifter.isReady(state)) && (findFades(state).length === 0 || this.library.crossfades.isReady(state));
-		if (needsRestart && isReady && !this.project.isChanging && this.recordingTrack === null) {
+		if (needsRestart && isReady && canRestart) {
 			this.play(this.position);
 			return;
 		}

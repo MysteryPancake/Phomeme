@@ -105,7 +105,7 @@ export const lagMethods = {
 };
 
 // The audio around one moment
-export class Frame {
+class Frame {
 	constructor(samples, size, maxLag) {
 		this.samples = samples;
 		this.size = size;
@@ -222,22 +222,37 @@ export function findPath(moments, jumpCost, switchCost) {
 	return path;
 }
 
-// Returns { hop, periods }, with a period for every hop, or 0 for no pitch. Both are in samples of the small audio
-export function trackLags(audio, method, options) {
+// Measures the cost of every lag at regular times, and gives them to "choose" to pick candidates from. Quiet moments have none.
+// The hop is in seconds, and "getWindow" gets the longest lag and the sample rate. Returns { hop, minLag, maxLag, moments }, in samples of the small audio
+export function measureMoments(audio, options, { hop: seconds, getWindow, measure, choose }) {
 	const samples = audio.small;
-	const hop = HOP * audio.smallRate;
+	const hop = seconds * audio.smallRate;
 	const minLag = Math.max(2, Math.floor(audio.smallRate / options.maxPitch));
 	const maxLag = Math.ceil(audio.smallRate / options.minPitch) + 1;
-	const frame = new Frame(samples, Math.round(WINDOW * maxLag), maxLag);
+	const frame = new Frame(samples, getWindow(maxLag, audio.smallRate), maxLag);
 	const costs = new Float64Array(maxLag + 1);
 	const quietest = audio.smallLoudness * options.silence;
 	const moments = [];
 	for (let center = 0; center < samples.length; center += hop) {
 		frame.center = center;
-		const moment = [{ lag: 0, cost: method.voicing }];
 		if (frame.volume > quietest) {
 			costs.fill(1);
-			method.measure(frame, costs, minLag, maxLag);
+			measure(frame, costs, minLag, maxLag);
+			moments.push(choose(costs, minLag, maxLag));
+		} else {
+			moments.push([]);
+		}
+	}
+	return { hop, minLag, maxLag, moments };
+}
+
+// Returns { hop, periods }, with a period for every hop, or 0 for no pitch. Both are in samples of the small audio
+export function trackLags(audio, method, options) {
+	const { hop, moments } = measureMoments(audio, options, {
+		hop: HOP,
+		getWindow: (maxLag) => Math.round(WINDOW * maxLag),
+		measure: method.measure,
+		choose: (costs, minLag, maxLag) => {
 			let dips = findDips(costs, minLag, maxLag, method.pointed);
 			if (method.choose && dips.length > 0) dips = method.choose(dips, costs);
 			for (const dip of dips) {
@@ -246,9 +261,9 @@ export function trackLags(audio, method, options) {
 			dips.sort(function(a, b) {
 				return a.cost - b.cost;
 			});
-			moment.push(...dips.slice(0, MAX_CANDIDATES));
+			return dips.slice(0, MAX_CANDIDATES);
 		}
-		moments.push(moment);
-	}
-	return { hop: hop, periods: findPath(moments, options.trackJumpCost, options.trackSwitchCost) };
+	});
+	const silence = { lag: 0, cost: method.voicing };
+	return { hop: hop, periods: findPath(moments.map((dips) => [silence, ...dips]), options.trackJumpCost, options.trackSwitchCost) };
 }

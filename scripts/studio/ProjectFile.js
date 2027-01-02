@@ -1,4 +1,4 @@
-// Reads and writes sessions as .phomeme files, which are JSON. They refer to audio and videos by their paths, and don't contain them.
+// Reads and writes sessions as .phome files, which are JSON. They refer to audio and videos by their paths, and don't contain them.
 // Transcripts are small and can't be recognised by their length, so they're included
 
 import { validBoundaries } from "./ClipJoins.js";

@@ -10,7 +10,7 @@ import { findCrossings } from "./ZeroCrossings.js";
 
 const HOP = 0.005; // Seconds between measurements
 
-export const dioDefaults = {
+const dioDefaults = {
 	bandsPerOctave: 2, // How many filters to try
 	voicing: 0.08, // How much the four spacings can disagree before it counts as noise
 	octaveCost: 0.01, // Preference for short periods

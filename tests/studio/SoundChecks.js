@@ -25,6 +25,7 @@ import { TimelineView } from "../../scripts/studio/TimelineView.js";
 import { editBoundaries, isJoined } from "../../scripts/studio/Neighbours.js";
 import { createInterpolator } from "../../scripts/audio/Resample.js";
 import { planAudio, renderAudio } from "../../scripts/studio/AudioExport.js";
+import { FlacEncoder, flacHeader, mostFlacSize } from "../../scripts/studio/Flac.js";
 import { createWav } from "../../scripts/studio/Wav.js";
 import { Saving } from "../../scripts/studio/Saving.js";
 import { RATE, check, isClose, createExample, idsOf, createNoise, render, renderChannels, largestDifference, waitUntil } from "./Helpers.js";
@@ -245,7 +246,7 @@ async function checkCrossfades() {
 	check("Their joins can be heard", Math.min(...louder) > Math.max(...louder) * 0.6, `${Math.min(...louder).toFixed(2)} to ${Math.max(...louder).toFixed(2)}`);
 	for (const end of [0.995, 1.5]) {
 		const part = [];
-		for await (const chunk of renderAudio(planAudio(touching, library, { start: 0, end: end, rate: RATE, outputRate: RATE, isFloat: true, mode: "left", quality: "sinc16" }), library, signal)) part.push(chunk);
+		for await (const chunk of renderAudio(planAudio(touching, library, { start: 0, end: end, rate: RATE, outputRate: RATE, depth: 32, mode: "left", quality: "sinc16" }), library, signal)) part.push(chunk);
 		const samples = new Float32Array(await new Blob(part.slice(1)).arrayBuffer());
 		check(`Exporting until ${end} seconds keeps the join`, largestDifference(samples, spoken, 0) < 1e-6, largestDifference(samples, spoken, 0));
 	}
@@ -364,7 +365,7 @@ async function checkCrossfades() {
 	check("Clips shorter than the fades still play", shortClip.some((value) => value !== 0) && shortClip.every(Number.isFinite));
 	library.softensCuts = true;
 	const cutChunks = [];
-	for await (const chunk of renderAudio(planAudio(single, library, { start: 0, end: 3, rate: RATE, outputRate: RATE, isFloat: true, mode: "left", quality: "sinc16" }), library, signal)) cutChunks.push(chunk);
+	for await (const chunk of renderAudio(planAudio(single, library, { start: 0, end: 3, rate: RATE, outputRate: RATE, depth: 32, mode: "left", quality: "sinc16" }), library, signal)) cutChunks.push(chunk);
 	library.softensCuts = false;
 	check("Exports soften cuts too", largestDifference(new Float32Array(await new Blob(cutChunks.slice(1)).arrayBuffer()), soft, 0) < 1e-6);
 
@@ -375,7 +376,7 @@ async function checkCrossfades() {
 	const levels = getLevels(mix, 0.5, 1.2);
 	check("Voices which were out of step don't cancel out", Math.min(...levels) > Math.max(...levels) * 0.85, `${Math.min(...levels).toFixed(2)} to ${Math.max(...levels).toFixed(2)}`);
 	check("Peaks are found before they're lined up", library.crossfades.isReady(joined) && !unready);
-	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state: joined, isChanging: false }, library: library, recording: null, runs: findRuns(joined), edges: new Map(), matches: new Map(), mixes: new Map(), mixSize: 0, lastSounds: new Map(), scroll: 0, zoom: 0.001 });
+	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state: joined, isChanging: false }, library: library, recording: null, runs: findRuns(joined), edges: new Map(), matches: new Map(), mixes: new Map(), mixSize: 0, playable: new Set(), lastSounds: new Map(), scroll: 0, zoom: 0.001 });
 	const [before] = findFades(joined);
 	view.edges = new Map([[joined.clips[0].id, { after: before }], [joined.clips[1].id, { before: before }]]);
 	const pieces = joined.clips.map((clip) => view.getWaves(clip, 0, 3000).filter(({ left, right }) => right - left > 1));
@@ -570,7 +571,7 @@ async function checkCrossfades() {
 	const plain = await play(shifted);
 	const volumes = getLevels(plain, 0.5, 1.2);
 	check("Shifted clips fade too", Math.min(...volumes) > Math.max(...volumes) * 0.75, `${Math.min(...volumes).toFixed(2)} to ${Math.max(...volumes).toFixed(2)}`);
-	const plan = planAudio(shifted, library, { start: 0, end: 3, rate: RATE, outputRate: RATE, isFloat: true, mode: "left", quality: "sinc16" });
+	const plan = planAudio(shifted, library, { start: 0, end: 3, rate: RATE, outputRate: RATE, depth: 32, mode: "left", quality: "sinc16" });
 	const fresh = { get: library.get };
 	fresh.shifter = new Shifter(fresh, voices);
 	fresh.crossfades = new Crossfades(fresh, voices);
@@ -610,7 +611,7 @@ async function checkShifting() {
 		return (await context.startRendering()).getChannelData(0);
 	};
 	check("It knows what still has to be made", !library.shifter.isReady(state) && library.shifter.countReady(state) === 0);
-	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state }, library: library, recording: null, runs: findRuns(state), edges: new Map(), matches: new Map(), mixes: new Map(), mixSize: 0, lastSounds: new Map(), scroll: 0, zoom: 0.01 });
+	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state }, library: library, recording: null, runs: findRuns(state), edges: new Map(), matches: new Map(), mixes: new Map(), mixSize: 0, playable: new Set(), lastSounds: new Map(), scroll: 0, zoom: 0.01 });
 	const early = view.getWave(state.clips[0]);
 	const whole = await render(state);
 	const ready = view.getWave(state.clips[0]);
@@ -686,7 +687,7 @@ async function checkShifting() {
 		made.push(`${start.toFixed(0)}@${pitch}`);
 		return new Promise((resolve) => { mover.release = () => resolve({ channels: [new Float32Array(10).fill(pitch)], marks: [] }); });
 	} });
-	const watching = Object.assign(Object.create(TimelineView.prototype), { project: { state: dragged, isChanging: true }, library: { ...library, shifter: mover }, recording: null, edges: new Map(), matches: new Map(), mixes: new Map(), mixSize: 0, lastSounds: new Map(), scroll: 0, zoom: 0.01 });
+	const watching = Object.assign(Object.create(TimelineView.prototype), { project: { state: dragged, isChanging: true }, library: { ...library, shifter: mover }, recording: null, edges: new Map(), matches: new Map(), mixes: new Map(), mixSize: 0, playable: new Set(), lastSounds: new Map(), scroll: 0, zoom: 0.01 });
 	const seen = [];
 	for (const pitch of [2, 3, 4, 5]) {
 		shiftPitch(dragged, idsOf(dragged.clips), pitch);
@@ -725,7 +726,7 @@ async function checkShifting() {
 	const backwards = structuredClone(state);
 	backwards.clips[0].reversed = true;
 	await library.shifter.prepare(backwards, new AbortController().signal);
-	check("Reversed clips do too", isOnPeaks(Object.assign(Object.create(TimelineView.prototype), { project: { state: backwards }, library: library, recording: null, runs: findRuns(backwards), edges: new Map(), matches: new Map(), mixes: new Map(), mixSize: 0, lastSounds: new Map() }).getWave(backwards.clips[0])));
+	check("Reversed clips do too", isOnPeaks(Object.assign(Object.create(TimelineView.prototype), { project: { state: backwards }, library: library, recording: null, runs: findRuns(backwards), edges: new Map(), matches: new Map(), mixes: new Map(), mixSize: 0, playable: new Set(), lastSounds: new Map() }).getWave(backwards.clips[0])));
 	// The closest match of the sound with itself, moved by about one period
 	const match = (samples, start, length) => {
 		let best = 0;
@@ -746,7 +747,7 @@ async function checkShifting() {
 	state.clips.forEach((clip) => clip.reversed = true);
 	check("Reversed clips only join if they carry on backwards", new Set(findRuns(state).values()).size === 2);
 
-	const mono = { start: 0, end: 7, rate: RATE, outputRate: RATE, isFloat: true, mode: "left" };
+	const mono = { start: 0, end: 7, rate: RATE, outputRate: RATE, depth: 32, mode: "left" };
 	state.clips.forEach((clip) => delete clip.reversed);
 	const fresh = { get: library.get };
 	fresh.shifter = new Shifter(fresh, new VoiceWorker());
@@ -910,13 +911,20 @@ async function checkShifting() {
 	check("Changing the playback quality works while playing", playsWaiting === 1 && engine.plays === 2, `${playsWaiting}, ${engine.plays}`);
 }
 
+// Whether a decoded sample is the right whole number. Chrome divides 16-bit samples above zero by 32767 instead of 32768
+function isExact(decoded, sample, depth) {
+	const scale = 2 ** (depth - 1);
+	const expected = Math.max(-scale, Math.min(scale - 1, Math.round(sample * scale)));
+	return Math.abs(decoded * scale - expected) < 0.01 || (depth === 16 && decoded > 0 && Math.abs(decoded * (scale - 1) - expected) < 0.01);
+}
+
 async function checkAudioExport() {
 	const state = createExample();
 	const samples = createNoise(6 * RATE);
 	const buffer = new AudioBuffer({ numberOfChannels: 1, sampleRate: RATE, length: samples.length });
 	buffer.copyToChannel(samples, 0);
 	const files = new Map([["audio1", { buffer }]]);
-	const options = { start: 0, end: 7, rate: RATE, outputRate: RATE, quality: "sinc64", isFloat: true };
+	const options = { start: 0, end: 7, rate: RATE, outputRate: RATE, quality: "sinc64", depth: 32 };
 	const clip = state.clips[0];
 	clip.duration = 6;
 	const render = async (changes = {}) => {
@@ -925,6 +933,7 @@ async function checkAudioExport() {
 		for await (const chunk of renderAudio(plan, files, new AbortController().signal)) chunks.push(chunk);
 		const data = await new Blob(chunks).arrayBuffer();
 		if (plan.format === "wav" && data.byteLength !== plan.size) throw new Error("WAV size differs from export estimate");
+		if (plan.format === "flac" && data.byteLength > plan.size) throw new Error("FLAC is bigger than its most");
 		if (plan.format === "mp3") {
 			const header = new Uint8Array(data, 0, 4);
 			check(`MP3 header at ${plan.bitrate} kbps`, header[0] === 255 && header[1] === 251 &&
@@ -938,7 +947,7 @@ async function checkAudioExport() {
 		[0, 1].every((i) => largestDifference(mix.getChannelData(i), samples, -RATE) === 0));
 	const start = 1 + 17 / RATE;
 	const end = 1 + 1001 / RATE;
-	const pcm = await render({ start, end, isFloat: false });
+	const pcm = await render({ start, end, depth: 16 });
 	check("PCM export starts and stops at the selected samples", pcm.length === 984 && largestDifference(pcm.getChannelData(0), samples, 17) <= 1 / 32768);
 	const converted = await render({ start: 1, outputRate: 48000 });
 	const sinc = createInterpolator("sinc64", RATE / 48000);
@@ -948,6 +957,13 @@ async function checkAudioExport() {
 	const mp3 = await render({ format: "mp3", bitrate: 192, start: 1, outputRate: 48000 });
 	check("Stereo MP3 runs across blocks and flushes the last frame", mp3.numberOfChannels === 2 &&
 		mp3.duration >= 6 && mp3.duration < 6.06 && mp3.getChannelData(1).slice(250000).some((sample) => Math.abs(sample) > 0.01));
+	for (const depth of [16, 24]) {
+		const flac = await render({ format: "flac", depth });
+		check(`Stereo ${depth}-bit FLAC is lossless across blocks`, flac.numberOfChannels === 2 && flac.length === 7 * RATE && [0, 1].every((i) => {
+			const expected = mix.getChannelData(i);
+			return flac.getChannelData(i).every((value, j) => isExact(value, expected[j], depth));
+		}));
+	}
 	clip.reversed = true;
 	clip.pan = -100;
 	const other = addClip(state, state.groups[0], state.tracks[1].id, 1);
@@ -969,7 +985,10 @@ async function checkAudioExport() {
 	const monoMp3 = await render({ format: "mp3", bitrate: 128, start, end, mode: "left" });
 	check("Short mono MP3 selection decodes", monoMp3.numberOfChannels === 1 && monoMp3.duration < 0.09 &&
 		monoMp3.getChannelData(0).some((sample) => Math.abs(sample) > 0.01));
-	const monoPcm = await render({ start, end, mode: "right", isFloat: false, outputRate: 48000 });
+	const monoFlac = await render({ format: "flac", depth: 16, start, end, mode: "left" });
+	check("Short mono FLAC selection is exact", monoFlac.numberOfChannels === 1 && monoFlac.length === 984 &&
+		largestDifference(monoFlac.getChannelData(0), left, 0) <= 1 / 32768);
+	const monoPcm = await render({ start, end, mode: "right", depth: 16, outputRate: 48000 });
 	check("Resampled mono PCM preserves the right channel", monoPcm.numberOfChannels === 1 &&
 		monoPcm.getChannelData(0).every((value, i) => Math.abs(value - sinc.read(right, i * (RATE / 48000))) <= 1 / 32768));
 	state.tracks[1].solo = true;
@@ -995,6 +1014,48 @@ async function checkAudioExport() {
 	await chunks.next();
 	controller.abort();
 	check("A cancelled render stops before the next block", await chunks.next().then(() => false, (error) => error.name === "AbortError"));
+}
+
+// Sounds which are stored in different ways
+async function checkFlac() {
+	const rate = 48000;
+	const length = 3 * 4096 + 77;
+	const create = (getSample) => Float32Array.from({ length }, (_, i) => getSample(i));
+	const voice = (i) => 0.4 * Math.sin(i * 0.02) + 0.2 * Math.sin(i * 0.11);
+	const noise = createNoise(length);
+	const sounds = {
+		"silence": [create(() => 0)],
+		"a loud square wave": [create((i) => i % 200 < 100 ? 2 : -2)],
+		"opposite channels at full volume": [create((i) => i % 2 ? 1 : -1), create((i) => i % 2 ? -1 : 1)],
+		"full volume noise": [create(() => Math.random() * 2 - 1), create(() => Math.random() * 2 - 1)],
+		"similar channels": [create(voice), create((i) => voice(i) * 0.9 + noise[i] * 0.001)],
+		"a click in silence": [create((i) => i === 5000 ? 1 : 0)],
+		"one sample": [Float32Array.of(0.5), Float32Array.of(-0.25)],
+		"a few samples": [Float32Array.of(0.5, -1, 0.25, 0.1, 0, 0.3, 0.9)]
+	};
+	for (const depth of [16, 24]) {
+		const wrong = [];
+		let ratio;
+		for (const [name, channels] of Object.entries(sounds)) {
+			const count = channels[0].length;
+			const encoder = new FlacEncoder(channels.length, rate, depth);
+			const parts = [flacHeader(channels.length, count, rate, depth)];
+			// Uneven blocks, which don't line up with the frames
+			for (let i = 0; i < count; i += 5001) parts.push(encoder.encode(channels.map((channel) => channel.subarray(i, i + 5001))));
+			parts.push(encoder.flush());
+			const data = await new Blob(parts).arrayBuffer();
+			const size = data.byteLength;
+			if (name === "similar channels") ratio = size / (count * 2 * depth / 8);
+			const result = await new OfflineAudioContext(2, 1, rate).decodeAudioData(data);
+			const same = result.length === count && channels.every((channel, j) => {
+				const decoded = result.getChannelData(j);
+				return channel.every((value, i) => isExact(decoded[i], value, depth));
+			});
+			if (!same || size > mostFlacSize(channels.length, count, depth)) wrong.push(name);
+		}
+		check(`Every kind of sound is exact in ${depth}-bit FLAC`, wrong.length === 0, wrong.join(", "));
+		check(`${depth}-bit FLAC is smaller than WAV`, ratio < 0.7, ratio.toFixed(2));
+	}
 }
 
 async function checkPlayback() {
@@ -1077,6 +1138,34 @@ async function checkPlayback() {
 	const repeats = engine.playing.passes.length;
 	engine.stop();
 	check("Looping a range with no length doesn't repeat forever", repeats > 1 && repeats < 400, repeats);
+
+	// Playing before the audio has loaded
+	const joinIn = async (state) => {
+		const context = new OfflineAudioContext(1, RATE * 2, RATE);
+		const project = new Project();
+		project.open(state);
+		const file = { buffer: null };
+		const engine = new Engine(context, project, { get: () => file, crossfades: { make: () => null, countReady: () => 0, isReady: () => true }, shifter: {} });
+		context.resume = () => {};
+		engine.play(0);
+		const { passes: [pass] } = engine.playing;
+		context.suspend(0.5).then(() => {
+			engine.update();
+			file.buffer = buffer;
+			engine.update();
+			OfflineAudioContext.prototype.resume.call(context);
+		});
+		const heard = (await context.startRendering()).getChannelData(0);
+		const hasRestarted = engine.playing.passes[0] !== pass;
+		engine.stop();
+		return { heard, hasRestarted };
+	};
+	const loaded = await joinIn(createTimeline());
+	const joined = Math.round(0.51 * RATE);
+	check("Clips join in on time if they load while playing", !loaded.hasRestarted && loaded.heard.subarray(0, Math.floor(0.49 * RATE)).every((value) => value === 0) && loaded.heard.subarray(joined).some((value) => value !== 0) && loaded.heard.subarray(joined, RATE).every((value, i) => value === samples[joined + i - delay + shift]));
+	const fading = createTimeline();
+	fading.clips.push({ ...structuredClone(fading.clips[0]), id: fading.nextId++, start: fading.clips[0].start + 1 });
+	check("Playback starts again for those which fade into others", (await joinIn(fading)).hasRestarted);
 
 	const onceContext = new OfflineAudioContext(1, RATE * 2, RATE);
 	onceContext.resume = () => {};
@@ -1175,6 +1264,16 @@ function checkPeaks() {
 		worst = Math.max(worst, peaks.high - high);
 	}
 	check("Waveforms never miss a peak", worst < 0.05, `Off by ${worst.toFixed(4)} at most`);
+	// Only what's read is worked out, so it can't matter what was read before
+	const partly = new Peaks([samples]);
+	partly.read(200000, 210000);
+	const count = partly.isKnown.filter(Boolean).length;
+	const isSame = [[199000, 340000], [0, 500000], [65000, 66000], [499000, 500000]].every(([from, to]) => {
+		partly.read(from, to);
+		peaks.read(from, to);
+		return partly.low === peaks.low && partly.high === peaks.high;
+	});
+	check("Waveforms are only worked out where they're drawn", count === 1 && isSame, count);
 }
 
 async function checkMeasuring() {
@@ -1284,5 +1383,5 @@ async function checkRecording() {
 
 export const soundChecks = [
 	checkDetection, checkSpectrogram, checkShifting, checkCrossfades, checkPeaks, checkMeter, checkMeasuring, checkPlayback,
-	checkAudioExport, checkMetronome, checkRecording
+	checkAudioExport, checkFlac, checkMetronome, checkRecording
 ];
