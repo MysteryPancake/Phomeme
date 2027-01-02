@@ -733,5 +733,13 @@ async function checkEfficiency(check, { page, studio }) {
 	const before = getPart("Reversed audio");
 	project.change((state) => state.clips[1].reversed = true);
 	view.draw();
-	expect("Reversed copies count as memory", `${before} ${getPart("Reversed audio")}`, `0 ${buffer.length * 4}`);
+	const drawn = getPart("Reversed audio");
+	const { getReversed } = await page.eval(`import("${new URL("../../scripts/studio/Crossfades.js", import.meta.url)}")`);
+	const { buffer: part, position } = getReversed(buffer, 100, 1000);
+	const [samples, turned] = [buffer, part].map((sound) => sound.getChannelData(0));
+	expect("Only the part of a recording which is played gets reversed", `${before} ${drawn} ${getPart("Reversed audio")} ${turned.every((value, i) => value === samples[samples.length - 101 - i])}`, "0 0 4000 true");
+	const inside = getReversed(buffer, 300, 200);
+	expect("Clips inside a reversed part share it", `${position} ${inside.buffer === part} ${inside.position} ${getPart("Reversed audio")}`, "0 true 200 4000");
+	getReversed(buffer, -50, buffer.length + 50);
+	expect("Reversed parts never take more than the recording", `${getPart("Reversed audio")} ${getReversed(buffer, -50, 200).position} ${getReversed(buffer, buffer.length, 10)}`, `${buffer.length * 4} -50 null`);
 }

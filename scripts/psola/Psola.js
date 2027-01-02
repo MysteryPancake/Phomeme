@@ -43,7 +43,7 @@ export const renderDefaults = {
 	end: undefined
 };
 
-function mixToMono(channels) {
+export function mixToMono(channels) {
 	const mono = new Float32Array(channels[0].length);
 	for (const channel of channels) {
 		for (let i = 0; i < mono.length; i++) {

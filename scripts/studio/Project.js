@@ -36,9 +36,47 @@ export function createState() {
 	return { nextId: 1, bpm: DEFAULT_TEMPO, ...DEFAULT_SIGNATURE, groups: [], tracks: [], clips: [], sentences: [] };
 }
 
+function copyState(state) {
+	return structuredClone(state);
+}
+
+// Uses the old version of everything inside something new which is the same, so they only take memory once. Returns the old one if all of it is.
+// Things with IDs can move around in their list. Each old one is only used once, or editing one thing could change another
+function share(before, after) {
+	if (Object.is(before, after)) return before;
+	if (!before || !after || typeof before !== "object" || typeof after !== "object" || Array.isArray(before) !== Array.isArray(after)) return after;
+	const byId = Array.isArray(before) && before.length > 0 && before[0]?.id !== undefined ? new Map(before.map((item) => [item.id, item])) : null;
+	let isSame = Object.keys(before).length === Object.keys(after).length;
+	for (const key of Object.keys(after)) {
+		let old = before[key];
+		if (byId) {
+			old = byId.get(after[key].id);
+			byId.delete(after[key].id);
+		}
+		after[key] = share(old, after[key]);
+		if (!Object.hasOwn(before, key) || !Object.is(after[key], before[key])) isSame = false;
+	}
+	return isSame ? before : after;
+}
+
+// The states themselves always stay separate
+function shareState(before, after) {
+	for (const key of Object.keys(after)) after[key] = share(before[key], after[key]);
+}
+
+// Changes every version of a session in place, for things which aren't part of its undo. Versions share whatever is the same in them, so without this a change to one
+// could be done again by the next. Returns what the edit did for the version it has now
+export function editHistory({ state, undoStack, redoStack }, edit) {
+	const versions = [...undoStack, state, ...[...redoStack].reverse()];
+	for (const version of versions) Object.assign(version, copyState(version));
+	const results = versions.map(edit);
+	for (let i = 1; i < versions.length; i++) shareState(versions[i - 1], versions[i]);
+	return results[undoStack.length];
+}
+
 // Everything belonging to one open project: its state, its history and what was last saved
 // Every edit begins with a copy of the state, and "copy" can replace how that's made
-export function createSession(state, copy = (state) => structuredClone(state)) {
+export function createSession(state, copy = copyState) {
 	return { copy: copy, state: state, undoStack: [], redoStack: [], before: null, saved: state };
 }
 
@@ -125,6 +163,7 @@ export class Project {
 		if (JSON.stringify(before) === JSON.stringify(session.state)) {
 			session.state = before;
 		} else {
+			if (session.copy === copyState) shareState(before, session.state); // Other ways of copying share things already
 			push(session.undoStack, before);
 			if (session.undoStack.length > UNDO_LIMIT) session.undoStack.shift();
 			session.redoStack = [];

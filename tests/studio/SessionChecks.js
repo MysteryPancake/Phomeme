@@ -3,7 +3,7 @@
 import { setSoundOption, shiftFormants, shiftPitch, stretchClips, addClip, addGroup, addTrack, moveClips, copyClips, linkClips, pasteOnRow, placeSources, reverseClips, slipClips, splitClips } from "../../scripts/studio/Clips.js";
 import { areSameDetection, changeDetection } from "../../scripts/studio/PitchDetection.js";
 import { addLabel, areSameTiers, moveBoundary, renameLabel, resetLabel } from "../../scripts/studio/Labels.js";
-import { createSession, createState, isUnsaved, Project } from "../../scripts/studio/Project.js";
+import { createSession, createState, editHistory, isUnsaved, Project } from "../../scripts/studio/Project.js";
 import { createProjectFile, readProjectFile } from "../../scripts/studio/ProjectFile.js";
 import { carriesOn, editBoundaries, isJoined } from "../../scripts/studio/Neighbours.js";
 import { HandleHistory } from "../../scripts/studio/HandleHistory.js";
@@ -248,6 +248,52 @@ async function checkSaving() {
 	check("Damaged transcripts are refused", refused === badTiers.length, `${refused} of ${badTiers.length} caught`);
 }
 
+function checkSharing() {
+	const project = new Project(createSession(createExample()));
+	project.change((state) => {
+		addClip(state, state.groups[0], state.tracks[1].id, 20);
+		state.sentences.push({ id: 90, words: [{ parts: [{ id: 1 }] }, { parts: [{ id: 1 }] }] });
+	});
+	const first = project.state;
+	project.change((state) => moveClips(state, new Set([state.clips[0].id]), 2, 0));
+	const second = project.state;
+	check("Undo steps share whatever didn't change", first !== second && first.clips !== second.clips && first.clips[0] !== second.clips[1] && first.clips[1] === second.clips[0] && first.tracks === second.tracks && first.sentences === second.sentences);
+	project.change((state) => state.clips.reverse());
+	check("They still do after moving in their list", project.state.clips[0] === second.clips[1] && project.state.clips[1] === second.clips[0] && project.state.clips !== second.clips);
+
+	// Two things with the same ID can't become one
+	project.change((state) => state.sentences[0].words[0].parts.push({ id: 1 }, { id: 2 }));
+	const { parts } = project.state.sentences[0].words[0];
+	check("Nothing is shared inside one step", parts[0] !== parts[1] && parts[0] !== project.state.sentences[0].words[1].parts[0]);
+
+	const texts = [...project.undoStack, project.state].map((state) => JSON.stringify(state));
+	project.begin();
+	for (let i = 1; i < 4; i++) {
+		project.update((state) => {
+			for (const clip of state.clips) Object.assign(clip, { start: clip.start + i, volume: -i });
+			state.sentences[0].words[1].parts[0].id = 5;
+			state.tracks[0].name = "Changed";
+		});
+	}
+	project.commit();
+	check("Changing a step never changes the others", project.undoStack.every((state, i) => JSON.stringify(state) === texts[i]));
+	const last = JSON.stringify(project.state);
+	while (project.undoStack.length > 0) project.undo();
+	const isFirst = JSON.stringify(project.state) === texts[0];
+	while (project.redoStack.length > 0) project.redo();
+	check("Undoing and redoing everything gives the same steps", isFirst && JSON.stringify(project.state) === last);
+
+	project.undo();
+	const { session } = project;
+	const versions = [...session.undoStack, session.state, ...session.redoStack];
+	const starts = versions.map((state) => state.clips.map(({ start }) => start));
+	const result = editHistory(session, (state) => {
+		for (const clip of state.clips) clip.start += 1;
+		return state;
+	});
+	check("Editing every step changes each once, and they're shared again", result === session.state && versions.every((state, i) => state.clips.every(({ start }, j) => start === starts[i][j] + 1)) && versions[1].clips[1] === versions[2].clips[0] && versions[1].tracks === versions[2].tracks);
+}
+
 export const sessionChecks = [
-	checkUndo, checkSessions, checkRecent, checkSaving, checkStorage
+	checkUndo, checkSharing, checkSessions, checkRecent, checkSaving, checkStorage
 ];

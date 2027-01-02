@@ -201,6 +201,8 @@ Never change `project.state` directly, or undo and redrawing will miss it.
 - `project.change((state) => ...)` makes one edit
 - For dragging, call `begin()`, then `update((state) => ...)` for each movement, then `commit()` or `cancel()`. Each update starts again from how things were at `begin()`, so give it the total movement, not the difference. The whole drag is one undo
 
+Undo steps share whatever is the same in them. `commit` does this, so a step only takes memory for what it changed. Never change part of an old step in place, as others could have it too. Changes which aren't part of undo, such as correcting a transcript's timing, have to use `editHistory`, unless doing them twice to the same thing does nothing more, like renaming a group.
+
 Everything on screen updates through `project.onChange`. The selection, range, gap, view and playhead aren't part of the project, so they aren't saved or undone.
 
 ### Changing several things at once
@@ -1078,7 +1080,7 @@ A clip with no volume changes plays the original samples exactly, and splitting 
 
 The browser converts recordings to the sample rate of the user's audio device when importing, so "exactly" means after that conversion.
 
-Browsers can't play backwards, so `Engine.js` makes a reversed copy of the whole recording the first time a reversed clip uses it. This doubles the memory for that recording, but every clip shares the copy, and trimming or splitting doesn't need another.
+Browsers can't play backwards, so `getReversed` in `Crossfades.js` makes a reversed copy of the part a clip plays, when it's scheduled. They're remembered for playing again, and clips inside a part which was already reversed share it. Together they never take more memory than the recording. `getClipSound` gives reversed clips the original buffer with `isBackwards`, and a position which counts from its end, so anything which reads that sound has to turn it around. Fades and softened ends do with `crop`, as they only need a moment of it.
 
 The author asked for volume to have no upper limit. `LOUDEST` is 300 dB, only because a clip and its track multiply together, and the browser's audio can't hold more than about 770 dB. Going past it would play nothing.
 

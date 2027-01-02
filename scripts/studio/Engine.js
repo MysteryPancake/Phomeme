@@ -1,7 +1,7 @@
 // Plays the project
 
 import { clipEnd, SILENT } from "./Clips.js";
-import { findEdges, findFades, findPops, getClipSound, getReach, getSoftened, softenEnd } from "./Crossfades.js";
+import { findEdges, findFades, findPops, getClipSound, getReach, getReversed, getSoftened, softenEnd } from "./Crossfades.js";
 import { findRuns } from "./Shifter.js";
 
 const LOOK_AHEAD = 3; // Seconds to schedule in advance. Browsers slow timers to one a second in hidden tabs
@@ -145,7 +145,7 @@ export function createSchedule(context, state, library, from, when, until = Infi
 		const pop = pops.get(clip.id) || {};
 		const length = getSoftened(to - from, rate);
 		const soften = (first, isStart) => {
-			if (first + length > fromSample && first < untilSample) play(softenEnd(sound.buffer, sound.position + first - start, length, isStart), 0, first, first + length, nodes);
+			if (first + length > fromSample && first < untilSample) play(softenEnd(sound, sound.position + first - start, length, isStart), 0, first, first + length, nodes);
 		};
 		if (length > 0 && pop.start) {
 			soften(from, true);
@@ -155,7 +155,9 @@ export function createSchedule(context, state, library, from, when, until = Infi
 			to -= length;
 			soften(to, false);
 		}
-		play(sound.buffer, sound.position + from - start, from, to, nodes);
+		const position = sound.position + from - start;
+		const part = sound.isBackwards ? getReversed(sound.buffer, position, to - from) : { buffer: sound.buffer, position: position };
+		if (part) play(part.buffer, part.position, from, to, nodes);
 		for (const [fade, side] of [[before, 1], [after, 0]]) {
 			const made = fade && getFade(fade);
 			if (made) play(made.sounds[side], 0, made.from, made.to, nodes);

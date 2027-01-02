@@ -173,12 +173,13 @@ async function checkTimelineTiming() {
 		Object.assign(word, { offset: 1, duration: 1 });
 		const session = createSession(state);
 		new Project(session).change((state) => { state.clips[0].volume = -6; });
+		new Project(session).change((state) => { state.bpm = 90; }); // Shares the clip with the one before
 		session.saved = session.state;
 		return { session: session };
 	};
 	const [other, deleted] = [createUse(), createUse()];
 	const copied = structuredClone(other.session.state);
-	const isUsing = (start, end) => [other.session.state, other.session.undoStack[0], deleted.session.state, copied].every(({ clips: [clip] }) => isClose(clip.offset, start) && isClose(getSourceEnd(clip), end) && isClose(clip.start, 4) && isClose(clip.duration, 1));
+	const isUsing = (start, end) => [other.session.state, ...other.session.undoStack, deleted.session.state, copied].every(({ clips: [clip] }) => isClose(clip.offset, start) && isClose(getSourceEnd(clip), end) && isClose(clip.start, 4) && isClose(clip.duration, 1));
 	const tab = createFileTab(library.getSource(audio), file);
 	project.switchTo(tab.session);
 	view.isSingle = true;
@@ -200,7 +201,7 @@ async function checkTimelineTiming() {
 	const readPhones = await readTranscript("phones.json", createTranscript(onlyPhones));
 	check("Retained phones stay on their own tier after export and import", readPhones[0].labels.length === 0 && readPhones[1].labels[0].label === "AH");
 	const word = drag(125, 8);
-	check("Sliding a word slides what clips play, without stretching them", isUsing(1.2, 2.2) && other.session.state.clips[0].stretch === undefined && isUnsaved(other.session) && other.session.undoStack.length === 1);
+	check("Sliding a word slides what clips play, without stretching them", isUsing(1.2, 2.2) && other.session.state.clips[0].stretch === undefined && isUnsaved(other.session) && other.session.undoStack.length === 2);
 	check("Single view slides words with their phones", isClose(word[0].labels[0].start, 1.2) && isClose(word[1].labels[0].end, 1.7));
 	check("The shared edit appears in JSON", areSameTiers(await readTranscript(file.name, createTranscript(file.tiers)), word));
 	timing.getLabelResetItem(135, 8).action();

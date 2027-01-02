@@ -157,10 +157,10 @@ export function getSoftened(length, rate) {
 	return Math.min(Math.round(SOFTENED * rate), Math.floor(length / 2));
 }
 
-// Some of a buffer which fades in or out
-export function softenEnd(buffer, position, length, isStart) {
+// Some of a sound from getClipSound which fades in or out
+export function softenEnd({ buffer, isBackwards }, position, length, isStart) {
 	const softened = new AudioBuffer({ numberOfChannels: buffer.numberOfChannels, length: length, sampleRate: buffer.sampleRate });
-	crop(buffer, position, length).forEach((samples, channel) => {
+	crop(buffer, position, length, isBackwards).forEach((samples, channel) => {
 		for (let i = 0; i < length; i++) samples[i] *= getFall((isStart ? length - i - 0.5 : i + 0.5) / length, 0.5);
 		softened.copyToChannel(samples, channel);
 	});
@@ -390,28 +390,44 @@ function findMatch(first, second) {
 	return firstPower > 0 && secondPower > 0 ? Math.max(0, Math.min(1, both / Math.sqrt(firstPower * secondPower))) : 0;
 }
 
-// Browsers can't play backwards, so reversed clips need a reversed copy of the whole recording.
-// Each is made once, and forgotten along with the original
-const reversedBuffers = new WeakMap();
+// Browsers can't play backwards, so reversed clips need a reversed copy of what they play. They're remembered by recording, as lists of { first, last, reversed }.
+// Those used longest ago are first, and they're forgotten along with the recording
+const reversedParts = new WeakMap();
 
-function getReversed(buffer) {
-	if (!reversedBuffers.has(buffer)) {
-		const { numberOfChannels, length, sampleRate } = buffer;
-		const reversed = new AudioBuffer({ numberOfChannels, length, sampleRate });
-		for (let i = 0; i < numberOfChannels; i++) {
-			reversed.copyToChannel(buffer.getChannelData(i).slice().reverse(), i);
-		}
-		reversedBuffers.set(buffer, reversed);
+// Some of a recording backwards, as { buffer, position }, where the position counts from the end of the recording and is changed to be in the new buffer.
+// Anything outside the recording is left out, so the position can be negative. Null if that's all of it
+export function getReversed(buffer, position, length) {
+	const first = Math.max(0, position);
+	const last = Math.min(buffer.length, position + length);
+	if (last <= first) return null;
+	const parts = reversedParts.get(buffer) || [];
+	const index = parts.findIndex((part) => part.first <= first && part.last >= last);
+	let part;
+	if (index >= 0) {
+		[part] = parts.splice(index, 1);
+	} else {
+		const { numberOfChannels, sampleRate } = buffer;
+		part = { first, last, reversed: new AudioBuffer({ numberOfChannels, length: last - first, sampleRate }) };
+		cropReversed(buffer, first, last - first).forEach((samples, i) => part.reversed.copyToChannel(samples, i));
 	}
-	return reversedBuffers.get(buffer);
+	parts.push(part);
+	// Never more than the recording itself
+	let total = parts.reduce((total, { first, last }) => total + last - first, 0);
+	while (total > buffer.length && parts.length > 1) {
+		const old = parts.shift();
+		total -= old.last - old.first;
+	}
+	reversedParts.set(buffer, parts);
+	return { buffer: part.reversed, position: position - part.first };
 }
 
-// How many bytes the reversed copy of a recording takes, if it has one
+// How many bytes the reversed parts of a recording take
 export function getReversedSize(buffer) {
-	return reversedBuffers.has(buffer) ? buffer.length * buffer.numberOfChannels * 4 : 0;
+	return (reversedParts.get(buffer) || []).reduce((total, { reversed }) => total + reversed.length * reversed.numberOfChannels * 4, 0);
 }
 
-// What a clip plays, as { buffer, position }. The position is the sample in the buffer which is heard when the clip begins.
+// What a clip plays, as { buffer, position, isBackwards }. The position is the sample in the buffer which is heard when the clip begins. If it's backwards,
+// it counts from the end of the buffer, which still has to be turned around by crop or getReversed.
 // Null if the file is missing, or its sound isn't ready yet. The run is from findRuns, if it has one
 export function getClipSound(clip, run, buffer, rate) {
 	if (!buffer) return null;
@@ -420,7 +436,7 @@ export function getClipSound(clip, run, buffer, rate) {
 	if (run) return { buffer: buffer, position: start - Math.round(run.at * rate) };
 	// Rounding the difference means both halves of a split clip round the same way, so they join perfectly.
 	// Reversed clips count from the end of the recording instead, and theirs is the sum which splitting doesn't change
-	if (clip.reversed) return { buffer: getReversed(buffer), position: start + Math.round(buffer.duration * rate) - Math.round((clip.offset + clipEnd(clip)) * rate) };
+	if (clip.reversed) return { buffer: buffer, isBackwards: true, position: start + Math.round(buffer.duration * rate) - Math.round((clip.offset + clipEnd(clip)) * rate) };
 	return { buffer: buffer, position: Math.max(0, start + Math.round((clip.offset - clip.start) * rate)) };
 }
 
@@ -568,7 +584,7 @@ export class Crossfades {
 			const position = clips[i].position + from - Math.round(clip.start * rate);
 			const run = runs.get(clip.id);
 			const marks = this.getMarks(state, clip, run, clips[i], position - margin, position + to - from + margin);
-			return { ...clips[i], position: position, marks: marks, reaches: this.getReaches(run, clips[i], position - margin, position + to - from + margin), key: [this.getNumber(clips[i].buffer), position, run ? "" : this.getNumber(this.getFile(state, clip).detection), marks !== null] };
+			return { ...clips[i], position: position, marks: marks, reaches: this.getReaches(run, clips[i], position - margin, position + to - from + margin), key: [this.getNumber(clips[i].buffer), Boolean(clips[i].isBackwards), position, run ? "" : this.getNumber(this.getFile(state, clip).detection), marks !== null] };
 		});
 		const exact = JSON.stringify([sides.map((side) => side && side.key), to - from, rate, interpolation, middle]);
 		const key = isRough && !this.made.has(exact) ? `rough ${exact}` : exact;
@@ -594,8 +610,14 @@ export class Crossfades {
 	}
 }
 
+// The same as crop, but the start counts from the end of the buffer
+function cropReversed(buffer, start, length) {
+	return crop(buffer, buffer.length - start - length, length).map((samples) => samples.reverse());
+}
+
 // Some of a buffer, with silence where there isn't any
-function crop(buffer, start, length) {
+function crop(buffer, start, length, isBackwards = false) {
+	if (isBackwards) return cropReversed(buffer, start, length);
 	return Array.from({ length: buffer.numberOfChannels }, (_, i) => {
 		const samples = new Float32Array(length);
 		const first = Math.max(0, start);
@@ -620,7 +642,7 @@ function moveReaches(marks, original, reaches, rate) {
 // lined up again once it is, except for rough ones, which guess it from last time
 function createFade(sides, length, margin, rate, interpolation, chosen, isRough, lastMatch = USUAL_MATCH) {
 	const original = sides.map((side) => side && {
-		channels: crop(side.buffer, side.position - margin, length + margin * 2),
+		channels: crop(side.buffer, side.position - margin, length + margin * 2, side.isBackwards),
 		marks: (side.marks || []).map((mark) => mark - side.position + margin)
 	});
 	const canAlign = original.every(Boolean) && sides.every(({ marks }) => marks !== null);

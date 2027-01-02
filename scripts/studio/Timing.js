@@ -5,6 +5,7 @@ import { followTiming } from "./ClipTiming.js";
 import { addLabel, areSameTiers, deleteLabels, emptyTranscript, renameLabel, resetLabel, SHORTEST_LABEL } from "./Labels.js";
 import { createNameBox, getElement } from "./Page.js";
 import { getLeadKind } from "./Recordings.js";
+import { editHistory } from "./Project.js";
 import { getHistory } from "./Tab.js";
 import { getTiersEnd, getTranscriptLength } from "./Transcripts.js";
 
@@ -36,8 +37,8 @@ export class Timing {
 		const { tabs, editing, fileHistory } = this.studio;
 		followTiming(editing.copied, file.id, before, after);
 		for (const { session } of [...tabs.sessions, ...fileHistory.getDeletedSessions()]) {
-			const [isChanged] = getHistory(session).map((state) => followTiming(state, file.id, before, after));
-			if (isChanged) session.saved = null;
+			if (!getHistory(session).some(({ groups }) => groups.some(({ files }) => files.transcript === file.id))) continue;
+			if (editHistory(session, (state) => followTiming(state, file.id, before, after))) session.saved = null;
 		}
 	}
 
