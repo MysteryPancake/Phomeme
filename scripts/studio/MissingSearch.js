@@ -61,13 +61,13 @@ export class MissingSearch {
 
 	async show() {
 		await this.updateLocked();
-		this.window.show("Locate a file, or choose a folder to look for them all.");
+		this.window.show("Locate a file, or look for them all in a folder");
 	}
 
 	// The status bar is hard to notice behind the window
 	showProblem(message) {
-		this.studio.setStatus(message, true);
-		if (this.window.dialog.open) this.window.show(message, Boolean(this.lastLocated));
+		this.studio.setStatus(message, "error");
+		if (this.window.dialog.open) this.window.show(message, Boolean(this.lastLocated), "error");
 	}
 
 	// Lets the user pick which file it is, then suggests looking in the same folder for the rest
@@ -81,7 +81,7 @@ export class MissingSearch {
 			} else {
 				[blob] = await pickFiles("locatedFile");
 			}
-			this.studio.setStatus(`Reading ${blob.name}...`, false, true);
+			this.studio.setStatus(`Reading ${blob.name}...`, "busy");
 			const contents = await this.studio.files.read(file.kind, blob);
 			if (contents.duration < file.duration && !isSameLength(contents.duration, file.duration)) {
 				this.studio.setStatus(`Read ${blob.name}`);
@@ -102,7 +102,7 @@ export class MissingSearch {
 			this.studio.setStatus(`Found ${blob.name}`);
 			await this.updateLocked();
 			const others = this.getFiles().length;
-			this.window.show(`Found ${blob.name}. The other ${others === 1 ? "file" : `${others} files`} might be in the same folder. The browser needs you to choose it before the editor can look.`, Boolean(handle));
+			this.window.show(`Found ${blob.name}. The other ${others === 1 ? "file" : `${others} files`} might be in the same folder`, Boolean(handle));
 		} catch (error) {
 			if (error.name !== "AbortError") this.showProblem(`Couldn't use that file: ${error.message}`);
 		}
@@ -115,20 +115,22 @@ export class MissingSearch {
 			if (window.showDirectoryPicker) {
 				const folder = await window.showDirectoryPicker(this.lastLocated ? { startIn: this.lastLocated } : {});
 				await this.folders.add(folder);
-				this.studio.setStatus("Looking for missing files...", false, true);
+				this.studio.setStatus("Looking for missing files...", "busy");
 				files = await readFolder(folder);
 			} else {
 				files = (await pickFiles("folderFiles")).map((file) => ({ path: file.webkitRelativePath, getFile: async () => file }));
 				this.folders.addFiles(files);
-				this.studio.setStatus("Looking for missing files...", false, true);
+				this.studio.setStatus("Looking for missing files...", "busy");
 			}
 			const before = this.getFiles().length;
 			const different = await this.find(files);
 			await this.updateLocked();
 			const found = before - this.getFiles().length;
-			const message = `Found ${count(found, "file")} in that folder.${different.length > 0 ? ` It also has ${different.join(", ")}, but with a different length. Locate it yourself if it's the right one.` : ""}`;
-			this.studio.setStatus(message);
-			this.window.show(message);
+			const problem = different.length > 0 ? `${different[0]}${different.length > 1 ? ` and ${count(different.length - 1, "other")}` : ""} had a different length` : "";
+			const message = [found > 0 || !problem ? `Found ${count(found, "file")}` : "", problem].filter(Boolean).join(". ");
+			const tone = problem || found === 0 ? "warning" : "";
+			this.studio.setStatus(message, tone);
+			this.window.show(message, false, tone);
 		} catch (error) {
 			if (error.name !== "AbortError") this.showProblem(`Couldn't look in that folder: ${error.message}`);
 		}
@@ -150,13 +152,15 @@ export class MissingSearch {
 				if (this.getFiles().length === 0) break;
 				// It fails if the click was too long ago, after looking in a big folder. The button stays, to carry on from there
 				if (!await this.folders.request(folder)) break;
-				this.studio.setStatus(`Looking in ${folder.name}...`, false, true);
+				this.studio.setStatus(`Looking in ${folder.name}...`, "busy");
 				await this.find(await readFolder(folder));
 			}
 			await this.updateLocked();
-			const message = `Found ${count(before - this.getFiles().length, "file")}.`;
-			this.studio.setStatus(message);
-			this.window.show(message);
+			const found = before - this.getFiles().length;
+			const message = `Found ${count(found, "file")}`;
+			const tone = found === 0 ? "warning" : "";
+			this.studio.setStatus(message, tone);
+			this.window.show(message, false, tone);
 		} catch (error) {
 			this.showProblem(`Couldn't look in the remembered places: ${error.message}`);
 		}

@@ -6,7 +6,10 @@
 	--sunken: #050709;
 	--text: #f4f6f8;
 	--dim: #b1bcc5;
-	--separator: #343b43;
+	--separator: #030507;
+	--lane-line: #2b2f34; /* The same as LANE_LINE in TimelineView.js */
+	--selection: #4a5660;
+	--row-hover: #262c33;
 	--header-width: 200px;
 	--track-height: 116px;
 }
@@ -20,8 +23,48 @@ footer {
 	border-top: 1px solid var(--separator);
 }
 
+/* One line, so the bar never changes height. The tooltip has the rest */
 #status {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	user-select: text;
+	white-space: nowrap;
+}
+
+/* Set by showMessage in Page.js. Sentences have an icon, and short labels in lists only have the colour */
+.warning {
+	color: var(--warning) !important;
+}
+
+.error {
+	color: var(--error) !important;
+}
+
+p.warning, p.error {
+	padding-left: 22px;
+	position: relative;
+}
+
+p.warning::before, p.error::before {
+	background-color: currentColor;
+	content: "";
+	height: 14px;
+	left: 0;
+	mask: url("../icons/studio/warning.svg") center / contain no-repeat;
+	position: absolute;
+	top: calc((1lh - 14px) / 2);
+	width: 14px;
+}
+
+p.error::before {
+	mask-image: url("../icons/studio/error.svg");
+}
+
+/* No words left alone on the last line */
+.message, #shortcutMessage, #questionText {
+	overflow-wrap: anywhere;
+	text-wrap: pretty;
 }
 
 #projectFile {
@@ -70,7 +113,10 @@ header {
 
 /* As tall as the menus, so it has the same space around it when it wraps below them */
 #playback {
+	flex: auto;
 	min-height: 40px;
+	padding: 6px 0;
+	row-gap: 8px;
 }
 
 #playback .icon {
@@ -92,8 +138,9 @@ header {
 	cursor: default;
 }
 
-#tools, #overwrite, #zoomIn, #time {
-	margin-left: 12px;
+/* Space after each group so a wrapped row starts flush with the first. */
+#loop, #tools, #overwrite, #zoomOut {
+	margin-right: 12px;
 }
 
 #playback .time {
@@ -123,8 +170,13 @@ header {
 	color: #727e88;
 }
 
-#playback #metronome, #playback #snap {
-	margin-left: 8px;
+#time, #signature {
+	margin: 0 8px 0 0;
+}
+
+#snapControls {
+	flex: 1 0 236px;
+	flex-wrap: nowrap;
 }
 
 #playback #metronome[aria-pressed="false"]:not(:disabled), #playback #snap[aria-pressed="false"]:not(:disabled) {
@@ -199,7 +251,8 @@ header {
 	cursor: pointer; /* Clicking it clears the highest level */
 	flex: 1 1 60px;
 	height: 20px;
-	margin-left: -12px; /* Closer to the time than the usual gap */
+	margin-left: 8px;
+	width: 0; /* Only flex layout determines its width, not the canvas backing size. */
 	max-width: 220px;
 }
 
@@ -228,6 +281,10 @@ header {
 
 .picture.ghost-notes {
 	mask-image: url("../icons/studio/ghost-notes.svg");
+}
+
+.picture.auto-fit {
+	mask-image: url("../icons/studio/auto-fit.svg");
 }
 
 .picture.add {
@@ -349,7 +406,7 @@ header {
 }
 
 /* Open sessions */
-#timeline.empty > :not(#projects) {
+#timeline.empty > :not(#projects, .hint) {
 	display: none;
 }
 
@@ -496,8 +553,8 @@ header {
 }
 
 .divider {
-	background-color: var(--panel);
-	flex: 0 0 4px;
+	background-color: var(--separator);
+	flex: none;
 	position: relative;
 	touch-action: none;
 }
@@ -505,27 +562,58 @@ header {
 /* Easier to grab than it looks */
 .divider::after {
 	content: "";
-	inset: 0 -2px;
+	inset: 0 -3px;
 	position: absolute;
 	z-index: 1;
 }
 
 .column > .divider::after {
-	inset: -2px 0;
+	inset: -3px 0;
 }
 
 .row > .divider {
-	box-shadow: inset 1px 0 var(--separator);
+	border-left: 1px solid transparent;
 	cursor: ew-resize;
 }
 
 .column > .divider {
-	box-shadow: inset 0 1px var(--separator);
+	border-top: 1px solid transparent;
 	cursor: ns-resize;
 }
 
-.divider:hover {
-	background-color: var(--hover);
+/* Everything which can be dragged to resize something lights up the same way: a strip along the inside of the edge, right up to its line.
+Those which are easier to grab than they look draw it separately, so it's always the same size */
+#headersEdge:is(:hover, :active), .track .edge:is(:hover, :active),
+.divider:is(:hover, :active)::before, #spectrogramEdge:is(:hover, :active)::before, #fileColumns .edge:is(:hover, :active)::before {
+	background-color: rgba(255, 255, 255, 0.12);
+}
+
+.divider::before, #spectrogramEdge::before, #fileColumns .edge::before {
+	content: "";
+	pointer-events: none;
+	position: absolute;
+	z-index: 1;
+}
+
+/* The borders are where the lines are */
+.row > .divider::before {
+	inset: 0 auto 0 -7px;
+	width: 6px;
+}
+
+.column > .divider::before {
+	height: 6px;
+	inset: -7px 0 auto;
+}
+
+#spectrogramEdge::before {
+	height: 6px;
+	inset: -4px 0 auto;
+}
+
+#fileColumns .edge::before {
+	inset: 0 auto 0 -2px;
+	width: 6px;
 }
 
 .tabs {
@@ -549,7 +637,7 @@ header {
 }
 
 .tab[aria-selected="true"] {
-	box-shadow: inset 0 -2px var(--text);
+	box-shadow: inset 0 -2px var(--accent);
 	color: var(--text);
 }
 
@@ -573,7 +661,7 @@ header {
 }
 
 .dropIndicator {
-	background-color: rgba(255, 154, 60, 0.35);
+	background-color: color-mix(in srgb, var(--accent) 35%, transparent);
 	pointer-events: none;
 	position: fixed;
 	z-index: 10;
@@ -591,13 +679,24 @@ header {
 	text-align: center;
 }
 
-#videoPanel .sheet {
+/* Over the clip in single view, where its waveform would be */
+#singlePicture {
+	color: var(--dim);
+	display: grid;
+	inset: 0;
+	place-items: center;
+	pointer-events: none;
+	position: absolute;
+	text-align: center;
+}
+
+:is(#videoPanel, #singlePicture) .sheet {
 	inset: 0;
 	position: absolute;
 }
 
 /* One for each track. Its position is set by getGrid in VideoPanel.js */
-#videoPanel .cell {
+:is(#videoPanel, #singlePicture) .cell {
 	box-sizing: border-box;
 	display: grid;
 	grid-template-columns: 100%;
@@ -607,16 +706,16 @@ header {
 }
 
 /* Lines between them */
-#videoPanel .cell:not(:only-child) {
+:is(#videoPanel, #singlePicture) .cell:not(:only-child) {
 	border: 1px solid var(--sunken);
 }
 
-#videoPanel .cell:has(span:not([hidden])) {
+:is(#videoPanel, #singlePicture) .cell:has(span:not([hidden])) {
 	background-clip: padding-box;
 	background-color: var(--panel);
 }
 
-#videoPanel .cell span {
+:is(#videoPanel, #singlePicture) .cell span {
 	box-sizing: border-box;
 	max-width: 100%;
 	overflow: hidden;
@@ -647,7 +746,7 @@ header {
 	background-color: var(--hover);
 }
 
-#videoPanel video, #videoPanel canvas {
+:is(#videoPanel, #singlePicture) :is(video, canvas) {
 	height: 100%;
 	inset: 0;
 	object-fit: contain;
@@ -655,11 +754,11 @@ header {
 	width: 100%;
 }
 
-#videoPanel span {
+:is(#videoPanel, #singlePicture) span {
 	padding: 12px;
 }
 
-#videoPanel .spinner {
+:is(#videoPanel, #singlePicture) .spinner {
 	border-width: 3px;
 	filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.8));
 	height: 36px;
@@ -726,7 +825,25 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 }
 
 .panel {
+	flex: 1 0 auto;
 	padding: 10px 14px 12px;
+	position: relative;
+}
+
+/* What to do with a panel while it's blank. The mouse goes through to whatever is behind */
+.hint {
+	color: var(--dim);
+	display: grid;
+	inset: 0;
+	padding: 12px;
+	place-items: center;
+	pointer-events: none;
+	position: absolute;
+	text-align: center;
+}
+
+#files:has([role="option"]) + .hint, .panel > .settings:not([hidden]) ~ .hint, #timeline:not(.empty) > .hint {
+	display: none;
 }
 
 .settings {
@@ -867,6 +984,67 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 	display: none;
 }
 
+/* Phonemes */
+#phonemePanel p, #phonemePanel li {
+	color: var(--dim);
+}
+
+#phonemePanel p {
+	text-wrap: pretty;
+}
+
+#phonemePanel p b {
+	white-space: nowrap;
+}
+
+#phonemePanel b, #phonemePanel mark {
+	background: none;
+	color: var(--text);
+	font-weight: 600;
+}
+
+/* Vowels and consonants are always side by side. Each has more columns inside if there's room */
+#phonemePanel .columns {
+	display: grid;
+	gap: 16px;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#phonemePanel h3 {
+	font-size: inherit;
+	margin: 14px 0 4px;
+}
+
+#phonemePanel ul {
+	display: grid;
+	gap: 0 20px;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+/* What's used instead goes below the word if it doesn't fit beside it */
+#phonemePanel li {
+	column-gap: 8px;
+	display: flex;
+	flex-wrap: wrap;
+	line-height: 24px;
+}
+
+#phonemePanel li b {
+	flex: 0 0 24px;
+}
+
+#phonemePanel .missing b {
+	color: var(--dim);
+}
+
+#phonemePanel .detail {
+	font-size: 11px;
+	margin-left: auto;
+}
+
 /* Menus */
 .menu {
 	background-color: var(--raised);
@@ -874,10 +1052,12 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 	display: flex;
 	flex-direction: column;
-	max-height: 100vh;
+	/* Percentages on a fixed menu follow the scaled viewport, including at 200% UI scale. */
+	max-height: 100%;
 	min-width: 180px;
 	outline: none;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 	padding: 4px;
 	position: fixed;
 	z-index: 20;
@@ -896,10 +1076,8 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 }
 
 .menu .menu {
-	max-height: calc(100vh - 8px);
-	max-width: min(400px, 90vw);
-	overflow-y: auto;
-	overscroll-behavior: contain;
+	max-height: calc(100% - 8px);
+	max-width: min(400px, 90%);
 }
 
 .menu .menu button {
@@ -915,6 +1093,14 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 .menu button:focus, .menu button[aria-expanded="true"] {
 	background-color: #505b63;
 	outline: none;
+}
+
+.menu button.indented {
+	padding-left: 40px;
+}
+
+.menu button.indented::before {
+	left: 24px;
 }
 
 .menu button:disabled {
@@ -1001,7 +1187,7 @@ dialog::backdrop {
 
 #tempoTapper .tap:active {
 	background-color: var(--accent);
-	color: #1c1206;
+	color: var(--on-accent);
 }
 
 #tempoTapper div {
@@ -1035,7 +1221,7 @@ dialog::backdrop {
 }
 
 .windowBody {
-	border: solid var(--raised);
+	border: solid var(--separator);
 	border-width: 1px 0;
 	overflow-y: auto;
 	padding: 14px 18px;
@@ -1058,10 +1244,6 @@ dialog::backdrop {
 /* The hidden file inputs would make it scroll */
 #missing {
 	overflow: hidden;
-}
-
-#missing .message {
-	overflow-wrap: anywhere;
 }
 
 #missing ul {
@@ -1097,7 +1279,6 @@ dialog::backdrop {
 }
 
 #questionText {
-	overflow-wrap: anywhere;
 	padding: 18px 46px 8px 18px;
 }
 
@@ -1110,8 +1291,12 @@ dialog::backdrop {
 }
 
 /* Nothing to show along the bottom */
-#preferences .windowEnd:has(#shortcutMessage:empty + #resetShortcuts[hidden]) {
-	padding: 0;
+#preferences:has(#shortcutMessage:empty + #resetShortcuts[hidden]) .windowEnd {
+	display: none;
+}
+
+#preferences:has(#shortcutMessage:empty + #resetShortcuts[hidden]) .windowBody {
+	border-bottom: 0;
 }
 
 #preferences .window {
@@ -1216,7 +1401,7 @@ dialog::backdrop {
 
 .shortcutRow .key.waiting {
 	background-color: var(--accent);
-	color: #1c1206;
+	color: var(--on-accent);
 }
 
 /* Files */
@@ -1225,11 +1410,12 @@ dialog::backdrop {
 	flex: 1;
 	flex-direction: column;
 	min-height: 0;
+	position: relative;
 }
 
 /* The header and the rows share the same columns, which FileList.js chooses */
 #fileColumns, #files li[role="option"] {
-	border-bottom: 1px solid #30363e;
+	border-bottom: 1px solid var(--separator);
 	display: grid;
 	flex: none;
 	gap: 8px;
@@ -1241,6 +1427,7 @@ dialog::backdrop {
 
 #fileColumns {
 	color: var(--dim);
+	height: 28px;
 	overflow: hidden;
 	padding-right: calc(10px + var(--scrollbar, 0px)); /* FileList.js measures it */
 	position: relative;
@@ -1285,14 +1472,10 @@ dialog::backdrop {
 }
 
 #fileColumns .edge::after {
-	background-color: #30363e;
+	background-color: var(--separator);
 	content: "";
 	inset: 6px 3px 6px 4px;
 	position: absolute;
-}
-
-#fileColumns .edge:hover::after, #fileColumns .edge:active::after {
-	background-color: var(--text);
 }
 
 /* If the panel is too narrow for every column, they scroll sideways */
@@ -1308,7 +1491,6 @@ dialog::backdrop {
 	overflow: auto;
 	padding: 0 0 28px;
 	position: relative;
-	scrollbar-gutter: stable;
 	scrollbar-color: var(--hover) transparent;
 	scrollbar-width: thin;
 }
@@ -1374,7 +1556,7 @@ dialog::backdrop {
 }
 
 #files .missing .picture, #files .missing .arrow, #files li.missing > span:not(.label) {
-	color: #f2777f;
+	color: var(--error);
 }
 
 #files .shown .name {
@@ -1388,7 +1570,7 @@ dialog::backdrop {
 }
 
 #files li:hover {
-	background-color: #262c33;
+	background-color: var(--row-hover);
 }
 
 #files li[aria-selected="true"] {
@@ -1396,7 +1578,7 @@ dialog::backdrop {
 }
 
 [data-area="files"] #files li[aria-selected="true"] {
-	background-color: #4a5660;
+	background-color: var(--selection);
 }
 
 /* For typing a new name */
@@ -1623,7 +1805,6 @@ dialog::backdrop {
 	flex: 1;
 	margin: -10px 0;
 	min-width: 0;
-	overflow-wrap: anywhere;
 }
 
 #exportAudio .window, #tuningWindow .window {
@@ -1640,7 +1821,6 @@ dialog::backdrop {
 #exportAudio .message, #tuningWindow .message {
 	grid-column: 1 / -1;
 	margin: 4px 0 0;
-	overflow-wrap: anywhere;
 }
 
 #exportAudio select:disabled, #tuningWindow select:disabled {
@@ -1748,8 +1928,7 @@ dialog::backdrop {
 	background-color: var(--panel);
 	display: flex;
 	flex: none;
-	height: 24px;
-	margin-top: 4px;
+	height: 28px;
 	overflow: hidden;
 	position: relative;
 }
@@ -1770,10 +1949,6 @@ dialog::backdrop {
 	z-index: 1;
 }
 
-#headersEdge:hover, #headersEdge:active {
-	background-color: rgba(255, 255, 255, 0.12);
-}
-
 /* Between the waveform and the spectrogram */
 #spectrogramEdge {
 	cursor: ns-resize;
@@ -1792,35 +1967,10 @@ dialog::backdrop {
 	margin-top: 2px;
 }
 
-#spectrogramEdge:hover::after, #spectrogramEdge:active::after {
-	background-color: var(--accent);
-}
-
-/* Below the tracks, with its own scrolling. The scrollbar is the same size as theirs, so notes line up with clips */
-#pianoEdge {
-	background-color: var(--separator);
-	cursor: ns-resize;
-	flex: none;
-	height: 1px;
-	position: relative;
-	touch-action: none;
-	z-index: 2;
-}
-
-/* Easier to grab than it looks */
-#pianoEdge::after {
-	content: "";
-	inset: -3px 0;
-	position: absolute;
-}
-
-/* The same as the dividers between panels */
-#pianoEdge:hover::after, #pianoEdge:active::after {
-	background-color: var(--hover);
-}
-
+/* Match the track scrollbar so notes line up with clips when stacked. */
 #pianoRoll {
-	flex: none;
+	flex: 1;
+	min-height: 0;
 	overflow-x: hidden;
 	overflow-y: scroll;
 	scrollbar-color: var(--hover) var(--panel);
@@ -1851,9 +2001,8 @@ dialog::backdrop {
 
 /* Above the name of the track, beside the keys */
 #pianoButtons {
-	display: grid;
+	display: flex;
 	gap: 2px;
-	grid-template-columns: 24px 50px;
 	left: 12px;
 	position: absolute;
 	top: 8px;
@@ -1867,18 +2016,6 @@ dialog::backdrop {
 
 #pianoButtons .icon:hover {
 	background-color: var(--hover);
-}
-
-#pianoButtons #autoFit {
-	color: var(--dim);
-	font-size: 11px;
-	height: 24px;
-	justify-content: center;
-	padding: 0;
-}
-
-#pianoButtons #autoFit[aria-pressed="true"] {
-	color: var(--accent);
 }
 
 #pianoLanes {
@@ -1907,7 +2044,7 @@ dialog::backdrop {
 #ruler {
 	cursor: pointer;
 	flex: none;
-	height: 24px;
+	height: 100%;
 	touch-action: none;
 }
 
@@ -1943,6 +2080,18 @@ dialog::backdrop {
 	top: 0;
 }
 
+/* Between the track list and the tracks. It's over the canvas so it stays while that scrolls, but under the playhead */
+#timeline:not(.single, .noHeaders) #lanesWindow::before {
+	background-color: var(--separator);
+	content: "";
+	height: 100%;
+	left: 0;
+	pointer-events: none;
+	position: absolute;
+	top: 0;
+	width: 1px;
+}
+
 #lanes {
 	display: block;
 	height: 100%;
@@ -1960,16 +2109,25 @@ dialog::backdrop {
 	width: 1px;
 }
 
-/* The lines between tracks carry on below them, matching the ones in TimelineView.js */
+/* The lines between tracks carry on below them, and across the timeline in TimelineView.js */
 #headers {
 	container-type: inline-size;
-	background: repeating-linear-gradient(var(--panel) 0 calc(var(--track-height) - 1px), #30363e 0 var(--track-height));
+	display: flex;
+	flex-direction: column;
+	background-color: var(--lane-line);
+}
+
+#headers::after {
+	content: "";
+	flex: 1;
+	background: repeating-linear-gradient(var(--panel) 0 calc(var(--track-height) - 1px), var(--lane-line) 0 var(--track-height));
 }
 
 /* The gap matches the one between lanes in TimelineView.js */
 .track {
 	background-color: var(--panel);
-	border-left: 6px solid var(--color);
+	flex: none;
+	box-shadow: inset 6px 0 var(--color);
 	align-content: start;
 	cursor: grab;
 	display: grid;
@@ -1977,19 +2135,23 @@ dialog::backdrop {
 	grid-template-columns: 1fr auto;
 	margin-bottom: 1px;
 	overflow: hidden;
-	padding: 0 12px 0 10px;
+	padding: 0 12px 0 16px;
 	position: relative;
 	touch-action: none;
 }
 
 /* Fills the empty row below the last track */
 #addTrack {
+	background-color: var(--panel);
+	border-radius: 0;
+	flex: none;
 	height: calc(var(--track-height) - 1px);
+	margin-bottom: 1px;
 	width: 100%;
 }
 
 #addTrack:hover {
-	background-color: rgba(255, 255, 255, 0.04);
+	background-color: var(--row-hover);
 }
 
 /* Dragging this resizes the track */
@@ -1997,13 +2159,9 @@ dialog::backdrop {
 	bottom: 0;
 	cursor: ns-resize;
 	height: 6px;
-	left: -6px;
+	left: 0;
 	position: absolute;
 	right: 0;
-}
-
-.track .edge:hover, .track .edge:active {
-	background-color: rgba(255, 255, 255, 0.12);
 }
 
 .track.noMeter .meter, .track.noMix .mixControls {
@@ -2025,7 +2183,7 @@ dialog::backdrop {
 }
 
 [data-area="tracks"] .track.active {
-	background-color: #4a5660;
+	background-color: var(--selection);
 }
 
 /* There's only room for the name and buttons, with the meter below */
@@ -2082,7 +2240,7 @@ dialog::backdrop {
 
 .track .on {
 	background-color: var(--accent);
-	color: #1c1206;
+	color: var(--on-accent);
 	font-weight: 600;
 }
 

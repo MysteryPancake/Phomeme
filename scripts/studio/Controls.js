@@ -1,3 +1,4 @@
+import { uiY } from "./UiScale.js";
 import { mouseMatches } from "./MouseBindings.js";
 // Command does the same on a Mac, where Ctrl and clicking is a right click
 export function isCtrl(e) {
@@ -78,10 +79,10 @@ export function addSplitDragging(edge, { getHeight, getTotal, getShare, change, 
 	edge.addEventListener("pointerdown", (e) => {
 		if (e.button !== 0) return;
 		edge.setPointerCapture(e.pointerId);
-		drag = { y: e.clientY, height: getHeight(), before: getShare() };
+		drag = { y: uiY(e), height: getHeight(), before: getShare() };
 	});
 	edge.addEventListener("pointermove", (e) => {
-		if (drag) change((drag.height + drag.y - e.clientY) / getTotal());
+		if (drag) change((drag.height + drag.y - uiY(e)) / getTotal());
 	});
 	edge.addEventListener("pointerup", () => {
 		if (drag) save();

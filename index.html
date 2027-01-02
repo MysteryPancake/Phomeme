@@ -21,6 +21,7 @@
 			<div id="menus" role="menubar">
 				<button id="fileMenu">File</button>
 				<button id="editMenu">Edit</button>
+				<button id="timelineMenu">Timeline</button>
 				<button id="viewMenu">View</button>
 				<button id="windowMenu">Window</button>
 			</div>
@@ -50,10 +51,12 @@
 					<span aria-hidden="true">/</span>
 					<input type="text" id="beatUnit" class="time" aria-label="Length of a beat" autocomplete="off" spellcheck="false">
 				</div>
-				<button id="snap" class="icon" title="Snap to grid" aria-label="Snap to grid" aria-pressed="false"><span class="picture snap"></span></button>
-				<button id="snapSize" class="dropdown" title="Snapping" aria-label="Snapping" aria-haspopup="menu" aria-expanded="false"><span></span></button>
+				<div id="snapControls" class="group">
+					<button id="snap" class="icon" title="Snap to grid" aria-label="Snap to grid" aria-pressed="false"><span class="picture snap"></span></button>
+					<button id="snapSize" class="dropdown" title="Snapping" aria-label="Snapping" aria-haspopup="menu" aria-expanded="false"><span></span></button>
+					<canvas id="meter" aria-label="Level"></canvas>
+				</div>
 			</div>
-			<canvas id="meter" aria-label="Level"></canvas>
 			<input type="file" id="projectFile" accept=".phomeme" tabindex="-1" aria-label="Session file">
 		</header>
 		<main id="dock"></main>
@@ -64,6 +67,7 @@
 				<input type="file" id="transcriptFile" accept=".json,.TextGrid,.vdat" tabindex="-1" aria-label="Transcript">
 				<div id="fileColumns" role="group" aria-label="Columns"></div>
 				<ul id="files" role="listbox" aria-label="Files" aria-multiselectable="true" tabindex="0"></ul>
+				<p class="hint">Drop files here, or right click to import</p>
 			</div>
 			<div id="videoPanel"></div>
 			<div id="clipPanel" class="panel">
@@ -90,6 +94,7 @@
 					<label class="field" title="Anything quieter than this has no pitch, compared to the loud parts">Silence <input type="text" id="detectionSilence" class="time" autocomplete="off" spellcheck="false"></label>
 					<button id="detectionReset">Reset</button>
 				</div>
+				<p class="hint">Select a clip to change its settings</p>
 			</div>
 			<div id="sentencePanel" class="panel">
 				<div id="sentenceSettings" class="settings" hidden>
@@ -108,6 +113,10 @@
 					<div id="sentenceAlternatives" class="alternatives" role="listbox" aria-label="Alternatives" hidden></div>
 					<p class="message" role="status"></p>
 				</div>
+				<p id="sentenceHint" class="hint">Open a session to make sentences</p>
+			</div>
+			<div id="phonemePanel" class="panel">
+				<p>Type them in capitals with spaces, such as: my name is <b>JH EH F</b></p>
 			</div>
 			<div id="timeline">
 				<div id="projects">
@@ -120,6 +129,7 @@
 					</div>
 					<button id="newProject" class="icon" title="New session" aria-label="New session"><span class="picture add"></span></button>
 				</div>
+				<p class="hint">Click + to start a session</p>
 				<canvas id="overview" aria-label="Overview of the whole timeline"></canvas>
 				<div id="rulerRow">
 					<div id="corner"></div>
@@ -134,24 +144,24 @@
 					<div id="lanesColumn">
 						<div id="lanesWindow">
 							<canvas id="lanes" aria-label="Tracks and clips"></canvas>
+							<div id="singlePicture" hidden></div>
 							<div id="playheadLine"></div>
 							<div id="spectrogramEdge" title="Drag to resize, double click to reset" hidden></div>
 						</div>
 					</div>
 				</div>
-				<div id="pianoEdge" title="Drag to resize, double click to reset" hidden></div>
-				<div id="pianoRoll" hidden>
-					<div id="pianoRows">
-						<div id="pianoWindow">
-							<canvas id="pianoKeys" aria-label="Piano keys"></canvas>
-							<div id="pianoButtons" role="group" aria-label="Piano roll">
-								<button id="ghostNotes" class="icon" title="Show the notes of other tracks, and those outside the selected time, as ghosts" aria-label="Ghost notes" aria-pressed="true"><span class="picture ghost-notes"></span></button>
-								<button id="autoFit" title="Fit the notes on screen by moving up or down and changing the height of the keys" aria-pressed="true">Auto-Fit</button>
-							</div>
-							<div id="pianoLanes">
-								<canvas id="pianoNotes" aria-label="Notes"></canvas>
-								<div id="pianoPlayhead"></div>
-							</div>
+			</div>
+			<div id="pianoRoll">
+				<div id="pianoRows">
+					<div id="pianoWindow">
+						<canvas id="pianoKeys" aria-label="Piano keys"></canvas>
+						<div id="pianoButtons" role="group" aria-label="Piano roll">
+							<button id="ghostNotes" class="icon" title="Show the notes of other tracks, and those outside the selected time, as ghosts" aria-label="Ghost notes" aria-pressed="true"><span class="picture ghost-notes"></span></button>
+							<button id="autoFit" class="icon" title="Auto-Fit" aria-label="Auto-Fit" aria-pressed="true"><span class="picture auto-fit"></span></button>
+						</div>
+						<div id="pianoLanes">
+							<canvas id="pianoNotes" aria-label="Notes"></canvas>
+							<div id="pianoPlayhead"></div>
 						</div>
 					</div>
 				</div>
@@ -188,6 +198,8 @@
 							<dt>Scroll through the tracks</dt><dd>Scroll over the track list, or hold Ctrl and scroll over the tracks</dd>
 							<dt>Change the height of every track</dt><dd>Hold Ctrl and scroll over the track list. Drag the bottom edge of a track to only change that one</dd>
 							<dt>Zoom or move sideways</dt><dd>Scroll over the tracks to zoom, or hold Shift to move sideways. The keys can be changed above</dd>
+							<dt>Move or hide the piano roll</dt><dd>Choose Window &gt; Show piano header, then drag the Piano tab. Use Window &gt; Piano or Shift+P to hide or show the roll.</dd>
+							<dt>Hide a panel header</dt><dd>Right click a standalone tab and choose Hide header. Restore it from Window, for example with Show piano header.</dd>
 							<dt>Move up or down the piano roll</dt><dd>Scroll over the piano keys, or hold Ctrl and scroll over the notes</dd>
 							<dt>Hear the pitch of a piano key</dt><dd>Hold it. Drag over the others to play them</dd>
 							<dt>Keep the notes on screen in view</dt><dd>Turn on Auto-Fit beside the piano keys. Moving up or down yourself lasts until you zoom or move sideways</dd>

@@ -52,7 +52,7 @@ export class FileGroups {
 	group(files) {
 		const problem = this.library.getGroupProblem(files);
 		if (problem) {
-			this.studio.setStatus(problem, true);
+			this.studio.setStatus(problem, "warning");
 			return;
 		}
 		this.studio.tabs.finishEditing();
@@ -68,7 +68,7 @@ export class FileGroups {
 	ungroup(files) {
 		const groups = [...new Set(files.map((file) => this.library.getGroup(file.id)).filter(Boolean))];
 		if (groups.length === 0) {
-			this.studio.setStatus("None of the selected files are grouped", true);
+			this.studio.setStatus("None of the selected files are grouped", "warning");
 			return;
 		}
 		this.studio.tabs.finishEditing();
@@ -95,7 +95,7 @@ export class FileGroups {
 		const transcript = group && this.library.get(group.files.transcript);
 		if (!transcript || this.library.getLead(file.id) !== file || !this.library.isTooLong(transcript, file)) return;
 		this.remove([group], [transcript]);
-		this.studio.setStatus(`The transcript for ${group.name} is longer than its ${file.kind}, so it was ungrouped`, true);
+		this.studio.setStatus(`${group.name} was ungrouped, as its transcript is longer than its ${file.kind}`, "warning");
 	}
 
 	/* Choosing a transcript for some audio */
@@ -121,7 +121,7 @@ export class FileGroups {
 			// The same transcript can be used for other audio, but as its own file
 			const file = this.library.getGroup(same.id) ? this.studio.files.add(this.library.addTranscript(blob.name, tiers)) : same;
 			if (!known.has(file)) added.push(file);
-			if (this.library.isTooLong(file, audio)) throw new Error(`it's longer than ${audio.name}, so it was only added to the list`);
+			if (this.library.isTooLong(file, audio)) throw new Error(`it's longer than ${audio.name}`);
 			this.studio.tabs.finishEditing();
 			const others = old ? Object.values(old.files).filter((id) => id !== old.files.transcript).map((id) => this.library.get(id)) : [audio];
 			record(added.length > 0 ? "importing" : "grouping", () => {
@@ -133,7 +133,7 @@ export class FileGroups {
 		} catch (error) {
 			if (added.length > 0 && !isRecorded) record("importing", () => {});
 			this.studio.update();
-			this.studio.setStatus(`Couldn't group ${blob.name}: ${error.message}`, true);
+			this.studio.setStatus(`Couldn't group ${blob.name}: ${error.message}`, "error");
 		}
 	}
 

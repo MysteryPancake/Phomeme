@@ -1,5 +1,7 @@
 // Right click menus, and menus which open from a button
 
+import { uiBounds, uiScale } from "./UiScale.js";
+
 let current = null; // { element, owner, previousFocus }
 
 export function closeMenu() {
@@ -24,8 +26,8 @@ export function showMenu(x, y, items, owner = null) {
 }
 
 function positionMenu(element, x, y) {
-	element.style.left = `${Math.max(0, Math.min(x, window.innerWidth - element.offsetWidth - 4))}px`;
-	element.style.top = `${Math.max(0, Math.min(y, window.innerHeight - element.offsetHeight - 4))}px`;
+	element.style.left = `${Math.max(0, Math.min(x, window.innerWidth / uiScale - element.offsetWidth - 4))}px`;
+	element.style.top = `${Math.max(0, Math.min(y, window.innerHeight / uiScale - element.offsetHeight - 4))}px`;
 }
 
 // Puts options which have a quality under a heading for each one, best first. They're sorted from worst to best, and getItem turns one into an item
@@ -66,6 +68,7 @@ function createMenu(items, back = null) {
 			continue;
 		}
 		const button = document.createElement("button");
+		if (item.indent) button.className = "indented";
 		button.disabled = Boolean(item.disabled);
 		button.setAttribute("role", item.checked === undefined ? "menuitem" : "menuitemcheckbox");
 		if (item.checked !== undefined) button.setAttribute("aria-checked", item.checked);
@@ -90,9 +93,9 @@ function createMenu(items, back = null) {
 				});
 				child.setAttribute("aria-label", item.label);
 				element.append(child);
-				const box = element.getBoundingClientRect();
-				const x = box.right + child.offsetWidth > window.innerWidth ? box.left - child.offsetWidth : box.right;
-				positionMenu(child, x, button.getBoundingClientRect().top - 4);
+				const box = uiBounds(element);
+				const x = box.right + child.offsetWidth > window.innerWidth / uiScale ? box.left - child.offsetWidth : box.right;
+				positionMenu(child, x, uiBounds(button).top - 4);
 			};
 			button.addEventListener("pointerenter", expand);
 			button.addEventListener("click", () => {
@@ -146,7 +149,7 @@ export function toggleMenu(button, items) {
 		closeMenu();
 		return;
 	}
-	const box = button.getBoundingClientRect();
+	const box = uiBounds(button);
 	showMenu(box.left, box.bottom, items, button);
 	button.setAttribute("aria-expanded", true);
 }
@@ -156,7 +159,7 @@ export function toggleMenu(button, items) {
 export function addMenuBar(menus) {
 	const buttons = [...menus.keys()];
 	const open = function(button) {
-		const box = button.getBoundingClientRect();
+		const box = uiBounds(button);
 		showMenu(box.left, box.bottom, menus.get(button)(), button);
 		button.setAttribute("aria-expanded", true);
 	};
@@ -191,7 +194,8 @@ window.addEventListener("pointerdown", function(e) {
 	if (current && !current.element.contains(e.target) && !(current.owner && current.owner.contains(e.target))) closeMenu();
 }, true);
 window.addEventListener("wheel", (e) => {
-	if (!e.target.closest(".menu .menu")) closeMenu();
+	const menu = e.target.closest(".menu");
+	if (!menu || (menu === current?.element && menu.scrollHeight <= menu.clientHeight)) closeMenu();
 }, { capture: true, passive: true });
 window.addEventListener("blur", closeMenu);
 window.addEventListener("resize", closeMenu);

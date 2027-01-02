@@ -3,6 +3,7 @@
 // has to seek at every cut, so it can miss short clips.
 // Several tracks can have a picture at once, so it's a grid like a contact sheet. Each track has its own cell, see VideoCell.js
 
+import { pixelRatio } from "./UiScale.js";
 import { clipEnd, findById, getStretch, toRecordingTime } from "./Clips.js";
 import { isSilenced } from "./Engine.js";
 import { FrameCache } from "./FrameCache.js";
@@ -101,6 +102,7 @@ export class VideoPanel {
 		this.visible = false;
 		this.cache = null;
 		this.images = null; // An ImageCache, once there are any
+		this.imageSize = LARGEST;
 		this.lookedFrom = null;
 		this.size = { width: 0, height: 0 }; // Of the panel
 		this.largest = { width: 0, height: 0 }; // Of any size it's had, or making it smaller and bigger again would decode everything twice
@@ -117,7 +119,7 @@ export class VideoPanel {
 			const { width, height } = entry.contentRect;
 			this.visible = width > 0 && height > 0;
 			this.size = { width, height };
-			for (const side of ["width", "height"]) this.largest[side] = Math.max(this.largest[side], this.size[side] * devicePixelRatio);
+			for (const side of ["width", "height"]) this.largest[side] = Math.max(this.largest[side], this.size[side] * pixelRatio());
 			this.update();
 		}).observe(panel);
 	}
@@ -177,6 +179,16 @@ export class VideoPanel {
 
 	/* Showing them */
 
+	// When to show the pictures from
+	get time() {
+		return this.studio.view.playhead;
+	}
+
+	// If the last picture of a video stays after it ends
+	get holdsEnd() {
+		return false;
+	}
+
 	// Frees everything while it can't be seen
 	release() {
 		for (const cell of this.cells.values()) cell.remove();
@@ -195,7 +207,7 @@ export class VideoPanel {
 	}
 
 	getImage(file) {
-		this.images ??= new ImageCache(LARGEST, () => this.draw());
+		this.images ??= new ImageCache(this.imageSize, () => this.draw());
 		return this.images.get(file.blob);
 	}
 
@@ -221,9 +233,9 @@ export class VideoPanel {
 
 	// Asks for the pictures which will be on screen soon
 	lookAhead() {
-		const { project, library, view, engine } = this.studio;
+		const { project, library, engine } = this.studio;
 		const { state } = project;
-		const now = view.playhead;
+		const now = this.time;
 		const { playing } = engine;
 		if (this.cache && playing && this.lookedFrom !== null && now >= this.lookedFrom && now < this.lookedFrom + LOOK_EVERY) return;
 		this.lookedFrom = now;
@@ -262,8 +274,9 @@ export class VideoPanel {
 	}
 
 	draw() {
-		const { project, library, view, engine } = this.studio;
+		const { project, library, engine } = this.studio;
 		const { state } = project;
+		const now = this.time;
 		for (const [id, cell] of this.cells) {
 			if (findById(state.tracks, id)) continue;
 			cell.remove();
@@ -271,7 +284,7 @@ export class VideoPanel {
 		}
 		const shown = [];
 		for (const track of this.tracks) {
-			let picture = getPicture(state, library, track, view.playhead);
+			let picture = getPicture(state, library, track, now);
 			if (picture && picture.file.kind === "image") {
 				shown.push({ track, picture });
 				continue;
@@ -280,7 +293,7 @@ export class VideoPanel {
 			const decoded = video && video.status !== "failed" ? video : null;
 			const frame = decoded && decoded.status === "ready" ? this.cache.findFrame(decoded, picture.time) : null;
 			// How long a video is can be unknown until it's opened
-			if (picture && this.getCell(track.id).hasEnded(picture, frame)) picture = null;
+			if (picture && !this.holdsEnd && this.getCell(track.id).hasEnded(picture, frame)) picture = null;
 			if (picture || this.mode === "tracks") shown.push({ track, picture, video: decoded, frame });
 		}
 		const used = new Set(shown.map(({ track }) => track.id));

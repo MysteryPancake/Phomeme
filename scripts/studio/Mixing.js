@@ -11,6 +11,7 @@ import { getTranscriptKey } from "./Library.js";
 import { Previews } from "./Previews.js";
 import { addAlternative, addSentence, applyAlternative, canResetWords, describeGuesses, getAlternatives, getPartSpans, getSelection, getSentenceClips, getTextAlternatives, getWordStatus, isGuessed, isSpoken, joinClips, readFades, resetWords, separateClips, setSentenceText } from "./Sentences.js";
 import { getTiersEnd } from "./Transcripts.js";
+import { PhonemePanel } from "./PhonemePanel.js";
 import { SentencePanel } from "./SentencePanel.js";
 import { SentenceWindow } from "./SentenceWindow.js";
 
@@ -42,13 +43,14 @@ export class Mixing {
 		this.held = null; // What stays selected while its clips are being replaced, as { id, spoken, places }
 		this.window = new SentenceWindow(this);
 		this.panel = new SentencePanel(this);
+		this.phonemes = new PhonemePanel(this);
 	}
 
 	// The dictionary and spellings are a few megabytes, so they're only loaded once it's needed. Returns whether it could be. It's quiet if nobody's waiting
 	async prepare(isQuiet = false) {
 		if (this.data) return true;
 		if (!this.loading) {
-			if (!isQuiet) this.studio.setStatus("Loading the dictionary...", false, true);
+			if (!isQuiet) this.studio.setStatus("Loading the dictionary...", "busy");
 			this.loading = Promise.all([load("cmudict.dict").then((response) => response.text()), load("spelling.txt").then((response) => response.text()), load("symbols.json").then((response) => response.json())]);
 		}
 		try {
@@ -62,7 +64,7 @@ export class Mixing {
 			return true;
 		} catch (error) {
 			this.loading = null; // So it can be tried again
-			if (!isQuiet) this.studio.setStatus(`Sentences can't be made: ${error.message}`, true);
+			if (!isQuiet) this.studio.setStatus(`Sentences can't be made: ${error.message}`, "error");
 			return false;
 		}
 	}
@@ -190,15 +192,15 @@ export class Mixing {
 		if (![...ids].every((id) => findById(this.project.state.clips, id))) return false;
 		const isPossible = this.try((state) => this.join(state, ids) && edit(state, sentence.id, this.getVoices(sources)));
 		if (isPossible) this.describe(sentence.id);
-		else this.studio.setStatus(this.explain(sources), true);
+		else this.studio.setStatus(this.explain(sources), "warning");
 		return isPossible;
 	}
 
 	// Why nothing could be used
 	explain(sources) {
 		if (this.getRecordings(sources).length > 0) return "Nothing in the recordings can say that";
-		if (sources === null) return "There are no recordings with transcripts ready to use. Import some, or add a preset";
-		return "Those recordings aren't ready. They could be missing or still downloading";
+		if (sources === null) return "No recordings with transcripts are ready";
+		return "Those recordings are missing or still downloading";
 	}
 
 	describe(id) {
@@ -208,12 +210,12 @@ export class Mixing {
 		const unknown = words.filter((word) => word.key && word.parts.length === 0);
 		const missing = words.filter((word) => word.parts.length > 0 && getWordStatus(word) === "missing");
 		const messages = [];
-		if (unknown.length > 0) messages.push(`Can't guess how to say: ${list(unknown)}. Type phonemes instead, such as JH EH F`);
-		if (missing.length > 0) messages.push(`Couldn't say all of: ${list(missing)}`);
+		if (unknown.length > 0) messages.push(`Can't guess ${list(unknown)}. Try phonemes, such as JH EH F`);
+		if (missing.length > 0) messages.push(`Couldn't say all of ${list(missing)}`);
 		const isProblem = messages.length > 0;
 		const guessed = words.filter((word) => word.parts.length > 0 && isGuessed(word, voices)).map(({ key, parts }) => ({ key: key, pronunciations: [parts.map((part) => part.key)] }));
 		if (guessed.length > 0) messages.push(describeGuesses(guessed));
-		this.studio.setStatus(messages.join(". ") || "Ready", isProblem);
+		this.studio.setStatus(messages.join(". ") || "Ready", isProblem ? "warning" : "");
 	}
 
 	// Puts a new sentence at the playhead, or somewhere else, and selects it. The options are for addSentence. Returns whether it could
@@ -245,7 +247,7 @@ export class Mixing {
 			return sentence;
 		});
 		if (!isPossible) {
-			this.studio.setStatus(this.explain(sources), true);
+			this.studio.setStatus(this.explain(sources), "warning");
 			return false;
 		}
 		this.studio.activateRow(row);
@@ -421,15 +423,15 @@ export class Mixing {
 
 	/* Alternatives */
 
-	// For something which was typed but isn't a sentence yet, as { options, message }. The message is any problem, or which words were guessed
+	// For something which was typed but isn't a sentence yet, as { options, message, tone }. The message is any problem, or which words were guessed
 	getTextAlternatives(text, sources) {
-		if (this.getRecordings(sources).length === 0) return { options: [], message: this.explain(sources) };
+		if (this.getRecordings(sources).length === 0) return { options: [], message: this.explain(sources), tone: "warning" };
 		const { options, unknown, guessed } = getTextAlternatives(text, this.getVoices(sources), TYPED_LIMIT);
 		let message = "";
-		if (unknown.length > 0) message = `Can't guess how to say: ${unknown.join(", ")}. Type phonemes instead, such as JH EH F`;
+		if (unknown.length > 0) message = `Can't guess ${unknown.join(", ")}. Try phonemes, such as JH EH F`;
 		else if (options.length === 0) message = "Nothing in the recordings can say that";
 		else if (guessed.length > 0) message = describeGuesses(guessed);
-		return { options: options, message: message };
+		return { options: options, message: message, tone: unknown.length > 0 || options.length === 0 ? "warning" : "" };
 	}
 
 	// What a sentence would sound like with different text, as { runs, fades } to play, or null. This is done to a copy, so nothing changes. Only the part which

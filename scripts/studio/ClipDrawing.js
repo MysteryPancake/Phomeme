@@ -1,12 +1,13 @@
-// Draws clips onto a canvas: their waveforms, words, phonemes, peaks and spectrograms. TimelineView.js and ClipStrip.js extend this, so
+// Draws clips onto a canvas: their waveforms, images, words, phonemes, peaks and spectrograms. TimelineView.js and ClipStrip.js extend this, so
 // clips look the same in both. It only knows about the clips it's given, and nothing about the page or the mouse
 
+import { pixelRatio } from "./UiScale.js";
 import { getWordKey } from "../mixing/Corpus.js";
 import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, removeExtension, toRecordingTime, TRACK_COLORS } from "./Clips.js";
 import { getClipSound, getGains, getMix, getNaturalMiddle, USUAL_MATCH } from "./Crossfades.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { isLabelInside } from "./Labels.js";
-import { getClipFiles, KINDS } from "./Recordings.js";
+import { getClipFiles, getLeadKind, KINDS } from "./Recordings.js";
 import { getScaleLines, toHeight } from "../audio/Spectrum.js";
 import { findFirst, findReach, LOWEST_PITCH, measurePitch } from "./PitchLines.js";
 import { renderDefaults, windows } from "../psola/Psola.js";
@@ -28,6 +29,7 @@ const LABEL_ROOM = 16; // The height of their labels, above each line
 const LONGEST_DRAGGED = 2; // Seconds of fade to line up the peaks of while it's being dragged
 const FADE_POINTS = 32; // How many lines each curve is made of
 const LONGEST_PERIOD = 1.7; // How many periods apart two peaks can be before the pitch line breaks
+export const LOADING_COLORS = { color: "#8a9199", background: "#272b30", selected: "#444a52" }; // Like those of tracks, for clips which are loading
 const FONT = "11px \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif";
 
 const BESIDE = 0.1; // Seconds of peaks to find past the edges of the screen, as the pitch depends on those on both sides
@@ -70,7 +72,7 @@ function mixFade({ sounds, marks, reaches }, volumes) {
 }
 
 export function setSize(canvas) {
-	const ratio = window.devicePixelRatio || 1;
+	const ratio = pixelRatio();
 	const width = canvas.clientWidth;
 	const height = canvas.clientHeight;
 	canvas.width = Math.round(width * ratio);
@@ -206,8 +208,26 @@ export class ClipDrawing {
 		return this.library.isMissing(findById(this.project.state.groups, clip.group).files[kind]);
 	}
 
+	// If what a clip shows isn't here yet, because it's being downloaded, decoded or read. Those which failed or are missing aren't loading
+	isLoading(clip) {
+		if (this.recording && clip.id === null) return false;
+		const files = this.getFiles(clip);
+		const main = getLeadKind(files);
+		const { status, blob, buffer } = this.library.get(files[main]);
+		if (main === "audio" && buffer) return false;
+		if (["waiting", "downloading"].includes(status)) return true;
+		if (main === "audio") return Boolean(blob) && status === "ready";
+		const thumbnail = this.getThumbnail(files);
+		return Boolean(thumbnail) && !thumbnail.bitmap && !thumbnail.hasFailed;
+	}
+
 	getTiers(clip) {
 		return this.library.get(this.getFiles(clip).transcript).tiers;
+	}
+
+	// If a clip's labels have nothing to go around. In single view, SinglePicture.js shows its video or image between them
+	isOnlyLabels({ audio, video, image }) {
+		return !audio && !(this.isSingle && (video || image));
 	}
 
 	// Which tiers are shown between two heights, and how far down. The first goes above the waveform and the last below,
@@ -230,7 +250,7 @@ export class ClipDrawing {
 		const start = this.toX(clip.start);
 		const end = this.toX(clipEnd(clip));
 		if (end < 0 || start > this.width) return;
-		const colors = TRACK_COLORS[track.color];
+		const colors = this.isLoading(clip) ? LOADING_COLORS : TRACK_COLORS[track.color];
 		const files = this.getFiles(clip);
 		const main = KINDS.find((kind) => files[kind]);
 		const isMissing = this.isClipMissing(main, clip);
@@ -281,10 +301,11 @@ export class ClipDrawing {
 	}
 
 	// A waveform, a transcript, or both together. In single view there's also a spectrogram below them
-	drawRow(context, clip, { audio, transcript }, left, right, top, fullHeight, color) {
+	drawRow(context, clip, files, left, right, top, fullHeight, color) {
+		const { audio, transcript } = files;
 		const { spectrogramHeight } = this;
 		const height = fullHeight - spectrogramHeight;
-		const rows = transcript ? this.getTierRows(this.getTiers(clip), top, height, !audio)
+		const rows = transcript ? this.getTierRows(this.getTiers(clip), top, height, this.isOnlyLabels(files))
 			.map((row) => ({ ...row, labels: this.getLabels(clip, row.labels, left, right) })) : [];
 		this.drawLabelBoxes(context, rows, top, height);
 		const margin = rows.length > 0 ? TIER_HEIGHT : 0; // On both sides, to keep it in the middle
@@ -293,8 +314,29 @@ export class ClipDrawing {
 			if (this.showsWindows && clip.id !== null) this.drawWindows(context, clip, this.library.get(audio), left, right, top + margin, height - margin * 2);
 			if (this.showsPitch && clip.id !== null) this.drawPeaks(context, clip, this.library.get(audio), left, right, top + margin, height - margin * 2);
 		}
+		const thumbnail = this.getThumbnail(files);
+		if (thumbnail && thumbnail.bitmap) this.drawThumbnail(context, clip, thumbnail.bitmap, left, right, top + margin, height - margin - (rows.length > 1 ? TIER_HEIGHT : 0));
 		if (spectrogramHeight > 0) this.drawSpectrogram(context, clip, this.library.get(audio), color, left, right, top + height, spectrogramHeight);
 		this.drawLabels(context, rows, top, height, top + fullHeight);
+	}
+
+	// The image on a clip, from ImageCache, or null if it has none. Sound is shown instead if there's any, and the Video panel prefers videos too
+	getThumbnail({ audio, video, image }) {
+		if (audio || video || !image || this.isSingle) return null;
+		const { blob, status } = this.library.get(image);
+		return blob && status === "ready" ? this.library.thumbnails.get(blob) : null;
+	}
+
+	// Once at the start of the clip, or the left of the screen if it starts before that, like its name. The colour of selected clips shows through
+	drawThumbnail(context, clip, bitmap, left, right, top, height) {
+		if (height <= 0) return;
+		context.save();
+		context.beginPath();
+		context.rect(left, top, right - left, height);
+		context.clip();
+		if (this.selection.has(clip.id)) context.globalAlpha *= 0.6;
+		context.drawImage(bitmap, left, top, height * bitmap.width / bitmap.height, height);
+		context.restore();
 	}
 
 	// The labels in view, as { from, to, label } in pixels. When zoomed out, those which would share a pixel are skipped.

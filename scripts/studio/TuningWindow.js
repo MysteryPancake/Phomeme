@@ -1,6 +1,6 @@
 // Chooses the tuning of a session, which the rows of the piano roll follow. See Tunings.js
 
-import { addCloseButton, getElement, pickFiles } from "./Page.js";
+import { addCloseButton, getElement, pickFiles, showMessage } from "./Page.js";
 import { getRoots, HIGHEST_A4, isSameScale, LOWEST_A4, parseScala, simplify, STANDARD, TUNINGS } from "./Tunings.js";
 
 export class TuningWindow {
@@ -53,8 +53,8 @@ export class TuningWindow {
 		this.root.disabled = isSameScale(this.scales[this.scale.value], STANDARD);
 	}
 
-	showMessage(text) {
-		this.message.textContent = text;
+	showMessage(text, tone) {
+		showMessage(this.message, text, tone);
 	}
 
 	async import() {
@@ -65,14 +65,14 @@ export class TuningWindow {
 			this.choose(parseScala(text, file.name.replace(/\.scl$/i, "")));
 			this.showMessage("");
 		} catch (error) {
-			this.showMessage(`Couldn't import ${file.name}: ${error.message}`);
+			this.showMessage(`Couldn't import ${file.name}: ${error.message}`, "error");
 		}
 	}
 
 	apply() {
 		const a4 = Number(this.a4.value.trim().replace(/\s*hz$/i, "") || NaN);
 		if (!(a4 >= LOWEST_A4 && a4 <= HIGHEST_A4)) {
-			this.showMessage(`A4 has to be from ${LOWEST_A4} to ${HIGHEST_A4} Hz`);
+			this.showMessage(`A4 has to be from ${LOWEST_A4} to ${HIGHEST_A4} Hz`, "warning");
 			this.a4.focus();
 			this.a4.select();
 			return;

@@ -1,7 +1,7 @@
 // The window for adding presets. Ticking one adds everything in it, and opening it allows picking particular recordings.
 // Names come from other sites, so they're only ever added as text
 
-import { addCloseButton } from "./Page.js";
+import { addCloseButton, showMessage } from "./Page.js";
 import { describeContents, downloadIndex, findIndex, getKey, readPresets } from "./Presets.js";
 import { loadSetting, saveSetting } from "./Storage.js";
 
@@ -41,7 +41,7 @@ export class PresetWindow {
 		try {
 			this.builtIn = readPresets(await (await fetch("presets.json")).json());
 		} catch (error) {
-			this.message.textContent = "Couldn't load the list of presets.";
+			showMessage(this.message, "Couldn't load the list of presets", "error");
 		}
 	}
 
@@ -54,7 +54,7 @@ export class PresetWindow {
 	}
 
 	async show() {
-		this.message.textContent = this.isChecking ? "Checking..." : "";
+		showMessage(this.message, this.isChecking ? "Checking..." : "", this.isChecking ? "busy" : "");
 		this.link.value = "";
 		this.updateLink();
 		this.picked.clear();
@@ -82,7 +82,6 @@ export class PresetWindow {
 	}
 
 	updateLink() {
-		this.message.classList.toggle("busy", this.isChecking);
 		this.linkButton.disabled = this.isChecking || this.link.value.trim() === "";
 	}
 
@@ -90,7 +89,7 @@ export class PresetWindow {
 		if (this.linkButton.disabled) return;
 		this.isChecking = true;
 		this.updateLink();
-		this.message.textContent = "Checking...";
+		showMessage(this.message, "Checking...", "busy");
 		try {
 			await this.ready;
 			const url = findIndex(this.link.value);
@@ -103,11 +102,11 @@ export class PresetWindow {
 			this.pickAll(url, true);
 			this.save();
 			this.link.value = "";
-			this.message.textContent = index.skipped > 0 ? `${index.skipped} of its recordings can't be used.` : "";
+			showMessage(this.message, index.skipped > 0 ? `${index.skipped} of its recordings can't be used` : "", "warning");
 			this.update();
 			this.list.scrollTop = this.list.scrollHeight; // It's the last one
 		} catch (error) {
-			this.message.textContent = `Couldn't add this link: ${error.message}.`;
+			showMessage(this.message, `Couldn't add this link: ${error.message}`, "error");
 		}
 		this.isChecking = false;
 		this.updateLink();
@@ -120,7 +119,7 @@ export class PresetWindow {
 		this.opened.delete(preset.url);
 		this.save();
 		this.update();
-		this.message.textContent = `Removed ${preset.name}.`;
+		showMessage(this.message, `Removed ${preset.name}`);
 		this.list.focus({ preventScroll: true }); // As the button which had it is gone
 	}
 
@@ -211,6 +210,7 @@ export class PresetWindow {
 		const detail = !index ? "Loading..." : typeof index === "string" ? "Unavailable" : `${recordings.length} recording${recordings.length === 1 ? "" : "s"}`;
 		const { row, box } = this.buildRow(url, name, detail, (isTicked) => this.pickAll(url, isTicked));
 		row.querySelector(".detail").classList.toggle("busy", !index);
+		row.querySelector(".detail").classList.toggle("error", typeof index === "string");
 		box.checked = recordings.length > 0 && picked.size === recordings.length;
 		box.indeterminate = picked.size > 0 && !box.checked;
 		box.disabled = recordings.length === 0;

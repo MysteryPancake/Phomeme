@@ -149,7 +149,7 @@ export class ClipEditing {
 		}
 		const { time, clips, separate = [] } = cut || this.splitPlace;
 		if (!clips.length && !separate.length) {
-			this.studio.setStatus(this.hovered ? "That's too close to the edge of the clip to split it" : "Put the mouse or playhead over a clip to split it there");
+			this.studio.setStatus(this.hovered ? "That's too close to the edge to split" : "Put the mouse or playhead over a clip first", "warning");
 			return;
 		}
 		this.changeAndKeep((state, selection) => {
@@ -173,13 +173,13 @@ export class ClipEditing {
 		const { range, isRangeActive } = this.view;
 		const ids = isRangeActive ? findSection(this.project.state, range) : new Set();
 		if (ids.size === 0) {
-			this.studio.setStatus("Select some time on a clip to split it at both ends");
+			this.studio.setStatus("Select some time on a clip first", "warning");
 			return;
 		}
 		const { length } = this.rangeCuts;
 		if (length === 0) {
 			this.studio.select(ids);
-			this.studio.setStatus("The clips already begin and end there");
+			this.studio.setStatus("The clips already begin and end there", "warning");
 			return;
 		}
 		// Splitting at 0:00 would leave a piece which can't be reached
@@ -234,13 +234,13 @@ export class ClipEditing {
 			if (afterJoin) afterJoin(state, clips);
 			return kept;
 		});
-		else this.studio.setStatus("Join clips that touch or overlap, or merge joined clips that continue in the same recording");
+		else this.studio.setStatus("Only clips which touch or overlap can be joined", "warning");
 	}
 
 	// What clicking with the split tool does, from find in ClipSplitting. The same clips stay selected, so it can be used several times in a row
 	useSplitTool(plan) {
 		if (plan.type === "none") {
-			this.studio.setStatus(plan.message);
+			this.studio.setStatus(plan.message, "warning");
 			return;
 		}
 		this.changeAndKeep((state, selection) => applyClipPlan(state, plan, selection));
@@ -488,7 +488,7 @@ export class ClipEditing {
 	// The new clips aren't selected, so any of them can be dragged away by itself
 	ungroup() {
 		if (!this.canUngroup) {
-			this.studio.setStatus("None of the selected clips have several files", true);
+			this.studio.setStatus("None of the selected clips have several files", "warning");
 			return;
 		}
 		let ungrouped = 0;

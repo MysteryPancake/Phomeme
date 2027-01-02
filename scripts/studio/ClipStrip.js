@@ -63,6 +63,11 @@ export class ClipStrip extends ClipDrawing {
 		};
 	}
 
+	// Alternatives have their own wheel, and only need a snippet
+	isLoading() {
+		return false;
+	}
+
 	// The same sound which is played
 	getFade(fade) {
 		return this.preview.makeFade(fade);

@@ -1,5 +1,5 @@
 /* Shared by every new page. Greys are for the interface, colour is for what matters: each track has its own,
-orange means active or changed from the default, and red is for recording. Areas are separated by tone and space, not borders */
+sky blue means active or changed from the default, yellow is for warnings, and red is for errors and recording. Areas are separated by tone and space, not borders */
 :root {
 	--back: #15181b;
 	--panel: #24292d;
@@ -8,8 +8,11 @@ orange means active or changed from the default, and red is for recording. Areas
 	--sunken: #0f1113;
 	--text: #dde2e5;
 	--dim: #98a3aa;
-	--accent: #ff9a3c;
+	--accent: #62b3ff;
+	--on-accent: #061923;
 	--record: #e5383b;
+	--error: #ff7b7b;
+	--warning: #f0c75e;
 	color-scheme: dark;
 }
 
@@ -88,12 +91,12 @@ button svg {
 
 .primary {
 	background-color: var(--accent);
-	color: #1c1206;
+	color: var(--on-accent);
 	font-weight: 600;
 }
 
 .primary:hover {
-	background-color: #ffb066;
+	background-color: color-mix(in srgb, var(--accent) 80%, white);
 }
 
 .quiet {
@@ -277,8 +280,8 @@ kbd {
 	width: 36px;
 }
 
-#checks .failed, #checks .failed b, #status.error {
-	color: #ff7b7b;
+#checks .failed, #checks .failed b {
+	color: var(--error);
 }
 
 /* Status bar */

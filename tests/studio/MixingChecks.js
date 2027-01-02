@@ -13,6 +13,7 @@ import { findFades } from "../../scripts/studio/Crossfades.js";
 import { scheduleClips } from "../../scripts/studio/Engine.js";
 import { Previews } from "../../scripts/studio/Previews.js";
 import { Snippets } from "../../scripts/studio/Snippets.js";
+import { EXAMPLES } from "../../scripts/studio/PhonemePanel.js";
 import { createWav } from "../../scripts/studio/Wav.js";
 import { getTranscriptKey, Library } from "../../scripts/studio/Library.js";
 import { Mixing } from "../../scripts/studio/Mixing.js";
@@ -55,7 +56,7 @@ function near(a, b) {
 
 export async function checkMixing(check) {
 	const symbols = new Symbols(await (await fetch(new URL("../../data/mixing/symbols.json", import.meta.url))).json());
-	checkSymbols(check, symbols);
+	await checkSymbols(check, symbols);
 	checkSearch(check, symbols);
 	checkSentences(check, symbols);
 	checkClips(check, symbols);
@@ -179,7 +180,7 @@ async function checkPreviewFades(check) {
 	check("Words with their own fade use it on both sides of alternatives", read(undefined, 0.2, undefined) === "0.2,0.2" && read(undefined, 0.2, 0.1) === "0.2,0.1" && read(undefined, undefined, undefined) === "0.05,0.05" && getRunFades([[a], [b], [d]], chosen).join() === "0.03,0.03");
 }
 
-function checkSymbols(check, symbols) {
+async function checkSymbols(check, symbols) {
 	const convert = (text) => [...symbols.convert(text.split(" ")).values()].join(" ");
 	const same = ["sh iy s eh d dh ah sil", "SH IY1 S EH1 D DH AH0 sil", "S i: s e d D @ <p:>", "ʃ iː s ɛ d ð ə sil"].map(convert);
 	check("Every alphabet becomes the same symbols", same.every((text) => text === "SH IY S EH D DH AH "), same.join(" / "));
@@ -187,6 +188,10 @@ function checkSymbols(check, symbols) {
 	check("Typed phonemes are checked", symbols.parse("jh eh1 F").join() === "JH,EH,F" && symbols.parse("JH XX") === null && symbols.parse("") === null);
 	const all = Object.keys(symbols.substitutes);
 	check("Every phoneme has substitutes, and they're all real", all.length === 39 && all.every((symbol) => symbols.getSubstitutes(symbol).length > 1 && symbols.getSubstitutes(symbol).every(([other]) => all.includes(other) && other !== symbol)));
+	const examples = Object.entries(Object.assign({}, ...Object.values(EXAMPLES)));
+	const dictionary = new Dictionary(await (await fetch(new URL("../../data/mixing/cmudict.dict", import.meta.url))).text());
+	const wrong = examples.filter(([symbol, word]) => !dictionary.get(word.replace(/[[\]]/g, "")).some((phones) => phones.includes(symbol)));
+	check("The Phonemes panel has every phoneme, in words which use them", examples.length === all.length && all.every((symbol) => examples.some(([other]) => other === symbol)) && wrong.length === 0, wrong.join(" "));
 	check("The dictionary has every different pronunciation", DICTIONARY.get("the").map((phones) => phones.join(" ")).join() === "DH AH,DH IY" && DICTIONARY.get("nothing").length === 0);
 	check("Words are compared without punctuation", ["\u201cDog\u2019s,\u201d", "'cause", "(Jeff)", "..."].map(getWordKey).join() === "dog's,cause,jeff,");
 }

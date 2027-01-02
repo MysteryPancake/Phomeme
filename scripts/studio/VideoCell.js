@@ -74,13 +74,14 @@ export class VideoCell {
 		this.element.style.cssText = text;
 	}
 
-	// Shows a message, or the video element or canvas if it's empty
-	show(message, element = this.video) {
+	// Shows a message, or the video element or canvas if it's empty. Messages are errors except for the names of tracks
+	show(message, element = this.video, isError = Boolean(message)) {
 		this.element.hidden = false;
 		const isShown = (other) => !message && element === other;
 		if (this.message.textContent === message && this.video.hidden === !isShown(this.video) && this.canvas.hidden === !isShown(this.canvas)) return;
 		this.message.textContent = message;
 		this.message.hidden = !message;
+		this.message.classList.toggle("error", isError);
 		this.video.hidden = !isShown(this.video);
 		this.canvas.hidden = !isShown(this.canvas);
 		if (this.canvas.hidden && this.shown) {
@@ -90,15 +91,15 @@ export class VideoCell {
 		this.updateLoading();
 	}
 
-	showText(text) {
+	showText(text, isError) {
 		this.clear();
 		this.setWaiting(false);
-		this.show(text, null);
+		this.show(text, null, isError);
 	}
 
 	// For a track without a picture here
 	showBlank(name) {
-		this.showText(name);
+		this.showText(name, false);
 	}
 
 	showMissing(kind) {

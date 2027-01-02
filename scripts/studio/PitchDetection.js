@@ -160,7 +160,7 @@ export class PitchDetection {
 				this.studio.setStatus("Ready");
 				this.change({ [name]: limit(parseFloat(clean)) });
 			} else {
-				this.studio.setStatus(`Type a number of ${unit === "Hz" ? "hertz, such as 80" : "percent, such as 2"}`, true);
+				this.studio.setStatus(`Type a number of ${unit === "Hz" ? "hertz, such as 80" : "percent, such as 2"}`, "warning");
 			}
 			this.update();
 		}, {

@@ -2,7 +2,7 @@
 // the text or the pack of an existing sentence is changed, or of any clip with a transcript. The result plays while it's typed if Preview is on
 
 import { AlternativeList, getSoundKey, LISTEN_DELAY } from "./AlternativeList.js";
-import { addCloseButton, getElement } from "./Page.js";
+import { addCloseButton, getElement, showMessage } from "./Page.js";
 import { loadSetting, saveSetting } from "./Storage.js";
 
 const TYPING_DELAY = 150; // Milliseconds after typing before it searches
@@ -97,9 +97,9 @@ export class SentenceWindow {
 		this.dialog.showModal();
 		this.input.focus();
 		this.input.select();
-		if (!this.mixing.data) this.showMessage("Loading the dictionary...", true);
+		if (!this.mixing.data) this.showMessage("Loading the dictionary...", "busy");
 		const isLoaded = await this.mixing.prepare();
-		this.showMessage(isLoaded ? "" : "The dictionary couldn't be loaded");
+		this.showMessage(isLoaded ? "" : "The dictionary couldn't be loaded", "error");
 		if (!isLoaded) return;
 		if (!selected || this.isChanged) this.search();
 	}
@@ -122,12 +122,12 @@ export class SentenceWindow {
 		if (!this.mixing.data || !this.dialog.open) return;
 		const text = this.input.value;
 		if (this.editing !== null || !text.trim()) {
-			this.showOptions([], this.mixing.getRecordings(this.sources).length > 0 ? "" : this.mixing.explain(this.sources));
+			this.showOptions([], this.mixing.getRecordings(this.sources).length > 0 ? "" : this.mixing.explain(this.sources), "warning");
 			this.playResult(text.trim() && this.isChanged ? this.mixing.previewText(this.editing, text, this.newSources) : null);
 			return;
 		}
-		const { options, message } = this.mixing.getTextAlternatives(text, this.sources);
-		this.showOptions(options, message);
+		const { options, message, tone } = this.mixing.getTextAlternatives(text, this.sources);
+		this.showOptions(options, message, tone);
 		this.searched = this.key;
 		this.playResult(options[0] || null);
 	}
@@ -136,18 +136,17 @@ export class SentenceWindow {
 		return JSON.stringify([this.input.value, this.select.selectedIndex]);
 	}
 
-	showOptions(options, message) {
+	showOptions(options, message, tone) {
 		this.options = options;
 		this.searched = "";
-		this.showMessage(message);
+		this.showMessage(message, tone);
 		this.list.show(options);
 		this.choose(0);
 		this.showButton();
 	}
 
-	showMessage(message, isBusy = false) {
-		this.message.textContent = message;
-		this.message.classList.toggle("busy", isBusy);
+	showMessage(message, tone) {
+		showMessage(this.message, message, tone);
 	}
 
 	choose(index) {

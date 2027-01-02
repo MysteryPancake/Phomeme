@@ -1,6 +1,6 @@
 // The window which lists missing files, so they can be located
 
-import { addCloseButton } from "./Page.js";
+import { addCloseButton, showMessage } from "./Page.js";
 
 export class MissingFiles {
 	// "getFiles" returns { id, name, clips } for each missing file. The actions are
@@ -21,13 +21,13 @@ export class MissingFiles {
 	}
 
 	// Shows what's missing now, or closes if nothing is. "isNearby" is whether it knows which folder to suggest
-	show(message, isNearby = false) {
+	show(message, isNearby = false, tone = "") {
 		const files = this.getFiles();
 		if (files.length === 0) {
 			this.dialog.close();
 			return;
 		}
-		this.message.textContent = message;
+		showMessage(this.message, message, tone);
 		this.searchButton.textContent = isNearby ? "Look in the same folder..." : "Look in a folder...";
 		const remembered = [...this.lockedFiles, ...this.locked];
 		const [first, ...others] = remembered;

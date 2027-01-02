@@ -1,7 +1,7 @@
 // Draws the ruler and tracks, with their clips from ClipDrawing.js, and converts between the screen and the project.
 // There's one canvas the size of what's visible, and only the clips in view are drawn, so long projects stay fast
 
-import { BRACKET_WIDTH, ClipDrawing, drawBracket, getSeam, LONGEST_ARM, NAME_HEIGHT, setSize, SMALLEST_LABEL, TIER_HEIGHT } from "./ClipDrawing.js";
+import { BRACKET_WIDTH, ClipDrawing, drawBracket, getSeam, LOADING_COLORS, LONGEST_ARM, NAME_HEIGHT, setSize, SMALLEST_LABEL, TIER_HEIGHT } from "./ClipDrawing.js";
 import { clipEnd, findById, fromRecordingTime, getEnd, getHeight, getSourceEnd, rowToY, toRecordingTime, TRACK_COLORS, yToRow } from "./Clips.js";
 import { findEdges, findFades, getReach } from "./Crossfades.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
@@ -15,11 +15,12 @@ import { Spinners } from "./Spinners.js";
 import { findFirstLabel } from "./Transcripts.js";
 
 const LANE_GAP = 1; // Between tracks
+const LANE_LINE = "#2b2f34"; // As bright as the grid lines with labels, but solid so they don't get brighter where they cross. --lane-line in studio.css continues them into the track list
 const SMALLEST_BOX = 70; // Pixels, for typing in a label
 const BOUNDARY_REACH = 5;
 const TRIM_COLOR = "rgba(255, 255, 255, 0.6)"; // The brackets on an edge
 const FAINT_COLOR = "rgba(255, 255, 255, 0.3)"; // Those which could be used, but aren't under the mouse
-const RIPPLE_COLOR = "rgba(255, 154, 60, 0.65)";
+const RIPPLE_COLOR = "rgba(98, 179, 255, 0.65)";
 const TRIM_GAP = 3; // Pixels around them
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
 const OUTSIDE = 2; // Pixels past the ends of a clip which still count as it
@@ -75,7 +76,7 @@ export class TimelineView extends ClipDrawing {
 	constructor(project, library) {
 		super(project, library);
 		Object.assign(this, createViewState());
-		for (const id of ["scroller", "lanes", "ruler", "lanesColumn", "spectrogramEdge"]) {
+		for (const id of ["scroller", "lanes", "ruler", "lanesColumn", "spectrogramEdge", "pianoNotes"]) {
 			this[id] = document.getElementById(id);
 		}
 		this.followsPlayhead = false; // Whether the view moves to keep the playhead in it while playing or recording. It always does when the user moves the playhead
@@ -163,7 +164,7 @@ export class TimelineView extends ClipDrawing {
 	}
 
 	get width() {
-		return Math.max(1, this.lanes.clientWidth);
+		return Math.max(1, this.lanes.clientWidth || this.pianoNotes?.clientWidth || 0);
 	}
 
 	// The clips with some space after them, or nothing could be moved past the last one
@@ -306,7 +307,7 @@ export class TimelineView extends ClipDrawing {
 	getShownTiers(clip, row) {
 		const { tracks } = this.project.state;
 		const top = rowToY(tracks, row) - this.scroller.scrollTop + this.nameHeight;
-		return this.getTierRows(this.getTiers(clip), top, getHeight(tracks[row]) - LANE_GAP - this.nameHeight - this.spectrogramHeight, !this.getFiles(clip).audio);
+		return this.getTierRows(this.getTiers(clip), top, getHeight(tracks[row]) - LANE_GAP - this.nameHeight - this.spectrogramHeight, this.isOnlyLabels(this.getFiles(clip)));
 	}
 
 	// Where to put a text box over a label, in pixels. Short labels get enough room to type in, and it never leaves the window.
@@ -489,36 +490,49 @@ export class TimelineView extends ClipDrawing {
 	}
 
 	draw() {
-		if (this.scroller.clientWidth === 0) return; // Behind another tab
+		const showTracks = this.scroller.clientWidth > 0;
+		if (!showTracks && !this.pianoNotes.clientWidth) return;
 		const state = this.project.state;
-		// This isn't an edit, as it only depends on the size of the panel
-		if (this.isSingle) state.tracks[0].height = this.scroller.clientHeight;
-		this.layOutRows();
-		this.lanes.parentElement.style.height = `${this.scroller.clientHeight}px`;
 		this.setLimits();
-		const ticks = this.getTicks();
-		this.drawRuler(ticks);
-		const { context, width, height } = setSize(this.lanes);
-		context.fillStyle = "#30363e"; // The lines between tracks
-		context.fillRect(0, 0, width, height);
-		const top = this.scroller.scrollTop;
-		// Empty rows carry on below the tracks, so there's always a grid to place things on
-		let y = rowToY(state.tracks, this.toRow(0)) - top;
-		for (let row = this.toRow(0); y < height; row++) {
-			const track = state.tracks[row];
-			const isActive = this.blankRow === null ? track && track.id === this.activeTrack : row === this.blankRow;
-			context.fillStyle = isActive && !this.isSingle ? "#151b21" : track ? "#0c0f13" : "#07090c";
-			context.fillRect(0, y, width, getHeight(track) - LANE_GAP);
-			y += getHeight(track);
-		}
-		if (this.countsBeats) this.drawBands(context, width, height);
-		this.drawGrid(context, ticks, width, height);
-		const lanes = new Map(state.tracks.map((track, i) => [track.id, { track: track, y: rowToY(state.tracks, i) - top, height: getHeight(track) - LANE_GAP }]));
 		this.runs = findRuns(state);
 		this.edges = findEdges(findFades(state));
 		this.continued = findContinued(state);
 		this.library.pitchLines.begin();
 		this.library.spectrogram.begin();
+		// Piano can be in front of Timeline in the same tab group.
+		const drawing = showTracks && this.drawTracks(state);
+		this.onDraw();
+		this.library.pitchLines.search();
+		this.library.spectrogram.search();
+		if (drawing) this.drawOverlays(drawing);
+		this.drawPlayhead();
+	}
+
+	drawTracks(state) {
+		// This isn't an edit, as it only depends on the size of the panel
+		if (this.isSingle) state.tracks[0].height = this.scroller.clientHeight;
+		this.layOutRows();
+		this.lanes.parentElement.style.height = `${this.scroller.clientHeight}px`;
+		const ticks = this.getTicks();
+		this.drawRuler(ticks);
+		const { context, width, height } = setSize(this.lanes);
+		const top = this.scroller.scrollTop;
+		// Empty rows carry on below the tracks, so there's always a grid to place things on
+		const separators = [];
+		let y = rowToY(state.tracks, this.toRow(0)) - top;
+		for (let row = this.toRow(0); y < height; row++) {
+			const track = state.tracks[row];
+			const isActive = this.blankRow === null ? track && track.id === this.activeTrack : row === this.blankRow;
+			context.fillStyle = isActive && !this.isSingle ? "#151b21" : track ? "#0c0f13" : "#07090c";
+			context.fillRect(0, y, width, getHeight(track));
+			y += getHeight(track);
+			separators.push(y - LANE_GAP);
+		}
+		if (this.countsBeats) this.drawBands(context, width, height);
+		this.drawGrid(context, ticks, width, height);
+		context.fillStyle = LANE_LINE;
+		if (!this.isSingle) for (const line of separators) context.fillRect(0, line, width, LANE_GAP);
+		const lanes = new Map(state.tracks.map((track, i) => [track.id, { track: track, y: rowToY(state.tracks, i) - top, height: getHeight(track) - LANE_GAP }]));
 		const { spectrogramHeight } = this;
 		this.spectrogramEdge.hidden = spectrogramHeight === 0;
 		this.spectrogramEdge.style.bottom = `${spectrogramHeight - 3}px`;
@@ -527,12 +541,13 @@ export class TimelineView extends ClipDrawing {
 			if (lane.y > height || lane.y + lane.height < 0) continue;
 			this.drawClip(context, clip, lane);
 		}
-		// The pitch and spectrogram of what's on screen, before onDraw looks for more
-		const isSearching = this.library.pitchLines.wanted.length + this.library.spectrogram.wanted.length > 0;
+		// The pitch and spectrogram of what's on screen, before onDraw looks for more. In sessions each clip has its own instead
+		const isSearching = this.isSingle && this.library.pitchLines.wanted.length + this.library.spectrogram.wanted.length > 0;
 		this.spinners.show([...this.getSpinners(lanes, height), ...(isSearching ? [{ key: "view", x: width - CORNER_GAP, y: this.getCorner(height) }] : [])]);
-		this.onDraw();
-		this.library.pitchLines.search();
-		this.library.spectrogram.search();
+		return { context, lanes, height, state, top };
+	}
+
+	drawOverlays({ context, lanes, height, state, top }) {
 		this.drawSentences(context, lanes);
 		this.drawFades(context);
 		if (this.gap) {
@@ -564,7 +579,6 @@ export class TimelineView extends ClipDrawing {
 			context.fillRect(Math.round(this.toX(this.snapLine)), 0, 1, height);
 		}
 		if (this.dragLabel) this.drawDragLabel(context, height);
-		this.drawPlayhead();
 	}
 
 	drawDragLabel(context, height) {
@@ -583,48 +597,66 @@ export class TimelineView extends ClipDrawing {
 		return height - CORNER_GAP - (this.isSingle && this.spectrogramHeight === 0 ? TIER_HEIGHT : 0);
 	}
 
-	// If the sound of a clip isn't ready: its recording hasn't been decoded, it's still being stretched or shifted, or the peaks for its fades aren't known
-	isWaiting(clip) {
-		const { shifter, crossfades } = this.library;
+	// If a clip has loaded, but its sound is still being stretched or shifted, or the peaks on screen or for its fades aren't known
+	isWorking(clip) {
+		const { shifter, crossfades, pitchLines } = this.library;
 		const { audio } = this.getFiles(clip);
 		const file = audio && clip.id !== null && this.library.get(audio);
-		if (!file) return false;
-		if (!file.buffer) return Boolean(file.blob) && file.status === "ready";
+		if (!file || !file.buffer) return false;
 		const run = this.runs.get(clip.id);
 		if (run && shifter.isComing(shifter.getKey(run))) return true;
 		const { before, after } = this.edges.get(clip.id) || {};
-		return [before, after].some((fade) => fade && !crossfades.isKnown(this.project.state, fade, this.runs));
+		if ([before, after].some((fade) => fade && !crossfades.isKnown(this.project.state, fade, this.runs))) return true;
+		// Single view has a spinner in the corner for these
+		return !this.isSingle && pitchLines.wanted.some((part) => part.file === file && part.start < getSourceEnd(clip) && part.end > clip.offset);
 	}
 
-	// Where the spinners of clips go. They're at the end of its name, or in the middle if there's no waveform or name. Sentences share one
+	// Where the spinners of clips go. Those which are loading each have one in the middle. The others have it at the end of their name, which sentences share.
+	// A sentence also has that one if all of its clips which are loading are too small for their own
 	getSpinners(lanes, height) {
-		const waiting = new Map(); // { left, right, lane, isEmpty, isSelected } by key
+		const places = [];
+		const named = new Map(); // { left, right, lane, color, isSpare } by key
+		const loading = new Set(); // The keys of sentences with a clip which has its own
 		const { clips } = this.project.state;
 		for (const clip of clips) {
 			const lane = lanes.get(clip.track);
 			const [left, right] = [Math.max(0, this.toX(clip.start)), Math.min(this.width, this.toX(clipEnd(clip)))];
-			if (right <= left || lane.y > height || lane.y + lane.height < 0 || !this.isWaiting(clip)) continue;
-			if (!clip.sentence) {
-				waiting.set(`clip ${clip.id}`, { left, right, lane, isEmpty: !this.getAudio(clip).buffer, isSelected: this.selection.has(clip.id) });
+			if (right <= left || lane.y > height || lane.y + lane.height < 0) continue;
+			const isLoading = this.isLoading(clip);
+			if (!isLoading && !this.isWorking(clip)) continue;
+			const key = clip.sentence ? `sentence ${clip.sentence} ${clip.track}` : `clip ${clip.id}`;
+			if (isLoading && right - left >= SPINNER_ROOM) {
+				places.push({ key: `loading ${clip.id}`, x: (left + right) / 2, y: lane.y + this.nameHeight + (lane.height - this.nameHeight - this.spectrogramHeight) / 2 });
+				loading.add(key);
 				continue;
 			}
-			const key = `sentence ${clip.sentence} ${clip.track}`;
-			if (waiting.has(key)) continue;
+			if (named.has(key)) {
+				if (!isLoading) named.get(key).isSpare = false;
+				continue;
+			}
+			const { color } = TRACK_COLORS[lane.track.color];
+			if (!clip.sentence) {
+				named.set(key, { left, right, lane, color: this.selection.has(clip.id) ? "#ffffff" : color, isSpare: isLoading });
+				continue;
+			}
 			const own = clips.filter((other) => other.sentence === clip.sentence);
 			const row = own.filter((other) => other.track === clip.track);
-			waiting.set(key, {
-				left: Math.max(0, this.toX(Math.min(...row.map(({ start }) => start)))), right: Math.min(this.width, this.toX(Math.max(...row.map(clipEnd)))), lane, isEmpty: false,
-				isSelected: own.every(({ id }) => this.selection.has(id)) && !this.isRangeActive
+			const last = row.reduce((last, other) => clipEnd(other) > clipEnd(last) ? other : last);
+			const isSelected = own.every(({ id }) => this.selection.has(id)) && !this.isRangeActive;
+			named.set(key, {
+				left: Math.max(0, this.toX(Math.min(...row.map(({ start }) => start)))), right: Math.min(this.width, this.toX(clipEnd(last))), lane,
+				color: isSelected ? "#ffffff" : this.isLoading(last) ? LOADING_COLORS.color : color, isSpare: isLoading
 			});
 		}
-		return [...waiting].filter(([, { left, right }]) => right - left >= SPINNER_ROOM).map(([key, { left, right, lane: { track, y, height }, isEmpty, isSelected }]) => {
-			if (isEmpty || this.nameHeight === 0) return { key, x: (left + right) / 2, y: y + this.nameHeight + (height - this.nameHeight - this.spectrogramHeight) / 2 };
-			const color = isSelected ? "#ffffff" : TRACK_COLORS[track.color].color;
-			return { key, x: right - SPINNER_GAP, y: y + this.nameHeight / 2, back: isSilenced(this.project.state, track) ? `color-mix(in srgb, ${color} 40%, #0c0f13)` : color };
-		});
+		for (const [key, { left, right, lane: { track, y, height }, color, isSpare }] of named) {
+			if (right - left < SPINNER_ROOM || (isSpare && loading.has(key))) continue;
+			if (this.nameHeight === 0) places.push({ key, x: (left + right) / 2, y: y + (height - this.spectrogramHeight) / 2 });
+			else places.push({ key, x: right - SPINNER_GAP, y: y + this.nameHeight / 2, back: isSilenced(this.project.state, track) ? `color-mix(in srgb, ${color} 40%, #0c0f13)` : color });
+		}
+		return places;
 	}
 
-	// A sentence has one bar along the top of its clips, with its text. It's only white if all of it is selected
+	// A sentence has one bar along the top of its clips, with its text. It's only white if all of it is selected, and grey above clips which are loading
 	drawSentences(context, lanes) {
 		const { sentences, clips, tracks } = this.project.state;
 		for (const sentence of sentences) {
@@ -648,6 +680,10 @@ export class TimelineView extends ClipDrawing {
 				context.clip();
 				context.fillStyle = isSelected ? "#ffffff" : TRACK_COLORS[track.color].color;
 				context.fillRect(left, y, right - left, NAME_HEIGHT);
+				context.fillStyle = LOADING_COLORS.color;
+				for (const clip of isSelected ? [] : row) {
+					if (this.isLoading(clip)) context.fillRect(this.toX(clip.start), y, clip.duration / this.zoom, NAME_HEIGHT);
+				}
 				context.fillStyle = "#07090c";
 				if (right - left > 14) context.fillText(this.fitText(context, title, right - left - 9), left + 5, y + NAME_HEIGHT / 2);
 				if (right - left > 3) context.fillRect(start, y, 1, NAME_HEIGHT);
@@ -887,10 +923,12 @@ export class TimelineView extends ClipDrawing {
 		if (this.overviewChanged) this.updateOverview();
 		this.overviewChanged = false;
 		this.overview.draw(this.scroll, this.width * this.zoom, this.reach, this.playhead);
-		const x = Math.round(this.toX(this.playhead));
+		const position = this.toX(this.playhead);
+		const width = this.width;
 		for (const id of ["playheadLine", "playheadTop", "pianoPlayhead"]) {
 			const element = document.getElementById(id);
-			element.hidden = x < 0 || x > this.width;
+			const x = Math.round(id === "pianoPlayhead" ? position * this.pianoNotes.clientWidth / width : position);
+			element.hidden = position < 0 || position > width;
 			element.style.transform = `translateX(${x}px)`;
 		}
 	}

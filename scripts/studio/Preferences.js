@@ -1,9 +1,10 @@
 // The Preferences window
 
+import { uiBounds, uiX, uiY } from "./UiScale.js";
 import { COMMANDS, getCommand } from "./Commands.js";
 import { MOUSE } from "./MouseBindings.js";
 import { showMenu, toggleMenu } from "./Menu.js";
-import { addCloseButton } from "./Page.js";
+import { addCloseButton, showMessage } from "./Page.js";
 import { listenForKeys } from "./Shortcuts.js";
 
 export class Preferences {
@@ -32,7 +33,7 @@ export class Preferences {
 	open() {
 		if (this.isOpen) return;
 		this.stopWaiting();
-		this.message.textContent = "";
+		showMessage(this.message, "");
 		this.show();
 		this.showRecording();
 		this.showPlayback();
@@ -42,7 +43,7 @@ export class Preferences {
 
 	selectTab(tab) {
 		this.stopWaiting();
-		this.message.textContent = "";
+		showMessage(this.message, "");
 		for (const button of this.tabs) {
 			const selected = button === tab;
 			button.setAttribute("aria-selected", selected);
@@ -74,19 +75,19 @@ export class Preferences {
 		this.resetButton.addEventListener("click", () => {
 			this.stopWaiting();
 			this.shortcuts.resetAll(this.bindings);
-			this.message.textContent = "";
+			showMessage(this.message, "");
 			this.show();
 		});
 		this.playbackQuality.addEventListener("click", () => toggleMenu(this.playbackQuality, this.playbackSettings.getMenuItems()));
 		this.softensCuts.addEventListener("change", () => this.playbackSettings.setSoftensCuts(this.softensCuts.checked));
 		this.inputDevice.addEventListener("click", async () => {
-			this.message.textContent = "";
+			showMessage(this.message, "");
 			try {
 				const items = await this.recordingSettings.getDeviceItems(true);
-				const box = this.inputDevice.getBoundingClientRect();
+				const box = uiBounds(this.inputDevice);
 				if (this.isOpen && !this.list) showMenu(box.left, box.bottom, items);
 			} catch (error) {
-				if (this.isOpen && !this.list) this.message.textContent = `Couldn't find input devices: ${error.message}`;
+				if (this.isOpen && !this.list) showMessage(this.message, `Couldn't find input devices: ${error.message}`, "error");
 			}
 		});
 		this.playsOthers.addEventListener("change", () => this.recordingSettings.set("playsOthers", this.playsOthers.checked));
@@ -134,22 +135,22 @@ export class Preferences {
 
 	startWaiting(id, index) {
 		this.waiting = { id: id, index: index };
-		this.message.textContent = MOUSE.some((item) => item.id === id) ? "Press the keys only. The mouse action stays the same." : "";
+		showMessage(this.message, MOUSE.some((item) => item.id === id) ? "Press the keys only. The mouse action stays the same" : "");
 		this.show();
 	}
 
 	setKeys(keys) {
 		const { id, index } = this.waiting;
 		this.stopWaiting();
-		this.message.textContent = "";
+		showMessage(this.message, "");
 		// Escape always cancels, and Tab always moves between controls
-		if (keys === "Tab") this.message.textContent = "Tab can't be chosen, as it moves between controls";
+		if (keys === "Tab") showMessage(this.message, "Tab can't be used in shortcuts", "warning");
 		if (keys !== "Escape" && keys !== "Tab") {
 			const other = this.shortcuts.find(keys, id);
 			const list = [...this.shortcuts.get(id)];
 			list[index] = keys;
 			this.shortcuts.set(id, list);
-			if (other && other !== id) this.message.textContent = `${keys || "No keys"} was moved here from "${(getCommand(other) || MOUSE.find((item) => item.id === other)).label}"`;
+			if (other && other !== id) showMessage(this.message, `${keys || "No keys"} was moved here from "${(getCommand(other) || MOUSE.find((item) => item.id === other)).label}"`, "warning");
 		}
 		this.show();
 		this.list.querySelector(`[data-id="${id}"] button`).focus();
@@ -157,7 +158,7 @@ export class Preferences {
 
 	change(edit) {
 		this.stopWaiting();
-		this.message.textContent = "";
+		showMessage(this.message, "");
 		edit();
 		this.show();
 	}
@@ -222,7 +223,7 @@ export class Preferences {
 			if (this.waiting) return;
 			const button = e.target.closest(".key");
 			const index = button ? [...keys.children].indexOf(button) : -1;
-			showMenu(e.clientX, e.clientY, [
+			showMenu(uiX(e), uiY(e), [
 				...(button ? [
 					{ label: "Change", action: () => this.startWaiting(id, index) },
 					{ label: "Remove", action: () => this.change(() => this.shortcuts.set(id, current.filter((text, i) => i !== index))) }

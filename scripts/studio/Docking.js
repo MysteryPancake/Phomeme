@@ -6,6 +6,7 @@
 //
 // One panel is the main one, which can't be closed. Whatever contains it takes the leftover space when the window is resized
 
+import { uiBounds, uiX, uiY } from "./UiScale.js";
 import { showMenu } from "./Menu.js";
 import { loadSetting, saveSetting } from "./Storage.js";
 
@@ -26,6 +27,10 @@ export class Docking {
 	constructor(container, parked, panels, main, defaultLayout, storageKey) {
 		Object.assign(this, { container, parked, panels, main, defaultLayout, storageKey });
 		this.elements = new Map(); // From nodes to what's on screen
+		this.unavailable = new Set(); // Temporarily hidden, without changing the saved layout
+		this.renderListeners = new Set();
+		this.defaultHiddenHeaders = Object.keys(panels).filter((id) => panels[id].hideHeader);
+		this.hiddenHeaders = new Set(this.defaultHiddenHeaders);
 		this.indicator = document.createElement("div");
 		this.indicator.className = "dropIndicator";
 		this.layout = this.load() || copy(defaultLayout);
@@ -35,12 +40,21 @@ export class Docking {
 	/* Saving */
 
 	load() {
-		const layout = loadSetting(this.storageKey);
-		return this.isValid(layout) ? layout : null;
+		const { hiddenHeaders, shownHeaders, ...layout } = loadSetting(this.storageKey) || {};
+		if (!this.isValid(layout)) return null;
+		// Older layouts only recorded hidden headers. Apply new defaults until explicitly shown.
+		if (Array.isArray(hiddenHeaders)) {
+			for (const id of hiddenHeaders) if (Object.hasOwn(this.panels, id)) this.hiddenHeaders.add(id);
+		}
+		if (Array.isArray(shownHeaders)) {
+			for (const id of shownHeaders) this.hiddenHeaders.delete(id);
+		}
+		return layout;
 	}
 
 	save() {
-		saveSetting(this.storageKey, this.layout);
+		const shownHeaders = this.defaultHiddenHeaders.filter((id) => !this.hiddenHeaders.has(id));
+		saveSetting(this.storageKey, { ...this.layout, hiddenHeaders: [...this.hiddenHeaders], shownHeaders });
 	}
 
 	// What the browser stored could be damaged, or have panels which don't exist
@@ -58,9 +72,23 @@ export class Docking {
 
 	onReset() {} // Can be replaced, to reset anything else which counts as the layout
 
-	onRender() {} // Can be replaced, for panels which only do some things while they're visible
+	onRender(listener) {
+		this.renderListeners.add(listener);
+	}
+
+	setAvailable(id, available) {
+		if (this.unavailable.has(id) === !available) return;
+		if (available) this.unavailable.delete(id);
+		else this.unavailable.add(id);
+		if (this.isOpen(id)) this.render();
+	}
+
+	activePanel(group) {
+		return this.unavailable.has(group.active) ? group.panels.find((id) => !this.unavailable.has(id)) : group.active;
+	}
 
 	reset() {
+		this.hiddenHeaders = new Set(this.defaultHiddenHeaders);
 		this.layout = copy(this.defaultLayout);
 		this.finishChange();
 		this.onReset();
@@ -94,7 +122,7 @@ export class Docking {
 	// In front of any other tabs
 	isVisible(id) {
 		const group = this.findGroup(id);
-		return Boolean(group) && group.active === id;
+		return Boolean(group) && this.activePanel(group) === id;
 	}
 
 	/* Changing the tree */
@@ -102,9 +130,13 @@ export class Docking {
 	// Records the sizes on screen, so they're all in pixels before something is added or removed
 	measure(node = this.layout) {
 		if (node.type === "tabs") return;
+		// A lone visible child temporarily fills the split. Keep its original share.
+		const visible = node.children.filter((child) => !this.elements.get(child)?.hidden);
 		for (const child of node.children) {
 			const element = this.elements.get(child);
-			if (element) child.size = node.direction === "row" ? element.offsetWidth : element.offsetHeight;
+			if (element && !element.hidden && visible.length > 1) {
+				child.size = node.direction === "row" ? element.offsetWidth : element.offsetHeight;
+			}
 			this.measure(child);
 		}
 	}
@@ -206,7 +238,7 @@ export class Docking {
 		if (!parent || parent === this.defaultLayout) return null; // It has a side of the window to itself
 		const isRow = parent.direction === "row";
 		for (const { other, isAfter } of getNearby(parent.children, usual)) {
-			const group = this.getGroups(other).flatMap(({ panels }) => panels).map((panel) => this.findGroup(panel)).find((group) => group && !this.hasMain(group));
+			const group = this.getGroups(other).flatMap(({ panels }) => panels).map((panel) => this.findGroup(panel)).find((group) => group && (!this.hasMain(group) || this.hasMain(other)));
 			if (!group) continue;
 			const element = this.elements.get(group);
 			// The same share as usual, as the window could be any size
@@ -216,16 +248,32 @@ export class Docking {
 		return null;
 	}
 
+	setHeaderHidden(id, hidden) {
+		if (hidden) this.hiddenHeaders.add(id);
+		else this.hiddenHeaders.delete(id);
+		this.render();
+		this.save();
+	}
+
 	// For the Window menu. Ticks are for whether a panel is open at all, not which tab is in front
 	getMenuItems() {
 		const ids = Object.keys(this.panels).filter((id) => id !== this.main);
+		const headers = Object.keys(this.panels).filter((id) => this.panels[id].hideHeader ||
+			(this.hiddenHeaders.has(id) && this.isVisible(id) && this.findGroup(id).panels.length === 1));
 		return [
 			...ids.map((id) => ({
+				id,
 				label: this.panels[id].title,
 				checked: this.isOpen(id),
+				disabled: this.unavailable.has(id),
 				action: () => this.isOpen(id) ? this.close(id) : this.open(id)
 			})),
 			null,
+			...headers.map((id) => ({
+				label: `${this.hiddenHeaders.has(id) ? "Show" : "Hide"} ${this.panels[id].title.toLowerCase()} header`,
+				disabled: this.findGroup(id)?.panels.length > 1,
+				action: () => this.setHeaderHidden(id, !this.hiddenHeaders.has(id))
+			})),
 			{ label: "Reset layout", action: () => this.reset() }
 		];
 	}
@@ -242,7 +290,7 @@ export class Docking {
 		for (const [element, top] of scrolled) {
 			element.scrollTop = top;
 		}
-		this.onRender();
+		for (const listener of this.renderListeners) listener();
 	}
 
 	build(node) {
@@ -254,10 +302,15 @@ export class Docking {
 	buildSplit(node) {
 		const element = document.createElement("div");
 		element.className = `split ${node.direction}`;
-		node.children.forEach((child, i) => {
-			if (i > 0) element.append(this.buildDivider(node, i));
-			element.append(this.build(child));
-		});
+		let previous;
+		for (const child of node.children) {
+			const panel = this.build(child);
+			if (panel.hidden) continue;
+			if (previous) element.append(this.buildDivider(node, previous, child));
+			element.append(panel);
+			previous = child;
+		}
+		element.hidden = !previous;
 		this.applySizes(node);
 		return element;
 	}
@@ -267,26 +320,26 @@ export class Docking {
 		for (const child of node.children) {
 			// Without the main panel, everything shares the space in proportion
 			this.elements.get(child).style.minWidth = child === main && node.direction === "row" ? `${NARROWEST_MAIN}px` : "";
-			this.elements.get(child).style.flex = child === main ? "1 1 0" : main ? `0 1 ${child.size}px` : `${child.size} 1 0`;
+			// Stacked panels share the height so the timeline stays usable in short windows.
+			this.elements.get(child).style.flex = !main || node.direction === "column" ? `${child.size || NEW_SIZE.column} 1 0` : child === main ? "1 1 0" : `0 1 ${child.size}px`;
 		}
 	}
 
-	buildDivider(node, index) {
+	buildDivider(node, before, after) {
 		const divider = document.createElement("div");
 		divider.className = "divider";
 		const isRow = node.direction === "row";
-		const [before, after] = [node.children[index - 1], node.children[index]];
 		const getSmallest = (child) => isRow && this.hasMain(child) ? NARROWEST_MAIN : SMALLEST;
 		let drag = null;
 		divider.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
 			divider.setPointerCapture(e.pointerId);
 			this.measure();
-			drag = { from: isRow ? e.clientX : e.clientY, before: before.size, after: after.size };
+			drag = { from: isRow ? uiX(e) : uiY(e), before: before.size, after: after.size };
 		});
 		divider.addEventListener("pointermove", (e) => {
 			if (!drag) return;
-			const wanted = (isRow ? e.clientX : e.clientY) - drag.from;
+			const wanted = (isRow ? uiX(e) : uiY(e)) - drag.from;
 			const moved = Math.max(Math.min(0, getSmallest(before) - drag.before), Math.min(Math.max(0, drag.after - getSmallest(after)), wanted));
 			before.size = drag.before + moved;
 			after.size = drag.after - moved;
@@ -304,13 +357,31 @@ export class Docking {
 	buildGroup(node) {
 		const element = document.createElement("section");
 		element.className = "dock";
+		const active = this.activePanel(node);
+		if (!active) {
+			element.hidden = true;
+			return element;
+		}
 		const tabs = document.createElement("div");
 		tabs.className = "tabs";
 		tabs.setAttribute("role", "tablist");
-		tabs.append(...node.panels.map((id) => this.buildTab(node, id)));
+		// A shared strip must stay available for switching tabs.
+		tabs.hidden = node.panels.length === 1 && this.hiddenHeaders.has(active);
+		tabs.addEventListener("contextmenu", (e) => {
+			const id = e.target.dataset.panel || active;
+			e.preventDefault();
+			e.stopPropagation();
+			showMenu(uiX(e), uiY(e), [
+				{ label: `Close ${this.panels[id].title}`, disabled: id === this.main, action: () => this.close(id) },
+				{ label: "Hide header", disabled: node.panels.length > 1, action: () => this.setHeaderHidden(id, true) },
+				null,
+				{ label: "Reset layout", action: () => this.reset() }
+			]);
+		});
+		tabs.append(...node.panels.filter((id) => !this.unavailable.has(id)).map((id) => this.buildTab(node, id)));
 		const body = document.createElement("div");
 		body.className = "dockBody";
-		body.append(this.panels[node.active].element);
+		body.append(this.panels[active].element);
 		element.append(tabs, body);
 		return element;
 	}
@@ -318,20 +389,12 @@ export class Docking {
 	buildTab(node, id) {
 		const tab = document.createElement("button");
 		tab.className = "tab";
+		tab.dataset.panel = id;
 		tab.textContent = this.panels[id].title;
 		tab.setAttribute("role", "tab");
-		tab.setAttribute("aria-selected", node.active === id);
+		tab.setAttribute("aria-selected", this.activePanel(node) === id);
 		tab.addEventListener("click", () => {
-			if (node.active !== id) this.open(id);
-		});
-		tab.addEventListener("contextmenu", (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			showMenu(e.clientX, e.clientY, [
-				{ label: `Close ${this.panels[id].title}`, disabled: id === this.main, action: () => this.close(id) },
-				null,
-				{ label: "Reset layout", action: () => this.reset() }
-			]);
+			if (this.activePanel(node) !== id) this.open(id);
 		});
 		this.addTabDragging(tab, id);
 		return tab;
@@ -357,20 +420,20 @@ export class Docking {
 		};
 		tab.addEventListener("pointerdown", function(e) {
 			if (e.button !== 0) return;
-			start = { x: e.clientX, y: e.clientY };
+			start = { x: uiX(e), y: uiY(e) };
 			tab.setPointerCapture(e.pointerId); // Now, as a fast mouse could leave before it counts as dragging
 		});
 		tab.addEventListener("pointermove", (e) => {
 			if (!start) return;
 			if (!isDragging) {
-				if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < DRAG_START) return;
+				if (Math.hypot(uiX(e) - start.x, uiY(e) - start.y) < DRAG_START) return;
 				isDragging = true;
 				place = null;
 				tab.classList.add("dragging");
 				document.body.append(this.indicator);
 				window.addEventListener("keydown", cancel, true);
 			}
-			place = this.findPlace(e.clientX, e.clientY, id);
+			place = this.findPlace(uiX(e), uiY(e), id);
 			this.indicator.hidden = !place;
 			if (place) {
 				const { left, top, width, height } = place.box;
@@ -387,7 +450,7 @@ export class Docking {
 
 	// Where a panel would go if it was dropped here, or null if nothing would change
 	findPlace(x, y, id) {
-		const whole = this.container.getBoundingClientRect();
+		const whole = uiBounds(this.container);
 		if (x < whole.left || x > whole.right || y < whole.top || y > whole.bottom) return null;
 		const getSide = function(box, size) {
 			const distances = { left: x - box.left, right: box.right - x, top: y - box.top, bottom: box.bottom - y };
@@ -411,23 +474,26 @@ export class Docking {
 		}
 
 		const group = this.getGroups().find((node) => {
-			const box = this.elements.get(node).getBoundingClientRect();
+			if (!this.activePanel(node)) return false;
+			const box = uiBounds(this.elements.get(node));
 			return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 		});
 		if (!group) return null;
 		const element = this.elements.get(group);
 		const isAlone = group.panels.length === 1 && group.panels[0] === id;
-		const strip = element.firstChild.getBoundingClientRect();
-		if (y <= strip.bottom) {
-			const tabs = [...element.firstChild.children].map((tab) => tab.getBoundingClientRect());
-			const index = tabs.filter((tab) => x > tab.left + tab.width / 2).length;
+		const strip = uiBounds(element.firstChild);
+		if (!element.firstChild.hidden && y <= strip.bottom) {
+			const tabs = [...element.firstChild.children].map((tab) => uiBounds(tab));
+			const position = tabs.filter((tab) => x > tab.left + tab.width / 2).length;
+			const visible = group.panels.filter((panel) => !this.unavailable.has(panel));
+			const index = position === tabs.length ? group.panels.length : group.panels.indexOf(visible[position]);
 			const from = group.panels.indexOf(id);
 			if (from >= 0 && (index === from || index === from + 1)) return null;
-			const left = index < tabs.length ? tabs[index].left : tabs[tabs.length - 1].right;
+			const left = position < tabs.length ? tabs[position].left : tabs[tabs.length - 1].right;
 			return { group: group, index: index, box: { left: left - 1, top: strip.top, width: 3, height: strip.height } };
 		}
 		if (isAlone) return null;
-		const box = element.lastChild.getBoundingClientRect();
+		const box = uiBounds(element.lastChild);
 		const side = getSide(box, { left: box.width * EDGE, right: box.width * EDGE, top: box.height * EDGE, bottom: box.height * EDGE });
 		if (!side) return group.panels.includes(id) ? null : { group: group, index: group.panels.length, box: box };
 		const direction = side === "left" || side === "right" ? "row" : "column";

@@ -40,7 +40,7 @@ export class ClipPanel {
 			addNumberEditing(getElement(id), (text) => {
 				const time = parseTime(text);
 				if (time === null) {
-					this.studio.setStatus("Type a time such as 4.5 or 1:20.5", true);
+					this.studio.setStatus("Type a time such as 4.5 or 1:20.5", "warning");
 				} else {
 					this.studio.setStatus("Ready");
 					this.project.change((state) => {

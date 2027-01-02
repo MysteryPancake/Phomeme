@@ -1,5 +1,7 @@
 // Shows how loud the sound is, and the loudest it has been. Anything past 0 dB gets cut off, which distorts it
 
+import { pixelRatio } from "./UiScale.js";
+
 const LOWEST = -60; // Decibels at the left end
 const HIGHEST = 3;
 const FALL = 30; // Decibels the bars fall each second, so short sounds can be seen
@@ -54,7 +56,7 @@ export class Meter {
 	}
 
 	draw() {
-		const ratio = window.devicePixelRatio || 1;
+		const ratio = pixelRatio();
 		const { clientWidth: width, clientHeight: height } = this.canvas;
 		this.canvas.width = Math.round(width * ratio);
 		this.canvas.height = Math.round(height * ratio);

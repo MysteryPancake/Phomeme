@@ -132,7 +132,7 @@ export class Playback {
 		addNumberEditing(getElement("time"), (text) => {
 			const time = parseTime(text);
 			if (time === null) {
-				this.studio.setStatus("Type a time such as 4.5 or 1:20.5", true);
+				this.studio.setStatus("Type a time such as 4.5 or 1:20.5", "warning");
 				this.showPlayhead(this.view.playhead);
 				return;
 			}
@@ -165,7 +165,7 @@ export class Playback {
 		if (this.studio.recording.isOn) return;
 		this.engine.stop();
 		this.view.isCentring = false;
-		this.studio.videoPanel.update();
+		this.studio.updatePictures();
 	}
 
 	endSeek() {
@@ -191,7 +191,7 @@ export class Playback {
 
 	showPlayhead(time) {
 		this.view.playhead = time;
-		this.studio.videoPanel.update();
+		this.studio.updatePictures();
 		this.view.drawPlayhead();
 		if (document.activeElement !== getElement("time")) getElement("time").value = formatTime(time);
 		const isPlaying = Boolean(this.engine.playing);

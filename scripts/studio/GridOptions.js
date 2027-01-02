@@ -86,7 +86,7 @@ export class GridOptions {
 	changeTempo(bpm) {
 		// The tapper stays open, so a recording could have started or been opened since
 		if (getElement("tempo").disabled) {
-			this.studio.setStatus("The tempo can't be changed here or while recording", true);
+			this.studio.setStatus("The tempo can't be changed here or while recording", "warning");
 			return;
 		}
 		this.studio.setStatus("Ready");
@@ -138,7 +138,7 @@ export class GridOptions {
 					this.showBeats();
 					this.project.change((state) => apply(state, values));
 				} else {
-					this.studio.setStatus(message, true);
+					this.studio.setStatus(message, "warning");
 				}
 				this.studio.update();
 			}, {

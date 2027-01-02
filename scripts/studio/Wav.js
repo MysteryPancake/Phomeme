@@ -31,7 +31,7 @@ export function encodeSamples(channels, isFloat) {
 export function wavHeader(count, length, sampleRate, isFloat) {
 	const size = isFloat ? 4 : 2;
 	const bytes = length * count * size;
-	if (bytes + 50 > 0xffffffff) throw new Error("WAV files must be smaller than 4 GB. Export a shorter range or reduce the sample rate or bit depth.");
+	if (bytes + 50 > 0xffffffff) throw new Error("WAV files can't be over 4 GB. Choose a shorter range");
 	const header = new DataView(new ArrayBuffer(58));
 	writeText(header, 0, "RIFF");
 	header.setUint32(4, 50 + bytes, true); // Everything after this number

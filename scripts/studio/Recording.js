@@ -16,7 +16,7 @@ export class Recording {
 		this.recorder = new Recorder(studio.context);
 		this.recorder.onEnd = () => {
 			this.studio.playback.pause();
-			this.studio.setStatus("The input device was disconnected", true);
+			this.studio.setStatus("The input device was disconnected", "error");
 		};
 	}
 
@@ -45,7 +45,7 @@ export class Recording {
 		try {
 			await this.recorder.open(this.studio.recordingSettings.device.id);
 		} catch (error) {
-			this.studio.setStatus(`Couldn't record: ${error.message}`, true);
+			this.studio.setStatus(`Couldn't record: ${error.message}`, "error");
 			return;
 		} finally {
 			this.isOpening = false;
@@ -160,7 +160,7 @@ export class Recording {
 				{ label: "Play other tracks while recording", checked: playsOthers, action: () => this.studio.recordingSettings.set("playsOthers", !playsOthers) }
 			]);
 		} catch (error) {
-			this.studio.setStatus(`Couldn't find input devices: ${error.message}`, true);
+			this.studio.setStatus(`Couldn't find input devices: ${error.message}`, "error");
 		}
 	}
 }

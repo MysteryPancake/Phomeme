@@ -1,3 +1,4 @@
+import { uiBounds, uiX, uiY } from "./UiScale.js";
 import { mouseMatches } from "./MouseBindings.js";
 // The list of everything which is loaded: sessions, the audio and transcripts they can all use, and folders of them.
 // Files which are grouped are one row, which opens to show them.
@@ -129,13 +130,13 @@ export class FileList {
 			if (e.button !== 0) return;
 			e.preventDefault();
 			edge.setPointerCapture(e.pointerId);
-			this.resize = { index, x: e.clientX, widths: this.measureWidths(), moved: false };
+			this.resize = { index, x: uiX(e), widths: this.measureWidths(), moved: false };
 		});
 		edge.addEventListener("pointermove", (e) => {
 			if (!this.resize) return;
-			if (!this.resize.moved && Math.abs(e.clientX - this.resize.x) < DRAG_START) return;
+			if (!this.resize.moved && Math.abs(uiX(e) - this.resize.x) < DRAG_START) return;
 			this.resize.moved = true;
-			this.resizeTo(e.clientX - this.resize.x);
+			this.resizeTo(uiX(e) - this.resize.x);
 		});
 		edge.addEventListener("pointerup", () => this.finishResize());
 		edge.addEventListener("pointercancel", () => this.cancelResize());
@@ -181,13 +182,13 @@ export class FileList {
 		const range = document.createRange();
 		const measure = (element) => {
 			range.selectNodeContents(element);
-			return range.getBoundingClientRect(); // Includes any text which is cut off
+			return uiBounds(range); // Includes any text which is cut off
 		};
 		const button = this.header.children[index];
 		let width = measure(button).width + (button.className ? 15 : 0); // The arrow for sorting
 		for (const { children: cells } of this.items) {
 			const text = measure(index === 0 ? cells[0].querySelector(".name") : cells[index]);
-			if (text.width > 0) width = Math.max(width, text.right - cells[index].getBoundingClientRect().left);
+			if (text.width > 0) width = Math.max(width, text.right - uiBounds(cells[index]).left);
 		}
 		width = Math.max(index === 0 ? NARROWEST_NAME : NARROWEST, Math.ceil(width) + 1);
 		const widths = this.measureWidths();
@@ -316,7 +317,7 @@ export class FileList {
 			const toggle = mouseMatches("toggleFile", e);
 			const isAdding = extend || toggle;
 			this.isArrow = Boolean(e.target.closest(".arrow"));
-			this.press = { id: id, extend, toggle, wasSelected: wasSelected, canBox: !canDrag, moved: false, x: e.clientX, y: e.clientY, startY: this.toListY(e.clientY), startX: this.toListX(e.clientX), kept: isAdding ? [...this.selection] : [] };
+			this.press = { id: id, extend, toggle, wasSelected: wasSelected, canBox: !canDrag, moved: false, x: uiX(e), y: uiY(e), startY: this.toListY(uiY(e)), startX: this.toListX(uiX(e)), kept: isAdding ? [...this.selection] : [] };
 			if (id === null) {
 				if (!isAdding) this.select([]);
 			} else if (!wasSelected || extend) {
@@ -327,8 +328,8 @@ export class FileList {
 		list.addEventListener("pointermove", (e) => {
 			const press = this.press;
 			if (!press || !press.canBox) return;
-			press.x = e.clientX;
-			press.y = e.clientY;
+			press.x = uiX(e);
+			press.y = uiY(e);
 			if (!press.moved) {
 				if (Math.hypot(this.toListX(press.x) - press.startX, this.toListY(press.y) - press.startY) < DRAG_START) return;
 				press.moved = true;
@@ -394,7 +395,7 @@ export class FileList {
 	// Where the dragged rows would go, or null if they can't go there. The middle of a folder puts them in it, and so does anywhere between the
 	// rows inside. Rows which are sorted by a column can only change folder
 	findDrop(e) {
-		const y = this.toListY(e.clientY);
+		const y = this.toListY(uiY(e));
 		const items = this.items;
 		const row = items.findIndex((item) => item.offsetTop <= y && y < item.offsetTop + item.offsetHeight);
 		const entry = this.entries[row];
@@ -426,11 +427,11 @@ export class FileList {
 	}
 
 	toListX(x) {
-		return x - this.list.getBoundingClientRect().left + this.list.scrollLeft;
+		return x - uiBounds(this.list).left + this.list.scrollLeft;
 	}
 
 	toListY(y) {
-		return y - this.list.getBoundingClientRect().top + this.list.scrollTop;
+		return y - uiBounds(this.list).top + this.list.scrollTop;
 	}
 
 	selectBox() {
@@ -449,7 +450,7 @@ export class FileList {
 	scrollNearEdges() {
 		requestAnimationFrame(() => {
 			if (!this.press || !this.press.moved) return;
-			const bounds = this.list.getBoundingClientRect();
+			const bounds = uiBounds(this.list);
 			const past = Math.max(0, this.press.y - bounds.bottom) + Math.min(0, this.press.y - bounds.top);
 			if (past !== 0) {
 				this.list.scrollTop += past * 0.2;

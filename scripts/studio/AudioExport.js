@@ -11,7 +11,7 @@ export function planAudio(state, library, { start, end, rate, outputRate, isFloa
 	const first = Math.round(start * rate);
 	const frames = Math.round(end * rate) - first;
 	const length = Math.round(frames * outputRate / rate);
-	if (length < 1) throw new Error("Choose a longer time range.");
+	if (length < 1) throw new Error("The time range is too short");
 	const count = mode === "stereo" ? 2 : 1;
 	const header = format === "wav" ? wavHeader(count, length, outputRate, isFloat) : null;
 	// MPEG-1 Layer III uses 1152 samples per frame, plus encoder delay and padding.
@@ -27,12 +27,12 @@ export function planAudio(state, library, { start, end, rate, outputRate, isFloa
 		if (!audio) return false;
 		const file = library.get(audio);
 		if (!file || (!file.buffer && (!file.blob || file.status !== "ready"))) {
-			throw new Error(`Audio unavailable: ${file?.name || audio}. Load it or mute its track before exporting.`);
+			throw new Error(`${file?.name || "Some audio"} isn't loaded. Locate it or mute its track`);
 		}
 		files.add(file);
 		return true;
 	});
-	if (!clips.length) throw new Error("No audible clips in this range.");
+	if (!clips.length) throw new Error("There's nothing to hear in this range");
 	return { state: { ...state, clips }, files, format, bitrate, header, size, first, frames, length, rate, outputRate, isFloat, quality, mode };
 }
 
@@ -72,7 +72,7 @@ async function* encodeMp3({ outputRate, bitrate }, blocks, signal) {
 		let abort;
 		return new Promise((resolve, reject) => {
 			worker.onmessage = (event) => resolve(event.data);
-			worker.onerror = (event) => reject(new Error(event.message || "Couldn't load the MP3 encoder."));
+			worker.onerror = (event) => reject(new Error(event.message || "the MP3 encoder couldn't be loaded"));
 			abort = () => reject(signal.reason);
 			signal.addEventListener("abort", abort);
 			worker.postMessage({ channels, outputRate, bitrate }, channels.map((channel) => channel.buffer));

@@ -155,7 +155,7 @@ export class Timing {
 			const { tiers } = this.project.state;
 			const row = kind ? Math.max(1, tiers.length - 1) : 0;
 			const result = addLabel(tiers, row, start, end, text);
-			if (result === tiers) return this.studio.setStatus("Select a phoneme within one word", true);
+			if (result === tiers) return this.studio.setStatus("Select a phoneme within one word", "warning");
 			this.apply(result, row, result[row].labels.findIndex((item) => item.start === start));
 		});
 	}
@@ -187,25 +187,28 @@ export class Timing {
 		if (end === undefined) return;
 		const text = labels.slice(index, Math.max(index + 1, last) + 1).map((label) => label.label).join(tier ? "" : " ");
 		const result = addLabel(tiers, tier, labels[index].start, end, text);
-		if (result === tiers) return this.studio.setStatus("Select phonemes within one word to merge them", true);
+		if (result === tiers) return this.studio.setStatus("Select phonemes within one word to merge them", "warning");
 		this.apply(result, tier, index);
 	}
 
 	getEditItems(x, y) {
 		const hit = this.view.findLabel(x, y, true);
-		if (!hit) return [];
+		if (!hit) return { edits: [], deletions: [] };
 		const selected = this.selected;
 		const { tier, index } = hit;
 		const found = selected && tier === selected.tier && index >= selected.index && index <= selected.last ? selected : hit;
 		const multiple = found.last > found.index;
 		const noun = (tier ? "phoneme" : "word") + (multiple ? "s" : "");
 		const time = this.view.toTime(x);
-		return [
+		const edits = [
 			{ label: "Split " + (tier ? "phoneme" : "word"), disabled: Math.min(time - hit.start, hit.end - time) < SHORTEST_LABEL, action: () => this.split(hit, time) },
-			{ label: multiple ? "Merge " + noun : "Merge with next", action: () => this.join(found), disabled: !multiple && !this.project.state.tiers[tier].labels[index + 1] },
+			{ label: multiple ? "Merge " + noun : "Merge with next", action: () => this.join(found), disabled: !multiple && !this.project.state.tiers[tier].labels[index + 1] }
+		];
+		const deletions = [
 			{ label: "Delete " + noun, action: () => this.remove(found) },
 			...(!tier ? [{ label: "Delete " + noun + " only (keep phonemes)", action: () => this.remove(found, true) }] : [])
 		];
+		return { edits, deletions };
 	}
 
 	/* Changing what labels say, which only single view can do */

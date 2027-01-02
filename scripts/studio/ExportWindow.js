@@ -1,6 +1,6 @@
 // The window for exporting a preset. PresetExport.js does the writing
 
-import { addCloseButton, count } from "./Page.js";
+import { addCloseButton, count, showMessage, summarise } from "./Page.js";
 import { countExisting, describeRecording, isOnline, planFiles, writePreset } from "./PresetExport.js";
 
 export class ExportWindow {
@@ -34,7 +34,7 @@ export class ExportWindow {
 		this.list.replaceChildren(...this.rows.map(({ item }) => item));
 		this.list.scrollTop = 0;
 		this.copies.checked = false;
-		this.message.textContent = window.showDirectoryPicker ? "" : "This browser can't save to a folder. Chrome and Edge can.";
+		showMessage(this.message, window.showDirectoryPicker ? "" : "This browser can't save to a folder. Use Chrome or Edge", "warning");
 		this.update();
 		this.dialog.showModal();
 		this.name.focus();
@@ -56,7 +56,7 @@ export class ExportWindow {
 		input.autocomplete = "off";
 		input.setAttribute("aria-label", `Name of ${recording.name}`);
 		const detail = document.createElement("span");
-		detail.className = "detail";
+		detail.className = recording.problem ? "detail warning" : "detail";
 		detail.textContent = recording.problem || recording.contents;
 		item.append(box, input, detail);
 		return { recording: recording, item: item, box: box, input: input };
@@ -87,7 +87,7 @@ export class ExportWindow {
 		const [name, author, description] = [this.name, this.author, this.description].map((input) => input.value.trim());
 		this.exporting = new AbortController();
 		const { signal } = this.exporting;
-		this.message.textContent = "";
+		showMessage(this.message, "");
 		this.update();
 		try {
 			const folder = await window.showDirectoryPicker({ id: "preset", mode: "readwrite" });
@@ -100,17 +100,18 @@ export class ExportWindow {
 				prepare: this.prepare,
 				signal: signal,
 				onProgress: (done) => {
-					this.message.textContent = `Exporting ${done + 1} of ${count(plan.length, "file")}...`;
+					showMessage(this.message, `Exporting ${done + 1} of ${count(plan.length, "file")}...`);
 				}
 			});
 			const result = `Exported ${count(recordings.length, "recording")} to ${folder.name}`;
 			this.onFinish(result);
 			if (problems.length === 0) this.dialog.close();
-			else this.message.textContent = `${[result, ...problems].join(". ")}.`;
+			else showMessage(this.message, `Exported, but ${summarise(problems)}`, "warning", [result, ...problems].join("\n"));
 		} catch (error) {
 			if (signal.aborted) this.dialog.close();
 			// Closing the folder picker gives the same error as cancelling
-			this.message.textContent = error.name === "AbortError" ? "" : `Couldn't export: ${error.message}.`;
+			if (error.name === "AbortError") showMessage(this.message, "");
+			else showMessage(this.message, `Couldn't export: ${error.message}`, "error");
 		} finally {
 			this.exporting = null;
 			this.update();

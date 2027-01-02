@@ -1,4 +1,4 @@
-// Reads still images, which are clips without any sound. The Video panel shows them, and they can be any length
+// Reads still images, which are clips without any sound. The Video panel, single view and their clips show them, and they can be any length
 
 export const IMAGE_LENGTH = 5; // Seconds, until the clip is trimmed or extended
 
@@ -40,7 +40,7 @@ async function readBitmap(blob, { width, height }) {
 const MOST_KEPT = 64;
 const RECENT = 1000; // Milliseconds. Anything used since then could be on screen, so it's always kept
 
-// The images for the Video panel. FrameCache.js does the same for videos
+// Images for the Video panel, single view and clips, which each have their own. FrameCache.js does the same for videos
 export class ImageCache {
 	// Calls onLoad after each image is ready or has failed
 	constructor(size, onLoad) {

@@ -120,7 +120,7 @@ export async function download(url, kind, onProgress = () => {}) {
 	try {
 		// Nothing about the user is sent along
 		const response = await fetch(checkLink(url), { credentials: "omit", referrerPolicy: "no-referrer", signal: controller.signal }).catch(function() {
-			throw new Error("the site can't be reached, or doesn't allow other sites to use its files");
+			throw new Error("the site can't be reached or blocks downloads");
 		});
 		if (!response.ok) throw new Error(response.status === 404 ? "the file doesn't exist" : `the site gave error ${response.status}`);
 		checkLink(response.url); // It might have been redirected

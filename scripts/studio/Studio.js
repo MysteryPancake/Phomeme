@@ -22,7 +22,7 @@ import { Metronome } from "./Metronome.js";
 import { Mixing } from "./Mixing.js";
 import { MissingSearch } from "./MissingSearch.js";
 import { NotePreview } from "./NotePreview.js";
-import { addCloseButton, getElement, isTyping } from "./Page.js";
+import { addCloseButton, getElement, isTyping, showMessage } from "./Page.js";
 import { PlaybackSettings } from "./PlaybackSettings.js";
 import { PianoRoll } from "./PianoRoll.js";
 import { PitchDetection } from "./PitchDetection.js";
@@ -37,21 +37,25 @@ import { AudioExportWindow } from "./AudioExportWindow.js";
 import { TuningWindow } from "./TuningWindow.js";
 import { Saving } from "./Saving.js";
 import { listenForKeys, readKeys, Shortcuts } from "./Shortcuts.js";
-import { createNewProject, createTab, DEFAULT_NAME } from "./Tab.js";
 import { Tabs } from "./Tabs.js";
 import { TimelineInput } from "./TimelineInput.js";
 import { TimelineView } from "./TimelineView.js";
 import { Timing } from "./Timing.js";
 import { TrackHeaders } from "./TrackHeaders.js";
+import { SinglePicture } from "./SinglePicture.js";
 import { SpectrogramSplit } from "./SpectrogramSplit.js";
 import { TrackList } from "./TrackList.js";
 import { VideoPanel } from "./VideoPanel.js";
 import { browserStorage } from "./Storage.js";
+import { restoreUiScale } from "./UiScale.js";
 
 const DEFAULT_LAYOUT = {
 	type: "split", direction: "row", children: [
 		{ type: "tabs", panels: ["files"], active: "files", size: 250 },
-		{ type: "tabs", panels: ["timeline"], active: "timeline" },
+		{ type: "split", direction: "column", children: [
+			{ type: "tabs", panels: ["timeline"], active: "timeline", size: 340 },
+			{ type: "tabs", panels: ["piano"], active: "piano", size: 260 }
+		] },
 		{ type: "split", direction: "column", size: 250, children: [
 			{ type: "tabs", panels: ["clip", "sentence"], active: "clip", size: 400 },
 			{ type: "tabs", panels: ["video"], active: "video", size: 200 }
@@ -64,11 +68,14 @@ const WORKS_WHILE_TYPING = ["new", "open", "save", "exportAudio", "exportPreset"
 
 class Studio {
 	constructor() {
+		restoreUiScale();
 		this.context = new AudioContext();
 		this.docking = new Docking(getElement("dock"), getElement("parked"), {
 			files: { title: "Files", element: getElement("filesPanel"), side: "left" },
+			piano: { title: "Piano", element: getElement("pianoRoll"), side: "bottom", hideHeader: true },
 			clip: { title: "Clip", element: getElement("clipPanel"), side: "right" },
 			sentence: { title: "Sentence", element: getElement("sentencePanel"), side: "right" },
+			phonemes: { title: "Phonemes", element: getElement("phonemePanel"), side: "right" },
 			video: { title: "Video", element: getElement("videoPanel"), side: "right" },
 			timeline: { title: "Timeline", element: getElement("timeline") }
 		}, "timeline", DEFAULT_LAYOUT, "phomeme-layout");
@@ -87,9 +94,7 @@ class Studio {
 		this.answer = () => {}; // Answers the question being asked, see ask
 
 		// The session, and what shows and plays it. Switching tabs changes the session inside these
-		const first = createTab(createNewProject(), DEFAULT_NAME);
-		first.isNew = true;
-		this.project = new Project(first.session);
+		this.project = new Project();
 		this.library = new Library(this.context);
 		this.view = new TimelineView(this.project, this.library); // Before the engine, which needs the range after a tempo change
 		this.engine = new Engine(this.context, this.project, this.library);
@@ -101,9 +106,10 @@ class Studio {
 		};
 		this.library.pitchLines.onReady = () => this.view.queueDraw();
 		this.library.spectrogram.onReady = () => this.view.queueDraw();
-		this.library.pitchLines.onProblem = (file, problem) => this.setStatus(`Couldn't find the pitch of ${file.name}: ${problem}`, true);
+		this.library.thumbnails.onLoad = () => this.view.queueDraw();
+		this.library.pitchLines.onProblem = (file, problem) => this.setStatus(`Couldn't find the pitch of ${file.name}: ${problem}`, "error");
 		this.library.crossfades.lines.onProblem = this.library.pitchLines.onProblem;
-		this.library.shifter.onProblem = (file, problem) => this.setStatus(`Couldn't change ${file.name}: ${problem}`, true);
+		this.library.shifter.onProblem = (file, problem) => this.setStatus(`Couldn't change ${file.name}: ${problem}`, "error");
 		this.library.shifter.interpolation = this.playbackSettings.interpolation;
 		this.library.softensCuts = this.playbackSettings.softensCuts;
 		this.playbackSettings.onChange = () => {
@@ -121,7 +127,7 @@ class Studio {
 		this.input = this.createInput();
 
 		// Everything else. They only use each other once something happens, apart from the tabs
-		this.tabs = new Tabs(this, first);
+		this.tabs = new Tabs(this);
 		this.trackList = new TrackList(this);
 		this.spectrogramSplit = new SpectrogramSplit(this);
 		this.pianoRoll = new PianoRoll(this);
@@ -132,6 +138,7 @@ class Studio {
 		this.pitch = new PitchDetection(this);
 		this.clipPanel = new ClipPanel(this);
 		this.videoPanel = new VideoPanel(this, getElement("videoPanel"), { storage: browserStorage, key: "phomeme-video-mode" });
+		this.singlePicture = new SinglePicture(this, getElement("singlePicture"));
 		this.grid = new GridOptions(this);
 		this.files = new Files(this);
 		this.decoded = new DecodedAudio(this);
@@ -157,6 +164,7 @@ class Studio {
 		releaseFocusAfterMouse();
 		confirmWithEnter();
 		this.updateTooltips();
+		this.tabs.updateMode();
 		this.update();
 	}
 
@@ -207,10 +215,15 @@ class Studio {
 	}
 
 	// It's busy if it says what's being waited for, until it says something else
-	setStatus(text, isError = false, isBusy = false) {
-		getElement("status").textContent = text;
-		getElement("status").classList.toggle("busy", isBusy);
-		getElement("status").classList.toggle("error", isError);
+	// The tones are described at showMessage in Page.js
+	setStatus(text, tone, details) {
+		showMessage(getElement("status"), text, tone, details);
+	}
+
+	// Everything which shows videos and images at the playhead
+	updatePictures() {
+		this.videoPanel.update();
+		this.singlePicture.update();
 	}
 
 	// Shows the session again after anything changes
@@ -237,7 +250,7 @@ class Studio {
 		this.files.list.update();
 		this.clipPanel.update();
 		this.mixing.panel.update();
-		this.videoPanel.update();
+		this.updatePictures();
 		this.grid.showTempo();
 		this.tabs.showNames();
 		this.view.queueDraw();
@@ -334,7 +347,7 @@ class Studio {
 		this.view.activeTrack = id;
 		this.view.blankRow = null;
 		this.headers.update(id);
-		this.videoPanel.update();
+		this.updatePictures();
 		this.view.queueDraw();
 	}
 
@@ -352,7 +365,7 @@ class Studio {
 		} else {
 			this.view.blankRow = row;
 			this.headers.update(null);
-			this.videoPanel.update();
+			this.updatePictures();
 			this.view.queueDraw();
 		}
 	}

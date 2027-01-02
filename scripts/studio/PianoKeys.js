@@ -1,5 +1,6 @@
 // Plays a sine wave while the mouse holds a key beside the piano roll. Dragging over the other keys plays those instead. PianoRoll.js draws them
 
+import { uiBounds, uiX, uiY } from "./UiScale.js";
 import { toFrequency } from "./Notes.js";
 
 const VOLUME = 0.2; // Sine waves sound much louder than voices with the same peaks
@@ -25,8 +26,8 @@ export class PianoKeys {
 	}
 
 	getPoint(e) {
-		const { left, top } = this.roll.pianoKeys.getBoundingClientRect();
-		return { x: e.clientX - left, y: e.clientY - top };
+		const { left, top } = uiBounds(this.roll.pianoKeys);
+		return { x: uiX(e) - left, y: uiY(e) - top };
 	}
 
 	press(e) {

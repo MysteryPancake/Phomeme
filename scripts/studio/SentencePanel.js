@@ -5,7 +5,7 @@ import { HIGHEST_WEIGHT, WEIGHTS } from "../mixing/Search.js";
 import { AlternativeList, getSoundKey, LISTEN_DELAY } from "./AlternativeList.js";
 import { addNumberEditing, formatOffset } from "./NumberEditing.js";
 import { toggleMenu } from "./Menu.js";
-import { getElement } from "./Page.js";
+import { getElement, showMessage } from "./Page.js";
 import { getPronunciations, getSettings, isSpoken, LONGEST_FADE, setPronunciation, setSentenceFade, setSentenceSettings, USUAL_SETTINGS } from "./Sentences.js";
 
 // Settings which are numbers. The scale is from what's saved to what's shown, and the highest is what's shown
@@ -239,7 +239,7 @@ export class SentencePanel {
 		if (index === null || !this.mixing.data) return;
 		const phones = text && this.mixing.data.symbols.parse(text);
 		if (phones === null) {
-			this.studio.setStatus("Type phonemes such as JH EH F", true);
+			this.studio.setStatus("Type phonemes such as JH EH F", "warning");
 			return;
 		}
 		this.mixing.changeSelected(selected, (state, id, words, voices) => setPronunciation(state, id, index, phones || null, voices));
@@ -270,10 +270,10 @@ export class SentencePanel {
 			onDrag: (option) => this.drag(option)
 		});
 		// Nothing is searched while the panel is closed or behind another tab, so this is for when it's shown
-		this.studio.docking.onRender = () => {
+		this.studio.docking.onRender(() => {
 			if (this.isShown && !getElement("sentenceSettings").hidden) this.showPack();
 			if (!this.target) this.updateAlternatives();
-		};
+		});
 	}
 
 	get isShown() {
@@ -314,7 +314,7 @@ export class SentencePanel {
 			this.search = null;
 			this.target = selected;
 			this.usable = this.countRecordings(selected.sentence.sources);
-			this.showAlternatives(options, options.length > 0 ? "" : this.mixing.explain(selected.sentence.sources));
+			this.showAlternatives(options, options.length > 0 ? "" : this.mixing.explain(selected.sentence.sources), "warning");
 		}, SEARCH_DELAY);
 	}
 
@@ -324,10 +324,11 @@ export class SentencePanel {
 
 	// More can be used once they're downloaded
 	checkRecordings() {
+		this.mixing.phonemes.update();
 		if (this.isNew ? this.countRecordings(this.sources) !== this.usable : this.target && this.countRecordings(this.target.sentence.sources) !== this.usable) this.updateAlternatives();
 	}
 
-	showAlternatives(options, message, isBusy = false) {
+	showAlternatives(options, message, tone) {
 		const describe = (options) => options.map((option) => getSoundKey(option)).join("\n");
 		// Choosing one usually gives the same list, which shouldn't interrupt whichever is under the mouse
 		if (describe(options) === describe(this.list.options)) {
@@ -338,8 +339,7 @@ export class SentencePanel {
 		}
 		this.list.mark(options.findIndex(({ isCurrent }) => isCurrent));
 		this.list.setBusy(false);
-		this.message.textContent = message;
-		this.message.classList.toggle("busy", isBusy);
+		showMessage(this.message, message, tone);
 	}
 
 	/* New sentences */
@@ -352,7 +352,7 @@ export class SentencePanel {
 		if (!text || !this.mixing.data || this.usable === 0) {
 			this.target = null;
 			const isLoading = text !== "" && this.usable > 0;
-			this.showAlternatives([], this.usable === 0 ? this.mixing.explain(sources) : isLoading ? "Loading the dictionary..." : "", isLoading);
+			this.showAlternatives([], isLoading ? "Loading the dictionary..." : "", isLoading ? "busy" : "");
 			if (isLoading) this.loadDictionary();
 			return;
 		}
@@ -369,22 +369,27 @@ export class SentencePanel {
 	// Everything is updated once it has loaded
 	async loadDictionary() {
 		if (await this.mixing.prepare(true) || !this.isNew) return;
-		this.showAlternatives([], "The dictionary couldn't be loaded");
+		this.showAlternatives([], "The dictionary couldn't be loaded", "error");
 	}
 
 	searchTyped() {
 		clearTimeout(this.searchTimer);
 		const { sources } = this;
 		const text = this.typed.trim();
-		const { options, message } = this.mixing.getTextAlternatives(text, sources);
+		const { options, message, tone } = this.mixing.getTextAlternatives(text, sources);
 		this.target = { text: text, sources: sources, corpus: this.mixing.getVoices(sources).corpus };
-		this.showAlternatives(options, message);
+		this.showAlternatives(options, message, tone);
 		this.list.mark(options.length > 0 ? 0 : -1); // Enter adds this one
 	}
 
 	// Adds what was typed at the playhead
 	async addTyped(index = 0) {
 		if (!this.typed.trim() || !(await this.mixing.prepare()) || !this.isNew) return;
+		// The panel stays blank without any recordings, so this is the only time it says why nothing happens
+		if (this.countRecordings(this.sources) === 0) {
+			this.studio.setStatus(this.mixing.explain(this.sources), "warning");
+			return;
+		}
 		// Enter can be pressed before it has searched for what was just typed
 		if (!this.target) this.searchTyped();
 		const option = this.list.options[index];
@@ -412,7 +417,8 @@ export class SentencePanel {
 
 	getMenuItems(target) {
 		const name = this.findSetting(target);
-		if (!name || !this.mixing.getSelected()) return [];
+		const { docking } = this.studio;
+		if (!name || !this.mixing.getSelected()) return [{ label: "Show phonemes", disabled: docking.isVisible("phonemes"), action: () => docking.open("phonemes") }];
 		return [{ label: "Reset", disabled: this.getValue(name) === this.getDefault(name), action: () => this.setValue(name, undefined) }];
 	}
 
@@ -420,6 +426,7 @@ export class SentencePanel {
 
 	update() {
 		this.mixing.selected = null; // Changing the timing of a transcript changes it too
+		this.mixing.phonemes.update();
 		// It's needed to read any clip, and this way it's usually ready before anything is selected
 		if (!this.mixing.data && !this.mixing.loading && !this.studio.tabs.isFile && this.project.state.clips.some((clip) => this.mixing.canSay(clip))) this.mixing.prepare(true);
 		const { tabs } = this.studio;
@@ -432,6 +439,7 @@ export class SentencePanel {
 		if (this.isNew !== wasNew) this.target = null;
 		getElement("sentenceSettings").hidden = !selected && !this.isNew;
 		getElement("sentenceTuning").hidden = !selected;
+		getElement("sentenceHint").hidden = canEdit;
 		// Finding the packs is too slow to do constantly while something is dragged
 		if ((selected || this.isNew) && this.isShown && (!this.project.isChanging || this.isNew !== wasNew)) this.showPack();
 		this.updateAlternatives();

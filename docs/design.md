@@ -90,7 +90,7 @@ A multitrack audio editor with tools specific to phonetics.
 - All editing is nondestructive: clips store settings, and the source audio is never changed
 - Settings have "reset to defaults" buttons
 - Processing is optional. pitch correction, stretching, alignment to labels and so on are each switched on separately. Most are off unless they make sense for the task. A clip with nothing switched on plays the original audio untouched
-- It opens into an empty session for now. The old "Step 1, Step 2" screens may be reconsidered later
+- It opens with no session or files. Use File > New or the + button to create a session.
 
 ### Look
 It should feel similar to Adobe Audition and FL Studio: a dark interface which emphasises what's important. The author's preferences:
@@ -101,14 +101,14 @@ It should feel similar to Adobe Audition and FL Studio: a dark interface which e
 `styles/theme.css` is a first attempt at this, made by an AI. The author thinks it looks okay, but hasn't settled on it:
 - Areas are separated by tone and space instead of lines
 - The interface is grey, so colour always means something. Each track has its own colour, used for its header, waveform and pitch
-- Orange means active or changed from the default, such as a moved slider, the playhead or a selection that limits the settings
+- Sky blue means active or changed from the default, such as a moved slider, the playhead or a selection that limits the settings
 - Files are on the left, clip settings on the right, menus along the top, messages along the bottom, and the tracks fill the rest
 - Uses the system font, so nothing has to be downloaded
 
 Preferences from later feedback, mostly comparing it to Audition and the old editor:
 - The menus along the top are plain words such as File and Edit, not buttons
 - Windows close with an X in the corner instead of a "Close" or "Cancel" button. The only exception is File > Close
-- Playback and zoom are icons, not buttons with text. Each has a box behind it like Ableton's, so it's clear where it ends, and record is red. The author asked for both. The box fills with red while recording. They're at the top beside the menus: playback, then the tools, zoom, the time, the tempo and snapping. Fit to window and how the view follows the playhead are only in the View menu, as the author finds them too niche for buttons. "Add track" is a + in the empty row below the last track, as the author suggested
+- Playback and zoom are icons, not buttons with text. Each has a box behind it like Ableton's, so it's clear where it ends, and record is red. The author asked for both. The box fills with red while recording. They're at the top beside the menus: playback, then the tools, zoom, the time, the tempo and snapping. Fit to window is in View and Follow playhead is in Timeline. The author finds them too niche for buttons. "Add track" is a + in the empty row below the last track, as the author suggested
 - Actions in panels are icons above the content, not buttons with text
 - Panel tabs are the same shade as the panel. Only an underline and brighter text show which is open
 - Items in a list need to look like distinct things: a divider, an icon and some information in columns
@@ -116,7 +116,9 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 ### Panels and controls
 - Separate things belong in separate panels, such as files and clip settings. Panels can be dragged, docked and reorganised, with a Window menu to open and close them. A panel which isn't ticked there isn't shown anywhere, and one behind another tab is still ticked. Ticking one puts it where it is in the default layout
 - Files are on the left and clip settings on the right
-- Don't fill empty panels with instructions such as "Import some audio to begin"
+- Every edge which resizes something has the same hover effect as the bottom of a track: a soft light strip, never blue. The author asked for this
+- Warnings are yellow and errors are red, with a small icon, the same everywhere. An error is when something failed, and a warning is when something can't be done yet or only partly worked. Keep them to one short line: say what happened, or what to do, but not both unless it's needed
+- Blank panels have one short, dim line saying what to do, such as "Select a clip to change its settings". The author asked for these, but only where there's literally nothing in the panel. Don't put them over anything else, such as empty tracks
 - Don't explain what people already expect, such as "Undo brings everything back". Tooltips only name the thing, and messages only say what happened
 - Shortcuts should work while things are being dragged, such as splitting repeatedly while moving a clip or the playhead, unless that would break something
 - Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Z, X, C, V, B and N for the select, split, slip, ripple edit, pitch drift and pitch glide tools, in the same order as their buttons. They were Q, W, E and D before. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K.
@@ -133,6 +135,7 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - No import button in the Files panel, the author finds it ugly. The menus and dropping files are enough
 - The Files panel shows names and formats by default. Names don't have an extension like `.wav` or `.phomeme`, there or in the tabs, as the format already says it. The author asked for other columns, such as contents, clips and duration, to be shown by right clicking the header like Audition, and for clicking one to sort by it
 - Tracks are reordered by dragging their left side
+- The lines between tracks are as bright as the grid lines on the timeline, so they're easy to see, and carry on across the track list. There's always a dark line between the track list and the tracks, even while scrolling. The author asked for all of these
 - Volume and panning look like Adobe Audition's: a knob for each with its number beside it, which is always shown, and volume says dB. Both stay together on the left, however wide the track list is. They're labelled V and P instead of having icons. Dragging, scrolling or clicking the number changes it too, and the knob can also be scrolled. Volume has no upper limit, so its knob keeps turning. On tracks, mute and solo are above them beside the name, and the meter is below, with enough room that nothing looks cramped. Tracks and clips share the same controls
 - Every knob and number goes up as the mouse is dragged up, and down as it's dragged down. Knobs turn right as they go up. Scrolling matches, so up turns them right and down turns them left. Moving the mouse sideways does nothing. The author asked for this to be a rule, so new ones should do the same
 - Holding Ctrl while dragging makes fine changes, for every slider, dial and number. New ones should do the same. The mouse wheel changes every number too
@@ -258,7 +261,7 @@ Eventually, pitch is edited with boxes on a piano roll, like Melodyne and most V
 - **Vocaloid style:** a box per note with its label inside, and the pitch curve drawn over the top as a line
 - **Melodyne:** a blob per note shaped by its loudness, with the pitch curve running through it
 
-This mainly belongs in the multitrack view, since it is for sequencing. It can be hidden, but the author wants it open by default. It's below the tracks and shares their ruler, like the spectrogram in single view, with keys on the left which look like FL Studio's. All of this is built, see "Piano roll" in `studio.md`.
+Piano opens below Timeline by default in multitrack view. It shares the visible time range with Timeline and has keys on the left. Use Window > Show piano header to reveal its draggable tab. Window > Piano toggles the whole panel. See the piano roll section in `studio.md`.
 
 The author agreed to this plan for changing them:
 - Notes are separate from clips. Each belongs to one clip, which can have many. Changes are stored in the clip, at times in the recording, so they survive trimming, splitting and stretching. Nothing is stored until something is changed
@@ -292,7 +295,7 @@ Alignment can come from anywhere, including offline aligners such as Gentle or K
 Transcribing and aligning in the browser, perhaps with ONNX or WebAssembly, would make the process more automatic, but it is optional.
 
 ### Video
-The Video panel previews the sliced video in time with the audio. Images and videos which have nothing to do with the audio can go on the timeline too. It shows every track's picture at once, like a contact sheet. The After Effects script rebuilds the video from an Audition session.
+The Video panel previews the sliced video in time with the audio. Images and videos which have nothing to do with the audio can go on the timeline too. It shows every track's picture at once, like a contact sheet. Images also show on their clips, and opening a video or image without any sound in single view shows it instead of a waveform. The After Effects script rebuilds the video from an Audition session.
 
 ### Presets
 Anyone should be able to host their own voice, and other people should be able to add it and download from it. So presets can't be trusted, and have to be checked. `studio.md` describes the format and the checks. Rosen is about 680 MB with its videos, or 54 MB of audio, so recordings only download when they're asked for.

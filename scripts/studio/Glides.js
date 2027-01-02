@@ -224,7 +224,7 @@ export class Glides {
 	// Makes them all longer or shorter by the same time, as it's heard
 	drag(glides, pixels) {
 		if (glides.length === 0) {
-			this.studio.setStatus("There are no glides beside those notes");
+			this.studio.setStatus("There are no glides beside those notes", "warning");
 			return;
 		}
 		const amount = pixels * TIME_PER_PIXEL;

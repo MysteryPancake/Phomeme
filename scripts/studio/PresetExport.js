@@ -145,13 +145,13 @@ export async function writePreset(folder, details, recordings, plan, { prepare, 
 			}
 			const blob = await getContents(file, prepare);
 			const limit = LIMITS[file.kind];
-			if (blob.size > limit) problems.push(`${name} is over ${limit / MEGABYTE} MB, which is too big for Phomeme to download`);
+			if (blob.size > limit) problems.push(`${name} is too big to download again (over ${limit / MEGABYTE} MB)`);
 			await writeBlob(inside, name, blob);
 		} catch (error) {
 			signal.throwIfAborted();
 			if (!isOnline(file)) throw new Error(`couldn't write ${name}: ${error.message}`);
 			// It can still be played from where it was
-			problems.push(`Couldn't copy ${name}, so it's still a link: ${error.message}`);
+			problems.push(`${name} is still a link: ${error.message}`);
 			written[written.length - 1] = { ...item, name: null };
 		}
 	}

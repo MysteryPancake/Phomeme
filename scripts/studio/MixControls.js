@@ -1,6 +1,7 @@
 // The volume and panning controls, shared by tracks and clips. Each is a knob and a number, and its tooltip says which it is.
 // Drag the knob or the number up or down to change it, or scroll over either. Double click the knob to reset it, or click the number to type.
 // If several things are selected and they're different, turning it changes them all by the same amount. Typing or resetting makes them the same
+import { uiY } from "./UiScale.js";
 import { LONGEST_STRETCH, LOUDEST, SHORTEST_STRETCH, SILENT, WIDEST_SHIFT } from "./Clips.js";
 import { getDragSpeed, isCtrl, isFine } from "./Controls.js";
 import { addNumberEditing, formatOffset } from "./NumberEditing.js";
@@ -181,15 +182,15 @@ class Knob {
 		element.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
 			element.setPointerCapture(e.pointerId);
-			this.drag = { y: e.clientY, distance: 0, moved: false };
+			this.drag = { y: uiY(e), distance: 0, moved: false };
 		});
 		element.addEventListener("pointermove", (e) => {
 			const drag = this.drag;
 			if (!drag) return;
 			// Adding up small steps lets Ctrl be pressed halfway without a jump
-			const up = drag.y - e.clientY;
+			const up = drag.y - uiY(e);
 			drag.distance += Math.abs(up);
-			drag.y = e.clientY;
+			drag.y = uiY(e);
 			// Up turns it clockwise
 			if (!drag.moved && drag.distance < 3) return;
 			if (!drag.moved) this.start();

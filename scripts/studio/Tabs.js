@@ -3,7 +3,7 @@
 import { getSourceEnd, removeExtension, toRecordingTime } from "./Clips.js";
 import { getLeadKind } from "./Recordings.js";
 import { getElement, getPicture, isTyping } from "./Page.js";
-import { createState, isUnsaved, Project } from "./Project.js";
+import { isUnsaved, Project } from "./Project.js";
 import { ProjectTabs } from "./ProjectTabs.js";
 import { createFileTab, createNewProject, createTab, DEFAULT_NAME } from "./Tab.js";
 
@@ -12,16 +12,17 @@ const SAME_TIME = 1e-4; // Seconds, the same as in Labels.js
 const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "slipTool", "rippleTool", "driftTool", "glideTool"]; // Disabled for recordings
 
 export class Tabs {
-	constructor(studio, first) {
+	constructor(studio) {
 		this.studio = studio;
 		const { project, library, view, engine, input } = studio;
 		Object.assign(this, { project, library, view, engine, input });
-		this.current = first; // The one on screen, from createTab
-		this.sessions = [first];
-		this.open = [first]; // The open ones, which can also be recordings
+		// Reuse the project's initial empty state without creating a tab or a Files entry.
+		this.nothing = { session: project.session, view: view.getState(), cursor: 0 };
+		this.current = this.nothing;
+		this.sessions = [];
+		this.open = []; // The open ones, which can also be recordings
 		this.fileTabs = []; // The tabs of recordings which have been opened. They keep their undo while closed
-		this.lastSession = first; // The last session which was on screen
-		this.nothing = createTab(createState(), ""); // Stands in for a session while none are open. It never changes
+		this.lastSession = null; // The last session which was on screen
 		this.row = new ProjectTabs(getElement("projectTabs"), {
 			show: (tab) => this.show(tab),
 			close: (tab) => this.close(tab),
@@ -80,13 +81,8 @@ export class Tabs {
 		return tab === this.current ? this.project : new Project(tab.session);
 	}
 
-	show(tab) {
-		if (tab === this.current) return;
-		this.finishEditing();
-		if (this.engine.playing || this.studio.recording.isOn) this.studio.playback.pause();
-		Object.assign(this.current, { view: this.view.getState(), cursor: this.studio.playback.cursor });
-		this.current = tab;
-		if (this.hasSession && !this.isFile) this.lastSession = tab;
+	// Startup and closing the last tab use the same empty workspace.
+	updateMode() {
 		getElement("timeline").classList.toggle("empty", !this.hasSession);
 		getElement("timeline").classList.toggle("single", this.isFile);
 		for (const control of getElement("playback").querySelectorAll("button, input")) {
@@ -95,8 +91,18 @@ export class Tabs {
 		this.view.isSingle = this.isFile;
 		this.view.labelSelection = null;
 		this.engine.metronome = this.isFile ? null : this.studio.metronome;
+		this.studio.docking.setAvailable("piano", this.hasSession && !this.isFile);
 		this.studio.trackList.show();
-		this.studio.pianoRoll.layOut();
+	}
+
+	show(tab) {
+		if (tab === this.current) return;
+		this.finishEditing();
+		if (this.engine.playing || this.studio.recording.isOn) this.studio.playback.pause();
+		Object.assign(this.current, { view: this.view.getState(), cursor: this.studio.playback.cursor });
+		this.current = tab;
+		if (this.hasSession && !this.isFile) this.lastSession = tab;
+		this.updateMode();
 		this.studio.playback.cursor = tab.cursor;
 		this.view.setState(tab.view);
 		this.studio.setArea("clips"); // Otherwise pressing Delete could delete a track nobody clicked

@@ -28,7 +28,7 @@ export class PresetFiles {
 	// Exports the recordings which some files are in. If they're all from the same preset, it begins with its details
 	showExport(files) {
 		if (files.length === 0) {
-			this.studio.setStatus("There are no files to export", true);
+			this.studio.setStatus("There are no files to export", "warning");
 			return;
 		}
 		const recordings = this.library.getRecordings().filter((recording) => recording.files.some((file) => files.includes(file))).sort((a, b) => a.files[0].order - b.files[0].order);
@@ -58,12 +58,19 @@ export class PresetFiles {
 		return { folder: folder, files: recordings.flatMap((recording) => this.addRecording(folder, recording, byPath)) };
 	}
 
+	// Finishes once they all have
+	startDownloads(files) {
+		const finished = this.downloads.add(files);
+		this.studio.view.queueDraw(); // Their clips turn grey
+		return finished;
+	}
+
 	async download(folder, files) {
 		this.studio.setStatus(`Downloading ${folder.name}...`);
-		await this.downloads.add(files);
+		await this.startDownloads(files);
 		if (files.length > 0 && !files.some((file) => file.isListed)) return; // Undone or deleted
 		const failed = files.filter((file) => file.status === "failed").length;
-		this.studio.setStatus(`Downloaded ${folder.name}${failed > 0 ? `, but ${count(failed, "file")} failed` : ""}`, failed > 0);
+		this.studio.setStatus(`Downloaded ${folder.name}${failed > 0 ? `, but ${count(failed, "file")} failed` : ""}`, failed > 0 ? "warning" : "");
 	}
 
 	// Lists one recording's files and groups them, unless the user already has them. Returns the ones to download
@@ -91,6 +98,7 @@ export class PresetFiles {
 
 	// Clips could already be using it, if it was missing from their session
 	finish(file) {
+		this.studio.view.queueDraw(); // If it failed, its clips stop loading
 		if (file.status !== "ready" || (this.studio.files.countClips([file.id]) === 0 && this.studio.tabs.getFileTabs(file.id).length === 0)) return;
 		if (file.kind !== "transcript") this.studio.files.prepare(file);
 		else this.studio.timing.set(file, file.tiers);
@@ -100,7 +108,7 @@ export class PresetFiles {
 	// Downloads stop if their file is deleted, so this is for when it comes back. It can't ask, so it leaves those the user said not to download
 	resume(files) {
 		const stopped = files.filter((file) => !file.isRefused && file.status === "missing" && isLink(file.path));
-		if (stopped.length > 0) this.downloads.add(stopped);
+		if (stopped.length > 0) this.startDownloads(stopped);
 	}
 
 	canRetry(file) {
@@ -110,7 +118,7 @@ export class PresetFiles {
 	retry(files) {
 		const wanted = files.filter((file) => this.canRetry(file));
 		for (const file of wanted) file.isRefused = false;
-		return this.downloads.add(wanted);
+		return this.startDownloads(wanted);
 	}
 
 	// Sessions can come from anyone, so it asks before using any site which isn't from a preset in the list. It only waits for the files which clips
@@ -131,8 +139,8 @@ export class PresetFiles {
 		this.studio.setStatus(`Downloading ${online.length === 1 ? online[0].name : count(online.length, "file")}...`);
 		const used = online.filter((file) => this.studio.files.countClips([file.id]) > 0);
 		const waiting = online.filter((file) => file.status === "missing");
-		const finished = this.downloads.add(waiting.filter((file) => used.includes(file))); // First, so they're first in the queue
-		this.downloads.add(waiting.filter((file) => !used.includes(file)));
+		const finished = this.startDownloads(waiting.filter((file) => used.includes(file))); // First, so they're first in the queue
+		this.startDownloads(waiting.filter((file) => !used.includes(file)));
 		await finished;
 		for (const file of used) {
 			if (file.status === "ready") await this.studio.files.prepare(file);

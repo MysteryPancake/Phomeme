@@ -17,7 +17,7 @@ const SEARCHED = 5; // Seconds on each side of an edge to find the pitch of befo
 const TOOLS = ["select", "ripple", "slip"]; // The others are for pitch
 const SHORTEST_BESIDE = 0.2; // Seconds of silence or noise beside several notes which make up for stretching them, or else the next note does too
 const SHARED_COLOR = "rgba(255, 255, 255, 0.75)";
-const RIPPLE_COLOR = "rgba(255, 154, 60, 0.85)"; // The same as on the tracks
+const RIPPLE_COLOR = "rgba(98, 179, 255, 0.85)"; // The same as on the tracks
 
 const getMiddle = ({ start, end }) => (start + end) / 2;
 
@@ -416,7 +416,7 @@ export class NoteEdges {
 		const isLeft = to < from;
 		const { pieces } = this.studio.library.pitchLines.getLine(file);
 		if (!pieces.some(({ start, end }) => start <= Math.min(from, to) + SAME_TIME && end >= Math.max(from, to) - SAME_TIME)) {
-			this.studio.setStatus("The pitch of this recording is still being found, so it can't follow yet");
+			this.studio.setStatus("Still finding the pitch of this recording", "warning");
 			return;
 		}
 		const all = this.roll.getClipNotes(clip);

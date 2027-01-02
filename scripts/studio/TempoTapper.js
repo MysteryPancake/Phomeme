@@ -1,5 +1,6 @@
 // A small panel for finding a tempo by tapping along. It isn't modal, so the session can play while it's open
 
+import { uiBounds, uiScale } from "./UiScale.js";
 import { FASTEST, formatTempo, SLOWEST } from "./Grid.js";
 import { addCloseButton } from "./Page.js";
 
@@ -69,8 +70,8 @@ export class TempoTapper {
 	open(owner) {
 		this.reset();
 		if (!this.panel.open) this.panel.show();
-		const box = owner.getBoundingClientRect();
-		this.panel.style.left = `${Math.max(0, Math.min(box.left, window.innerWidth - this.panel.offsetWidth - 4))}px`;
+		const box = uiBounds(owner);
+		this.panel.style.left = `${Math.max(0, Math.min(box.left, window.innerWidth / uiScale - this.panel.offsetWidth - 4))}px`;
 		this.panel.style.top = `${box.bottom + 6}px`;
 		this.button.focus({ focusVisible: false });
 	}

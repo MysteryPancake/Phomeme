@@ -200,7 +200,7 @@ export function moveTrack(state, id, row) {
 	state.tracks = others;
 }
 
-// Orange is left out, as it means active
+// Keep the accent colour for active controls
 export const TRACK_COLORS = [
 	{ color: "#45c9b4", background: "#17403c", selected: "#23625b" },
 	{ color: "#f277a8", background: "#4d2437", selected: "#743752" },

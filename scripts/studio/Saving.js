@@ -67,29 +67,29 @@ export class Saving {
 			const [handle] = await window.showOpenFilePicker({ types: [FILE_TYPE] });
 			await this.open(await handle.getFile(), handle);
 		} catch (error) {
-			if (error.name !== "AbortError") this.studio.setStatus(`Couldn't open the file: ${error.message}`, true);
+			if (error.name !== "AbortError") this.studio.setStatus(`Couldn't open the file: ${error.message}`, "error");
 		}
 	}
 
 	async openRecent(handle) {
 		try {
 			if (await handle.requestPermission({ mode: "read" }) !== "granted") {
-				this.studio.setStatus("Access to " + handle.name + " wasn't granted. Use File > Open to choose it again.", true);
+				this.studio.setStatus(`Can't access ${handle.name}. Choose it with File > Open`, "warning");
 				return;
 			}
 			await this.open(await handle.getFile(), handle);
 		} catch (error) {
 			if (error.name === "NotFoundError") {
 				this.recent.remove(handle);
-				this.studio.setStatus("Couldn't find " + handle.name + ". Use File > Open if it moved.", true);
+				this.studio.setStatus(`Couldn't find ${handle.name}. Choose it with File > Open`, "error");
 			} else if (error.name !== "AbortError") {
-				this.studio.setStatus("Couldn't open " + handle.name + ": " + error.message, true);
+				this.studio.setStatus("Couldn't open " + handle.name + ": " + error.message, "error");
 			}
 		}
 	}
 
 	async open(file, handle) {
-		this.studio.setStatus(`Opening ${file.name}...`, false, true);
+		this.studio.setStatus(`Opening ${file.name}...`, "busy");
 		try {
 			// Two sessions saving to the same file would overwrite each other
 			const existing = await this.findOpen(handle);
@@ -113,11 +113,11 @@ export class Saving {
 			for (const file of files) {
 				if (file.kind === "audio" && file.blob && this.studio.files.countClips([file.id]) > 0) await this.studio.files.prepare(file);
 			}
-			this.studio.setStatus(`Opened ${file.name}${different.length > 0 ? `. It had different groups, timing or pitch detection for ${different.join(", ")}, but what was already loaded was kept` : ""}`);
+			this.studio.setStatus(`Opened ${file.name}${different.length > 0 ? ", but some files kept the settings they already had" : ""}`, different.length > 0 ? "warning" : "", `Kept the groups, timing and pitch detection already loaded for ${different.join(", ")}`);
 			const missing = files.filter((file) => this.studio.missing.getFiles().includes(file)).length;
-			if (missing > 0) this.studio.missing.window.show(`${tab.name} uses ${missing === 1 ? "a file which isn't" : `${missing} files which aren't`} loaded. Locate one, or choose a folder to look for them all.`);
+			if (missing > 0) this.studio.missing.window.show(`${tab.name} uses ${missing === 1 ? "a file which isn't" : `${missing} files which aren't`} loaded`, false, "warning");
 		} catch (error) {
-			this.studio.setStatus(`Couldn't open ${file.name}: ${error.message}`, true);
+			this.studio.setStatus(`Couldn't open ${file.name}: ${error.message}`, "error");
 		}
 	}
 
@@ -225,7 +225,7 @@ export class Saving {
 	// Returns whether it was saved
 	async save(tab = this.studio.tabs.current) {
 		if (tab.files) {
-			this.studio.setStatus("Changes to timing and pitch detection are saved in the sessions which use this recording");
+			this.studio.setStatus("Save a session which uses this recording to keep its changes", "warning");
 			return false;
 		}
 		if (isTyping(document.activeElement)) document.activeElement.blur(); // Applies it, as it could be the name
@@ -243,7 +243,7 @@ export class Saving {
 			if (await this.offerRecordings(tab) && tab.handle) await this.writeSession(tab, fileName);
 			return true;
 		} catch (error) {
-			if (error.name !== "AbortError") this.studio.setStatus(`Couldn't save: ${error.message}`, true);
+			if (error.name !== "AbortError") this.studio.setStatus(`Couldn't save: ${error.message}`, "error");
 			return false;
 		}
 	}
@@ -302,7 +302,7 @@ export class Saving {
 			return true;
 		} catch (error) {
 			this.studio.update();
-			if (error.name !== "AbortError") this.studio.setStatus(`Couldn't save the recording: ${error.message}`, true);
+			if (error.name !== "AbortError") this.studio.setStatus(`Couldn't save the recording: ${error.message}`, "error");
 			return false;
 		}
 	}

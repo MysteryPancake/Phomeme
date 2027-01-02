@@ -54,6 +54,7 @@ import { isVideo, readVideo } from "../../scripts/studio/Video.js";
 import { isBuffering } from "../../scripts/studio/VideoCell.js";
 import { getGrid, getPicture, getPictures, getVideoTracks, VideoPanel } from "../../scripts/studio/VideoPanel.js";
 import { VideoReader } from "../../scripts/studio/VideoReader.js";
+import { SectionDrag, TimingDrag } from "../../scripts/studio/TimelineDrags.js";
 import { TimelineInput } from "../../scripts/studio/TimelineInput.js";
 import { duplicateRange } from "../../scripts/studio/Clips.js";
 import { stretchSection, trimSection } from "../../scripts/studio/Sections.js";
@@ -560,6 +561,15 @@ function checkPianoRoll() {
 	check("Notes of other tracks can only be pressed if clips on both are selected", pressed.join(" | ") === "1,none,2,none | 1,2,2,none", pressed.join(" | "));
 	project.state.clips[1].pitch = 1;
 	check("Where notes overlap, the selected track is in front", press([1, 2], 1, 50) === 1 && press([1, 2], 2, 50) === 2);
+	roll.showsGhosts = true;
+	const silence = (changes) => {
+		changes.forEach((change, i) => Object.assign(project.state.tracks[i], change));
+		const layers = roll.getLayers().map(({ track, isGhost }) => `${isGhost ? "ghost " : ""}${track.id}`).join();
+		return `${press([1, 2], 1, 50)} ${layers}`;
+	};
+	press([1, 2], 1, 50);
+	const silenced = [silence([{ muted: true }, {}]), silence([{ muted: false }, { solo: true }]), silence([{}, { solo: false }])].join(" | ");
+	check("Notes of silenced tracks are behind the others, even if theirs is selected", silenced === "2 2,1,ghost 2,ghost 1 | 2 2,1,ghost 2,ghost 1 | 1 1,2,ghost 1,ghost 2", silenced);
 	// What's shown for a range, or with nothing selected
 	const list = (range, showsGhosts = true) => {
 		Object.assign(view, { activeTrack: 1, selection: new Set(), range: range, isRangeSelected: range !== null });
@@ -834,6 +844,10 @@ function checkMovingNotes() {
 	roll.editing = editing;
 	editing.scrollNearEdges = () => {};
 	const at = (x, number, keys) => ({ button: 0, pointerId: 1, clientX: x, clientY: roll.toY(number), ...keys });
+	studio.getItem = (id, changes) => ({ label: id, ...changes });
+	const noteMenu = roll.getMenu(at(120, 50.3, { target: pianoNotes })).map((item) => item?.label);
+	check("A note offers pitch edits without piano roll settings", noteMenu.includes("Split note here") && noteMenu.includes("snapNotes") && !noteMenu.includes("autoFit") && noteMenu.slice(-2).join() === "delete,rippleDelete", noteMenu.join());
+	editing.hover = null;
 	const drag = (from, to, keys) => {
 		editing.press(at(...from, keys));
 		editing.move(at(...to, keys));
@@ -4609,8 +4623,8 @@ function checkSections() {
 	setRange(range);
 	check("Shift in the middle of the selected time still splits it out", input.findPiece(input.getPoint(send(250, 60, shift))) !== null && input.findPiece(input.getPoint(send(398, 60, shift))) === null);
 	const tiers = [{ name: "words", labels: [{ start: 1, end: 3.98, label: "a" }, { start: 4.02, end: 5, label: "b" }, { start: 5, end: 9, label: "c" }] }];
-	const limiter = Object.assign(Object.create(TimelineInput.prototype), { view: { getFiles: () => ({ transcript: true }), getTiers: () => tiers }, drag: { section: { range: { top: 2, bottom: 2, start: 1, end: 3.98 }, isStart: false }, prepared: { tracks: project.state.tracks, clips: [{ ...project.state.clips[4], offset: 1 }] } } });
-	const limits = limiter.findSectionLimits();
+	const limiter = new SectionDrag({ view: { getFiles: () => ({ transcript: true }), getTiers: () => tiers } }, { section: { range: { top: 2, bottom: 2, start: 1, end: 3.98 }, isStart: false }, prepared: { tracks: project.state.tracks, clips: [{ ...project.state.clips[4], offset: 1 }] } });
+	const limits = limiter.findLimits();
 	check("A short pause beside a section counts as part of the next word", limits.length === 1 && isClose(limits[0].time, 5), JSON.stringify(limits));
 	input.overwrites = true;
 	const over = drag(400, 850, 60, shift);
@@ -4999,9 +5013,9 @@ async function checkTimelineTiming() {
 	const timing = new Timing({ project, library, view, tabs: { current: tab, sessions: [other], getFileTabs: () => [tab] }, files: { markUnsaved() {} }, editing: { copied: copied }, fileHistory: { getDeletedSessions: () => [deleted] } });
 	project.onChange(() => timing.share());
 	const drag = (x, y, stretch = false) => {
-		input.drag = { ...input.findTarget({ x, y, stretch }), clip: project.state.clips[0], point: { noSnap: true, stretch } };
-		input.prepare();
-		input.applyTiming(0.2);
+		input.drag = new TimingDrag(input, { ...input.findTarget({ x, y, stretch }), clip: project.state.clips[0], point: { noSnap: true, stretch } });
+		input.drag.prepare();
+		input.drag.apply(0.2);
 		project.commit();
 		return file.tiers;
 	};
@@ -5032,9 +5046,9 @@ async function checkTimelineTiming() {
 	view.playhead = 0;
 	const clipLength = project.state.clips[0].duration;
 	view.range = { top: 0, bottom: 0, start: 0, end: clipLength };
-	input.drag = { ...input.findTarget({ x: 125, y: 108 }), clip: project.state.clips[0], before: { range: view.range }, point: { noSnap: true } };
-	input.prepare();
-	input.applyTiming(0.2);
+	input.drag = new TimingDrag(input, { ...input.findTarget({ x: 125, y: 108 }), clip: project.state.clips[0], before: { range: view.range }, point: { noSnap: true } });
+	input.drag.prepare();
+	input.drag.apply(0.2);
 	project.commit();
 	check("Dragging a selected phoneme slides everything selected, and the range", isClose(file.tiers[0].labels[0].start, 1.2) && isClose(file.tiers[1].labels[0].start, 1.2) && isClose(view.range.start, 0.2) && view.range.end === clipLength);
 	view.range = null;
@@ -5169,15 +5183,14 @@ function checkEdgeClicks() {
 	check("Dragging the playhead past the edge scrolls, even if the view doesn't follow it", scrolled[0] === "0.100 8.600" && scrolled[0] === scrolled[1], scrolled.join(", "));
 
 	// Dragging fades, by the same functions as the mouse
+	input.scrollNearEdges = () => {};
 	view.isClipMissing = () => false;
 	view.isSingle = false;
 	const refresh = () => { view.edges = findEdges(findFades(project.state)); };
 	const drag = (from, to) => {
 		refresh();
 		input.press({ button: 0, clientX: from[0], clientY: from[1], pointerId: 1 });
-		Object.assign(input.drag, { moved: true, point: { x: to[0], y: to[1] } });
-		input.prepare();
-		input.apply();
+		input.move({ clientX: to[0], clientY: to[1] });
 		input.release();
 		refresh();
 		return project.state.clips[0];
@@ -5215,14 +5228,12 @@ function checkEdgeClicks() {
 	});
 	const getSpans = () => [project.state.clips[0].start, clipEnd(project.state.clips[0]), view.range.start, view.range.end].map((time) => time.toFixed(2)).join(" ");
 	const resize = (from, to, whole = { top: 0, bottom: 0, start: 1, end: 11 }, tool = "select") => {
-		Object.assign(view, { range: whole, isRangeSelected: true, selection: new Set([clip.id]) });
+		// It's dimmed, or dragging an end would change everything in it instead
+		Object.assign(view, { range: whole, isRangeSelected: false, selection: new Set([clip.id]) });
 		input.chosenTool = tool;
 		calls.length = 0;
 		input.press({ button: 0, clientX: from, clientY: 60, pointerId: 1 });
-		input.drag.moved = true;
-		input.drag.point = { x: to, y: 60 };
-		input.prepare();
-		input.apply();
+		input.move({ clientX: to, clientY: 60 });
 		const spans = getSpans();
 		input.cancel();
 		input.chosenTool = "select";
@@ -5458,7 +5469,7 @@ function checkNeighbourDrags(example, library, lanes) {
 	const fadeClips = input.findFadeClips().length;
 	input.hover = null;
 	check("Fades have handles with the ripple edit tool", fadeClips === 1, fadeClips);
-	check("Ripple stretching has one orange bracket", bracket.isRipple && bracket.edges.length === 1 && !bracket.edges[0].isStart);
+	check("Ripple stretching has one sky blue bracket", bracket.isRipple && bracket.edges.length === 1 && !bracket.edges[0].isStart);
 	input.chosenTool = "select";
 	// Overwriting. Its key is Ctrl, which switches it
 	view.range = null;
@@ -6618,16 +6629,40 @@ function checkSpinners() {
 	state.clips[0].sentence = state.clips[1].sentence = 99;
 	const file = { buffer: null, blob: {}, status: "ready" };
 	const coming = new Set();
-	const library = { get: () => file, isMissing: () => false, shifter: { getKey: (run) => run.key, isComing: (key) => coming.has(key) }, crossfades: { isKnown: (state, fade) => fade.isKnown } };
+	const library = { get: () => file, isMissing: () => false, shifter: { getKey: (run) => run.key, isComing: (key) => coming.has(key) }, crossfades: { isKnown: (state, fade) => fade.isKnown }, pitchLines: { wanted: [] } };
 	const view = Object.assign(Object.create(TimelineView.prototype), { project: { state }, library: library, recording: null, lanes: { clientWidth: 500 }, scroller: { clientHeight: 300 }, runs: new Map(), edges: new Map(), selection: new Set(), scroll: 0, zoom: 0.01, range: null, isSingle: false });
 	const lanes = new Map(state.tracks.map((track, i) => [track.id, { track: track, y: i * 100, height: 99 }]));
 	const find = () => view.getSpinners(lanes, 300);
 	const decoding = find();
-	check("Clips have a spinner while their recording is decoded, and sentences share one", decoding.length === 3 && decoding[0].x === 190 && decoding[0].back && decoding[1].x === 350 && !decoding[1].back && decoding[1].y > 40, JSON.stringify(decoding));
-	file.status = "failed";
-	check("Recordings which can't be decoded don't have one", find().length === 0);
+	const isInside = (places) => places.length === 4 && places.every(({ x, y, back }, i) => x === [50, 150, 350, 50][i] && !back && y % 100 > 40);
+	check("Every clip has a spinner inside it while its recording is decoded, even in sentences", isInside(decoding), JSON.stringify(decoding));
+	Object.assign(file, { status: "waiting", blob: null });
+	const queued = find();
+	file.status = "downloading";
+	check("They have one from when their download is waiting", isInside(queued) && isInside(find()));
+	Object.assign(file, { status: "ready", blob: {} });
+	view.zoom = 0.06;
+	const small = find();
+	check("A sentence shares one if its clips are too small for their own", small.length === 1 && small[0].key.startsWith("sentence") && small[0].back === "#8a9199", JSON.stringify(small));
+	view.zoom = 0.01;
+	const canvas2d = Object.assign(document.createElement("canvas"), { width: 500 }).getContext("2d");
+	Object.assign(view, { continued: new Set(), fittedText: new Map(), titles: new WeakMap(), textWidths: new Map(), drawRow() {} });
+	const getColor = () => {
+		view.drawClip(canvas2d, state.clips[2], lanes.get(state.tracks[0].id));
+		return [...canvas2d.getImageData(350, 60, 1, 1).data.slice(0, 3)].join();
+	};
+	const grey = getColor();
+	for (const status of ["failed", "missing"]) {
+		file.status = status;
+		check(`Recordings which are ${status} don't have one, and aren't grey`, find().length === 0 && getColor() !== grey);
+	}
 	Object.assign(file, { buffer: {}, status: "ready" });
-	check("Clips which are ready don't have one", find().length === 0);
+	check("Clips which are ready don't have one, and have their track's colour", find().length === 0 && grey === "39,43,48" && getColor() === "23,64,60", `${grey} then ${getColor()}`);
+	library.pitchLines.wanted = [{ file: file, start: 0.5, end: 0.8 }];
+	const searching = find();
+	library.pitchLines.wanted = [{ file: file, start: 5, end: 6 }];
+	check("Clips have one on their name while their peaks are found, which sentences share", searching.length === 3 && searching.every(({ back }) => back) && find().length === 0, JSON.stringify(searching));
+	library.pitchLines.wanted = [];
 	const clip = state.clips[2];
 	view.runs.set(clip.id, { key: "stretched" });
 	coming.add("stretched");

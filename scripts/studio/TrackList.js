@@ -1,5 +1,6 @@
 // How wide the track list is, and whether it's hidden. See TrackHeaders.js for what's inside it
 
+import { uiX } from "./UiScale.js";
 import { getElement } from "./Page.js";
 import { loadSetting, saveSetting } from "./Storage.js";
 
@@ -17,7 +18,9 @@ export class TrackList {
 		this.isHidden = isHidden === true;
 		this.show();
 		this.addResizing();
-		new ResizeObserver(() => this.show()).observe(getElement("timeline"));
+		const observer = new ResizeObserver(() => this.show());
+		observer.observe(getElement("timeline"));
+		observer.observe(getElement("pianoRoll"));
 	}
 
 	reset() {
@@ -33,10 +36,10 @@ export class TrackList {
 		edge.addEventListener("pointerdown", (e) => {
 			if (e.button !== 0) return;
 			edge.setPointerCapture(e.pointerId);
-			drag = { x: e.clientX, width: this.shownWidth };
+			drag = { x: uiX(e), width: this.shownWidth };
 		});
 		edge.addEventListener("pointermove", (e) => {
-			if (drag) this.setWidth(drag.width + e.clientX - drag.x);
+			if (drag) this.setWidth(drag.width + uiX(e) - drag.x);
 		});
 		for (const name of ["pointerup", "pointercancel"]) {
 			edge.addEventListener(name, () => {
@@ -52,7 +55,8 @@ export class TrackList {
 
 	// Some of the tracks have to stay visible
 	limit(width) {
-		return Math.max(NARROWEST, Math.min(WIDEST, getElement("timeline").clientWidth - NARROWEST, width));
+		const room = getElement("timeline").clientWidth || getElement("pianoRoll").clientWidth;
+		return Math.max(NARROWEST, Math.min(WIDEST, room - NARROWEST, width));
 	}
 
 	// It's narrower than the user chose while the timeline is too narrow for that
@@ -75,9 +79,15 @@ export class TrackList {
 	// Recordings have no tracks, so it's hidden for them too
 	show() {
 		const isHidden = this.isHidden || this.studio.tabs.isFile;
+		const width = isHidden ? 0 : this.shownWidth;
 		const timeline = getElement("timeline");
-		timeline.classList.toggle("noHeaders", isHidden);
-		timeline.style.setProperty("--header-width", `${isHidden ? 0 : this.shownWidth}px`);
+		const piano = getElement("pianoRoll");
+		// Align the notes with their clips unless Piano is docked in a narrower column.
+		const keys = piano.clientWidth < timeline.clientWidth ? Math.min(width, Math.max(48, Math.round(piano.clientWidth * 0.45))) : width;
+		for (const panel of [timeline, piano]) {
+			panel.classList.toggle("noHeaders", isHidden);
+			panel.style.setProperty("--header-width", `${panel === piano ? keys : width}px`);
+		}
 		this.studio.view.queueDraw();
 	}
 

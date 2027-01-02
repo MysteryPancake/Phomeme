@@ -1,5 +1,6 @@
 // Text boxes for times and other numbers, which can also be dragged and scrolled
 
+import { uiY } from "./UiScale.js";
 import { getDragSpeed, isFine } from "./Controls.js";
 
 export const TIME_STEP = 0.1; // Seconds for each notch of the mouse wheel
@@ -37,12 +38,12 @@ export function addNumberEditing(input, onChange, actions, knob = null) {
 		if (e.button !== 0 || document.activeElement === input) return;
 		document.activeElement.blur();
 		input.setPointerCapture(e.pointerId);
-		drag = { y: e.clientY, distance: 0, seconds: 0, moved: false };
+		drag = { y: uiY(e), distance: 0, seconds: 0, moved: false };
 	});
 	input.addEventListener("pointermove", function(e) {
 		if (!drag) return;
-		const up = drag.y - e.clientY;
-		drag.y = e.clientY;
+		const up = drag.y - uiY(e);
+		drag.y = uiY(e);
 		drag.distance += Math.abs(up);
 		if (!drag.moved) {
 			if (drag.distance < 3) return;

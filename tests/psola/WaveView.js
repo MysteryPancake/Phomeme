@@ -130,8 +130,8 @@ export class WaveView {
 
 	drawPlayhead() {
 		const x = Math.round(this.toX(this.playhead)) + 0.5;
-		this.drawLine(x, "#ff9a3c");
-		this.context.fillStyle = "#ff9a3c";
+		this.drawLine(x, "#62b3ff");
+		this.context.fillStyle = "#62b3ff";
 		this.context.beginPath();
 		this.context.moveTo(x - 6, 0);
 		this.context.lineTo(x + 6, 0);

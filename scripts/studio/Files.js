@@ -1,6 +1,7 @@
 // The Files panel, and everything which can be done to the files in it. Every session shares them, and Library.js has the files
 // themselves
 
+import { uiBounds, uiX, uiY } from "./UiScale.js";
 import { clipEnd, getExtension, placeSources, removeExtension, removeGroup } from "./Clips.js";
 import { FileColumns, sortGroups } from "./FileColumns.js";
 import { getFileName, hasSameBytes, isSameLength, isSameName } from "./FileFinder.js";
@@ -9,7 +10,7 @@ import { getFileRows } from "./FileRows.js";
 import { isImage, readImage } from "./Image.js";
 import { areSameTiers } from "./Labels.js";
 import { getFileUses, getLeadKind } from "./Recordings.js";
-import { count, getElement } from "./Page.js";
+import { count, getElement, summarise } from "./Page.js";
 import { isUnsaved } from "./Project.js";
 import { getSessionFileIds, getHistory, getNextOrder } from "./Tab.js";
 import { findRecording, isTranscript, readEmbedded, readTranscript } from "./Transcripts.js";
@@ -188,7 +189,7 @@ export class Files {
 			this.keep(handles);
 			await this.import(blobs, place);
 		} catch (error) {
-			if (error.name !== "AbortError") this.studio.setStatus(`Couldn't import: ${error.message}`, true);
+			if (error.name !== "AbortError") this.studio.setStatus(`Couldn't import: ${error.message}`, "error");
 		}
 	}
 
@@ -209,7 +210,7 @@ export class Files {
 		const pairs = []; // Audio with the transcript which was inside it
 		// Videos are last, as their sound might be one of the other files
 		for (const blob of [...blobs].sort((a, b) => isVideo(a) - isVideo(b))) {
-			this.studio.setStatus(`Importing ${blob.name}...`, false, true);
+			this.studio.setStatus(`Importing ${blob.name}...`, "busy");
 			try {
 				if (isTranscript(blob.name)) added.set(blob, [this.addTranscript(blob.name, await readTranscript(blob.name, blob))]);
 				else if (isImage(blob)) added.set(blob, [await this.addImage(blob.name, blob)]);
@@ -234,7 +235,7 @@ export class Files {
 		const isNew = (file) => file.isListed && !known.has(file);
 		this.studio.fileHistory.record("importing", () => this.finishImport(files, files.filter(isNew), tab, place, pairs), files.filter(isNew));
 		this.studio.update();
-		this.studio.setStatus(problems.length > 0 ? problems.join(". ") : `Imported ${[...new Set(files.map((file) => file.name))].join(", ")}`, problems.length > 0);
+		this.studio.setStatus(problems.length > 0 ? summarise(problems) : `Imported ${[...new Set(files.map((file) => file.name))].join(", ")}`, problems.length > 0 ? "error" : "", problems.join("\n"));
 	}
 
 	// Groups what was imported and puts it on the timeline
@@ -355,19 +356,19 @@ export class Files {
 	// Missing audio and videos can be, as clips only need their length
 	async prepare(file) {
 		if (["waiting", "downloading"].includes(file.status)) {
-			this.studio.setStatus(`${file.name} is still downloading`, true);
+			this.studio.setStatus(`${file.name} is still downloading`, "warning");
 			return false;
 		}
 		if (file.status !== "ready") {
 			if (file.kind !== "transcript" && file.duration !== null) return true;
-			this.studio.setStatus(file.problem ? `${file.name} can't be used: ${file.problem}` : `${file.name} is missing`, true);
+			this.studio.setStatus(file.problem ? `${file.name} can't be used: ${file.problem}` : `${file.name} is missing`, "error");
 			return false;
 		}
 		if (file.kind === "video") return this.prepareVideo(file);
 		if (file.kind !== "audio") return true;
 		this.studio.decoded.touch(file);
 		if (file.buffer) return true;
-		this.studio.setStatus(`Loading ${file.name}...`, false, true);
+		this.studio.setStatus(`Loading ${file.name}...`, "busy");
 		const { blob } = file;
 		// Several things can ask for it at once
 		if (!file.decoding) file.decoding = this.library.decode(blob);
@@ -379,14 +380,14 @@ export class Files {
 		if (!buffer) {
 			Object.assign(file, { status: "failed", problem: PROBLEMS.audio });
 			this.studio.update();
-			this.studio.setStatus(`Couldn't load ${file.name}: ${file.problem}`, true);
+			this.studio.setStatus(`Couldn't load ${file.name}: ${file.problem}`, "error");
 			return false;
 		}
 		// Sessions remember how long it was, which is how a different file with the same name is noticed
 		if (file.duration !== null && !isSameLength(file.duration, buffer.duration)) {
 			Object.assign(file, { blob: null, status: "missing" });
 			this.studio.update();
-			this.studio.setStatus(`${file.name} isn't the same length as before, so it counts as missing`, true);
+			this.studio.setStatus(`${file.name} has a different length now, so it wasn't used`, "warning");
 			return true;
 		}
 		this.fill(file, file.path, blob, buffer);
@@ -400,12 +401,12 @@ export class Files {
 	// Those from presets aren't downloaded, so this is when their length is found out
 	async prepareVideo(file) {
 		if (file.duration !== null) return true;
-		this.studio.setStatus(`Loading ${file.name}...`, false, true);
+		this.studio.setStatus(`Loading ${file.name}...`, "busy");
 		const contents = await readVideo(file.blob || file.path);
 		if (contents) file.duration = contents.duration;
 		else Object.assign(file, { status: "failed", problem: PROBLEMS.video });
 		this.studio.update();
-		this.studio.setStatus(contents ? `Loaded ${file.name}` : `Couldn't load ${file.name}: ${file.problem}`, !contents);
+		this.studio.setStatus(contents ? `Loaded ${file.name}` : `Couldn't load ${file.name}: ${file.problem}`, contents ? "" : "error");
 		this.studio.fileGroups.checkLength(file);
 		return Boolean(contents);
 	}
@@ -448,8 +449,8 @@ export class Files {
 			return chosen ? this.studio.fileGroups.getGroupedAudio(chosen.file.id) : null;
 		}
 		if (!getElement("lanesWindow").contains(e.target)) return null;
-		const box = getElement("lanes").getBoundingClientRect();
-		const [x, y] = [e.clientX - box.left, e.clientY - box.top];
+		const box = uiBounds(getElement("lanes"));
+		const [x, y] = [uiX(e) - box.left, uiY(e) - box.top];
 		const hit = this.view.findClip(x, y);
 		return hit ? this.getClipAudio(hit.clip) : null;
 	}

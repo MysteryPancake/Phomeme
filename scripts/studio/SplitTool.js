@@ -6,6 +6,7 @@ import { canSplit, clipEnd, fromRecordingTime, linkedIds, toRecordingTime } from
 import { editBoundaries, findJoinable, findJoinableAt, findNeighbour, findOverlap, getBoundaryStep, keepHalves, keepMerged } from "./Neighbours.js";
 import { splitAt } from "./Sentences.js";
 import { findCutTime, noteSpan, toNumber } from "./Notes.js";
+import { SplitDrag } from "./TimelineDrags.js";
 
 const JOIN_REACH = 4; // Pixels from an edge which join it, the same as double clicking with the select tool
 const MOST_REACH = 1 / 4; // Of a clip or note for that, so small ones can still be split
@@ -14,7 +15,7 @@ const SAME_PLACE = 6; // Pixels between two clicks which count as that
 const WIDEST_GAP = 0.3; // Seconds of noise or silence between two notes which can be clicked to join them, such as an "s"
 const OTHER_EDGES = 0.5; // How visible the edges which aren't under the mouse are
 const CURSORS = { split: "text", join: "pointer", merge: "pointer", separate: "pointer", none: "not-allowed" };
-const TOO_CLOSE = "That's too close to the edge of the clip to split it";
+const TOO_CLOSE = "That's too close to the edge to split";
 const JOIN_COLOR = "rgba(255, 255, 255, 0.4)";
 
 export function getSplitCursor(plan) {
@@ -120,7 +121,7 @@ export class ClipSplitting {
 		const { input, view } = this;
 		input.actions.activateRow(view.toRow(point.y));
 		view.lanes.setPointerCapture(e.pointerId);
-		input.drag = { type: "split", startY: point.y, point: point, moved: false };
+		input.drag = new SplitDrag(input, point);
 		view.queueDraw();
 		return true;
 	}
@@ -218,7 +219,7 @@ export class NoteSplitting {
 		if (!found) return null;
 		const time = roll.view.toTime(x);
 		const cut = this.placeCut(found, time);
-		if (!cut) return { type: "none", clip: found.clip, message: "That's too close to the end of the note to split it" };
+		if (!cut) return { type: "none", clip: found.clip, message: "That's too close to the edge to split" };
 		const isSame = ({ clip, note }) => clip.id === found.clip.id && note.index === found.note.index;
 		const others = splitsAll ? editing.findNotesAt(time).filter((item) => !isSame(item)).map((item) => this.placeCut(item, time)).filter(Boolean) : [];
 		return { type: "split", clip: found.clip, cuts: [cut, ...others] };
@@ -263,7 +264,7 @@ export class NoteSplitting {
 	apply({ type, cuts, edges, clipCuts, message }) {
 		const { editing } = this;
 		if (message) {
-			this.studio.setStatus(message);
+			this.studio.setStatus(message, "warning");
 			return;
 		}
 		if (type === "separate") {

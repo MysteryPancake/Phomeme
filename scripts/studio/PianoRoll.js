@@ -1,8 +1,7 @@
-// The piano roll below the tracks, which shows the notes of every selected track, with the others as ghosts. It has the same zoom, position and ruler as the tracks,
-// so each note is right below its clip. Notes.js decides what the notes are, and NoteEditing.js changes them
+// The Piano panel shares the visible time range with the tracks. Notes.js finds the notes and NoteEditing.js changes them.
 
+import { uiBounds, uiY } from "./UiScale.js";
 import { clipEnd, findById, fromRecordingTime, getRangeTracks, getSourceEnd, TRACK_COLORS, toRecordingTime } from "./Clips.js";
-import { addSplitDragging } from "./Controls.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { NoteEditing } from "./NoteEditing.js";
 import { touches } from "./ClipJoins.js";
@@ -18,19 +17,17 @@ import { Rows } from "./Tunings.js";
 import { loadSetting, saveSetting } from "./Storage.js";
 
 const KEY = "phomeme-piano-roll"; // Where the browser remembers it
-const USUAL_SHARE = 0.5;
 const USUAL_ROW = 16; // Pixels for each semitone
 const [SMALLEST_ROW, TALLEST_ROW] = [6, 48];
 const MOST_ZOOM = 8; // How many times taller than that it can be for tunings with more steps
 const THINNEST_LINES = 3; // Pixels in each row, before the lines between them would hide the rows
-const [SMALLEST_TRACKS, SMALLEST_ROLL] = [80, 80]; // Pixels
 const [LOWEST, HIGHEST] = [12, 143]; // C0 to B10
 const CORNER_GAP = 16; // Pixels from the middle of the spinner to the edges
 const USUAL_MIDDLE = 54; // F#3, around where voices are. It starts here, until there are notes to scroll to
 const WIDEST_KEYS = 104; // Pixels. The name of the track is beside them if there's more room
 const BLACK_LENGTH = 0.63; // Of a white key
 const KEYS_MARGIN = 3; // Semitones past the screen, so white keys know about the black ones beside them
-const HELD_COLOR = "#ff9a3c"; // The same as --accent in theme.css
+const HELD_COLOR = "#62b3ff"; // The same as --accent in theme.css
 const SMALLEST_NAME = 12; // Pixels in a key for its name to fit
 const MARGIN = 1; // Seconds to search on each side of the screen, as notes can change until all of them is known
 const LOUDNESS_WINDOW = 0.016; // Seconds, or the outlines of notes would follow every wave
@@ -52,7 +49,7 @@ const OTHER_STRENGTH = 0.6; // Of other selected tracks, behind the one in front
 const FIT_MARGIN = 2.5; // Semitones above and below the notes Auto-Fit shows, so they aren't cut off
 const FIT_SPAN = 12; // The fewest semitones it shows, or a single note would fill the screen
 const FIT_TIME = 120; // Milliseconds to cover most of the distance
-const BUTTONS_ROOM = 92; // Pixels beside the keys for the buttons
+const BUTTONS_ROOM = 66; // Pixels beside the keys for the buttons
 const CUT_REACH = 1; // Pixels from a note to the edge of its clip, if it's cut there
 const LEAST_HEARD = 1e-6; // Seconds of a note inside its clip, or rounding could leave notes which were cut off
 const LEAST_COVERED = 0.02; // Seconds of a note a range has to cover. Words end at the closest peak, so selecting one can reach slightly into the next
@@ -60,12 +57,20 @@ const LEAST_COVERED = 0.02; // Seconds of a note a range has to cover. Words end
 export class PianoRoll {
 	constructor(studio) {
 		this.studio = studio;
-		this.view = studio.view;
-		for (const id of ["timeline", "scroller", "pianoEdge", "pianoRoll", "pianoRows", "pianoWindow", "pianoKeys", "pianoNotes", "pianoButtons"]) {
+		const { view, docking } = studio;
+		for (const id of ["pianoRoll", "pianoRows", "pianoWindow", "pianoKeys", "pianoNotes", "pianoButtons"]) {
 			this[id] = getElement(id);
 		}
-		this.isShown = true; // What the user chose. Recordings never have one
-		this.share = USUAL_SHARE; // How much of the height below the ruler it takes up
+		// Drawing and hit testing use the same time conversions, even if docked at different widths.
+		// Keep the shared timeline state live, but measure seconds per pixel on this canvas.
+		this.view = Object.create(view, {
+			width: { get: () => Math.max(1, this.pianoNotes.clientWidth) },
+			zoom: { get: () => view.zoom * this.timeScale },
+			queueDraw: { value: () => view.queueDraw() },
+			getTicks: { value: () => view.getTicks() },
+			snapLine: { get: () => view.snapLine, set: (line) => { view.snapLine = line; } }
+		});
+		this.timeScale = 1;
 		this.rowHeight = USUAL_ROW;
 		this.showsGhosts = true; // The notes of other tracks and those which aren't in the selected clips or range, which can only be looked at
 		this.known = new WeakMap(); // Notes by the pieces of a pitch line they're from, which are replaced whenever they change
@@ -74,74 +79,62 @@ export class PianoRoll {
 		this.fitsNotes = true; // Auto-Fit
 		this.fitted = null; // What Auto-Fit last saw, see updateFit
 		this.fitGlide = null; // While it's moving: { top, bottom, target, time, scrollTop, rowHeight }
-		const { share, isShown, rowHeight, showsGhosts, fitsNotes } = loadSetting(KEY) || {};
-		if (Number.isFinite(share)) this.share = Math.max(0, Math.min(1, share));
+		const { docked, isShown, rowHeight, showsGhosts, fitsNotes } = loadSetting(KEY) || {};
 		if (Number.isFinite(rowHeight)) this.rowHeight = Math.max(SMALLEST_ROW, Math.min(TALLEST_ROW * MOST_ZOOM, rowHeight));
-		this.isShown = isShown !== false;
+
 		this.fitsNotes = fitsNotes !== false;
 		this.showsGhosts = showsGhosts !== false;
 		this.spinners = new Spinners(this.pianoNotes);
-		this.view.onDraw = () => this.draw();
-		addSplitDragging(this.pianoEdge, {
-			getHeight: () => this.pianoRoll.offsetHeight,
-			getTotal: () => this.room,
-			getShare: () => this.share,
-			change: (share) => this.change(share),
-			save: () => this.save(),
-			reset: () => this.change(USUAL_SHARE)
-		});
+		view.onDraw = () => this.draw();
+		// Older layouts kept the piano inside Timeline. Keep the user's other panel positions.
+		if (!docked) {
+			if (isShown === false && docking.isOpen("piano")) docking.close("piano");
+			else if (isShown !== false && !docking.isOpen("piano")) docking.open("piano");
+			this.save();
+		}
 		this.pianoRoll.addEventListener("scroll", () => this.view.queueDraw());
 		this.pianoKeys.addEventListener("wheel", (e) => this.turnWheel(e), { passive: false });
-		this.pianoRoll.addEventListener("wheel", (e) => studio.input.turnWheel(e, this.pianoRoll), { passive: false });
+		this.pianoRoll.addEventListener("wheel", (e) => studio.input.turnWheel(e, this.pianoRoll, this.pianoNotes), { passive: false });
 		getElement("ghostNotes").addEventListener("click", () => this.setGhosts(!this.showsGhosts));
 		getElement("autoFit").addEventListener("click", () => this.setFitting(!this.fitsNotes));
 		this.showButtons();
 		this.editing = new NoteEditing(this);
 		this.keys = new PianoKeys(this);
-		new ResizeObserver(() => this.layOut()).observe(this.timeline);
-		this.layOut();
+		new ResizeObserver(() => view.queueDraw()).observe(this.pianoRoll);
+		docking.onRender(() => {
+			if (!docking.isVisible("piano")) {
+				this.editing.cancel();
+				this.editing.hover = null;
+				this.keys.release();
+				if (studio.area === "notes") studio.setArea("clips");
+			}
+			view.queueDraw();
+		});
 	}
 
-	/* Its size */
-
-	// The height shared with the tracks
-	get room() {
-		return this.timeline.clientHeight - this.scroller.offsetTop - this.pianoEdge.offsetHeight;
+	get isShown() {
+		return this.studio.docking.isOpen("piano");
 	}
 
-	layOut() {
-		if (this.timeline.clientHeight === 0) return; // Behind another tab
-		const isShown = this.isShown && !this.studio.tabs.isFile;
-		this.pianoEdge.hidden = !isShown;
-		this.pianoRoll.hidden = !isShown;
-		if (isShown) this.pianoRoll.style.height = `${Math.round(Math.max(SMALLEST_ROLL, Math.min(this.room - SMALLEST_TRACKS, this.room * this.share)))}px`;
-		this.view.queueDraw();
-	}
-
-	change(share) {
-		this.share = Math.max(0, Math.min(1, share));
-		this.layOut();
-	}
-
-	toggle(isShown = !this.isShown) {
-		this.isShown = isShown;
-		this.place = null;
-		this.layOut();
-		this.save();
+	toggle() {
+		const { docking } = this.studio;
+		if (this.isShown) docking.close("piano");
+		else docking.open("piano");
 	}
 
 	reset() {
-		this.share = USUAL_SHARE;
 		this.rowHeight = USUAL_ROW;
 		this.showsGhosts = true;
 		this.fitsNotes = true;
 		this.fitted = null;
 		this.showButtons();
-		this.toggle(true);
+		this.place = null;
+		this.save();
+		this.view.queueDraw();
 	}
 
 	save() {
-		saveSetting(KEY, { share: this.share, isShown: this.isShown, rowHeight: this.rowHeight, showsGhosts: this.showsGhosts, fitsNotes: this.fitsNotes });
+		saveSetting(KEY, { docked: true, rowHeight: this.rowHeight, showsGhosts: this.showsGhosts, fitsNotes: this.fitsNotes });
 	}
 
 	/* Which tracks it shows */
@@ -188,12 +181,18 @@ export class PianoRoll {
 		return covered > 0 && covered >= Math.min(LEAST_COVERED, (last - first) / 2, (range.end - range.start) / 2);
 	}
 
-	// The tracks whose notes can be changed, with the one in front first. That's every track in the range, or with a selected clip. Selected notes also keep theirs when one on another track is pressed
+	// Puts muted tracks behind the rest, including those silenced by solo, as their notes are greyed out. Takes a list from front to back
+	sortSilenced(list, getTrack = (track) => track) {
+		const { state } = this.view.project;
+		return list.sort((a, b) => isSilenced(state, getTrack(a)) - isSilenced(state, getTrack(b)));
+	}
+
+	// The tracks whose notes can be changed, with the one in front first. That's the selected track unless it's silenced, then every track in the range, or with a selected clip. Selected notes also keep theirs when one on another track is pressed
 	get editable() {
 		const { state } = this.view.project;
 		const ids = new Set(this.range ? getRangeTracks(state, this.range) : state.clips.filter(({ id }) => this.view.selection.has(id)).map(({ track }) => track));
 		for (const id of this.editing.heldTracks) ids.add(id);
-		return [this.track, ...state.tracks.filter((track) => track !== this.track && ids.has(track.id)).reverse()].filter(Boolean);
+		return this.sortSilenced([this.track, ...state.tracks.filter((track) => track !== this.track && ids.has(track.id)).reverse()].filter(Boolean));
 	}
 
 	// The other tracks, which are only to look at
@@ -203,7 +202,7 @@ export class PianoRoll {
 		return this.view.project.state.tracks.filter((track) => !editable.includes(track));
 	}
 
-	// Which note is at a point, as { clip, note }, or null. Ghosts don't count, and the selected track is in front
+	// Which note is at a point, as { clip, note }, or null. Ghosts don't count, and it's the one drawn in front
 	findNote(x, y) {
 		for (const { clip, left, right, notes } of this.editable.flatMap((track) => this.getShown(track).reverse())) {
 			if (x < left || x > right) continue;
@@ -263,7 +262,7 @@ export class PianoRoll {
 
 	// Keeps what's under the mouse in place
 	zoomRows(e) {
-		this.setRowHeight(this.rowHeight * Math.exp(-(e.deltaY || e.deltaX) * 0.002), e.clientY - this.pianoKeys.getBoundingClientRect().top);
+		this.setRowHeight(this.rowHeight * Math.exp(-(e.deltaY || e.deltaX) * 0.002), uiY(e) - uiBounds(this.pianoKeys).top);
 	}
 
 	/* Auto-Fit, which moves up and down and changes the height of the rows so every note on screen fits, including ghosts */
@@ -354,15 +353,23 @@ export class PianoRoll {
 	}
 
 	getMenu(e) {
+		if (e.target === this.pianoNotes) {
+			const items = this.editing.getMenuItems(e);
+			if (items) return items;
+		}
+		const keys = e.target === this.pianoKeys;
+		const reset = { label: "Reset key height", disabled: this.rowHeight === USUAL_ROW, action: () => this.setRowHeight(USUAL_ROW) };
 		const shown = this.getPitches();
 		return [
-			...this.editing.getMenuItems(e),
-			null,
-			{ label: "Reset key height", disabled: this.rowHeight === USUAL_ROW, action: () => this.setRowHeight(USUAL_ROW) },
+			...(keys ? [reset, null] : []),
+			this.studio.getItem("paste"),
+			this.editing.getSelectAllItem(),
 			null,
 			this.studio.getItem("ghostNotes"),
 			this.studio.getItem("autoFit"),
 			this.studio.getItem("tuning"),
+			null,
+			...(!keys ? [reset] : []),
 			{ label: "Scroll to notes", disabled: shown.length === 0, action: () => this.reveal(shown, true) },
 			this.studio.getItem("fit"),
 			null,
@@ -512,7 +519,8 @@ export class PianoRoll {
 		const tracks = this.editable.map((track) => ({ track: track, items: this.getShown(track), isGhost: false }));
 		const outside = this.showsGhosts && this.focus ? tracks.map(({ track, items }) => ({ track: track, items: items.map((item) => ({ ...item, notes: item.outside })), isGhost: true })) : [];
 		// What's selected has nothing to do with the other tracks
-		return [...tracks, ...outside, ...this.ghosts.map((track) => ({ track: track, items: this.getShown(track, null), isGhost: true }))];
+		const others = this.ghosts.map((track) => ({ track: track, items: this.getShown(track, null), isGhost: true }));
+		return [...tracks, ...this.sortSilenced([...outside, ...others], ({ track }) => track)];
 	}
 
 	/* Drawing */
@@ -530,13 +538,14 @@ export class PianoRoll {
 	draw() {
 		this.editing.checkTab();
 		this.editing.edges.searchSlide();
-		if (this.pianoRoll.hidden || this.pianoRoll.clientHeight === 0) return;
+		if (!this.pianoRoll.clientHeight) return;
+		this.timeScale = this.studio.view.width / this.view.width;
 		this.pianoRows.style.height = `${this.fullHeight}px`;
 		this.pianoWindow.style.height = `${this.pianoRoll.clientHeight}px`;
 		if (!this.hasScrolled) this.pianoRoll.scrollTop += this.toY(USUAL_MIDDLE) - this.pianoRoll.clientHeight / 2;
 		this.hasScrolled = true;
 		const { view, track } = this;
-		// The selected track is searched first, but drawn last
+		// What's in front is searched first, but drawn last
 		const layers = this.getLayers();
 		const { wanted } = view.library.pitchLines;
 		const count = wanted.length;

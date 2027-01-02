@@ -1,5 +1,6 @@
 // Selecting notes on the piano roll, moving them up or down, splitting, joining and deleting them, and changing how far their pitch drifts. Glides.js changes how long it takes between them, including crossfades. NoteEdges.js changes when they start and end. Only that, deleting notes and changing crossfades can change clips. What's stored is described at the end of Notes.js
 
+import { uiBounds, uiX, uiY } from "./UiScale.js";
 import { editBoundaries } from "./Neighbours.js";
 import { canSplit, splitClips, clipEnd, copyParts, findById, fromRecordingTime, pasteClips, removeParts, ripplePasteClips, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
 import { formatPitch } from "./MixControls.js";
@@ -263,7 +264,7 @@ export class NoteEditing {
 	// Selects what those commands change. Returns whether there was anything
 	startTuning() {
 		if (!this.canTune) {
-			this.studio.setStatus("Select some notes or put the mouse over one first");
+			this.studio.setStatus("Select some notes first", "warning");
 			return false;
 		}
 		if (this.canStep) return true;
@@ -469,7 +470,7 @@ export class NoteEditing {
 
 	split(cut = this.cut) {
 		if (!cut) {
-			this.studio.setStatus(this.hovered ? "That's too close to the end of the note to split it" : "Put the mouse or playhead over a note to split it there");
+			this.studio.setStatus(this.hovered ? "That's too close to the edge to split" : "Put the mouse or playhead over a note first", "warning");
 			return;
 		}
 		this.studio.setArea("notes");
@@ -717,7 +718,7 @@ export class NoteEditing {
 			return;
 		}
 		if (lists.length === 0) {
-			this.studio.setStatus("Put the mouse or playhead over a note to join it to the one beside it, or select several");
+			this.studio.setStatus("Put the mouse or playhead over a note first", "warning");
 			return;
 		}
 		this.studio.setArea("notes");
@@ -816,28 +817,36 @@ export class NoteEditing {
 		this.studio.setStatus(`Deleted ${count(total, "note")}`);
 	}
 
+	getSelectAllItem() {
+		return { label: "Select all notes", disabled: this.roll.editable.every((track) => this.roll.getAllNotes(track).length === 0), action: () => {
+			this.studio.setArea("notes");
+			this.selectAll();
+		} };
+	}
+
 	getMenuItems(e) {
-		const { selected } = this;
 		this.hover = this.getPoint(e);
 		const glide = this.glides.find(this.hover);
+		const cut = this.findCut(this.hover);
+		if (!this.hovered && !cut && !glide) return null;
+		const { selected, joinable, joinableCuts } = this;
 		const glides = (glide ? this.glides.getGroup(glide) : this.glides.selected).filter(({ stored }) => stored);
-		const [cut, joinable, cuts] = [this.findCut(this.hover), this.joinable, this.joinableCuts]; // The mouse won't be there once the menu is used
+		// Capture the cut and joins now, before the pointer moves into the menu.
 		return [
-			{ label: this.separates(cut) ? "Separate notes" : "Split note here", disabled: !cut, action: () => this.split(cut) },
-			{ label: "Join notes", disabled: joinable.length + cuts.length === 0, action: () => this.join(joinable, cuts) },
+			this.studio.getItem("split", { label: this.separates(cut) ? "Separate notes" : "Split note here", disabled: !cut, action: () => this.split(cut) }),
+			this.studio.getItem("join", { label: "Join notes", disabled: joinable.length + joinableCuts.length === 0, action: () => this.join(joinable, joinableCuts) }),
+			null,
 			this.studio.getItem("snapNotes"),
 			this.studio.getItem("flattenNotes"),
 			{ label: selected.length > 1 ? `Reset pitch of ${count(selected.length, "note")}` : "Reset pitch of note", disabled: !selected.some(({ note }) => note.shift !== 1 || note.drift !== 1) && !this.glides.selected.some(({ stored, crossfade }) => stored && !crossfade), action: () => this.reset() },
 			{ label: glides.length > 1 ? `Reset ${count(glides.length, "pitch glide")}` : "Reset pitch glide", disabled: glides.length === 0, action: () => this.glides.reset(glides) },
-			{ label: "Select all notes", disabled: this.roll.editable.every((track) => this.roll.getAllNotes(track).length === 0), action: () => {
-				this.studio.setArea("notes");
-				this.selectAll();
-			} },
 			null,
 			this.studio.getItem("cut"),
 			this.studio.getItem("copy"),
 			this.studio.getItem("paste"),
 			this.studio.getItem("duplicate"),
+			null,
+			this.getSelectAllItem(),
 			null,
 			this.studio.getItem("delete"),
 			this.studio.getItem("rippleDelete")
@@ -847,8 +856,8 @@ export class NoteEditing {
 	/* The mouse */
 
 	getPoint(e) {
-		const box = this.roll.pianoNotes.getBoundingClientRect();
-		return { x: e.clientX - box.left, y: e.clientY - box.top };
+		const box = uiBounds(this.roll.pianoNotes);
+		return { x: uiX(e) - box.left, y: uiY(e) - box.top };
 	}
 
 	// Right clicking a note selects it, unless it already is

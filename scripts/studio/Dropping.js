@@ -1,5 +1,6 @@
 // Dragging things onto the page: files from the Files panel or anywhere else, and alternatives from the Sentence panel
 
+import { uiBounds, uiX, uiY } from "./UiScale.js";
 import { mouseMatches } from "./MouseBindings.js";
 import { getElement } from "./Page.js";
 import { isTranscript } from "./Transcripts.js";
@@ -84,8 +85,8 @@ export class Dropping {
 
 	// Where files would go on the timeline if they were dropped at the mouse
 	getPlace(e) {
-		const box = getElement("lanesWindow").getBoundingClientRect();
-		const row = this.view.toRow(e.clientY - box.top);
-		return { row: row, start: this.input.snapTime(Math.max(0, this.view.toTime(e.clientX - box.left)), mouseMatches("ignoreSnap", e), [this.view.playhead], row) };
+		const box = uiBounds(getElement("lanesWindow"));
+		const row = this.view.toRow(uiY(e) - box.top);
+		return { row: row, start: this.input.snapTime(Math.max(0, this.view.toTime(uiX(e) - box.left)), mouseMatches("ignoreSnap", e), [this.view.playhead], row) };
 	}
 }

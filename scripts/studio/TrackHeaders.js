@@ -1,5 +1,6 @@
 // The names, buttons and dials on the left of the tracks
 
+import { uiBounds, uiX, uiY } from "./UiScale.js";
 import { findById, getHeight, getScaleLimits, moveTrack, rowToY, scaleHeights, setHeight, TRACK_COLORS, yToRow } from "./Clips.js";
 import { getDragSpeed } from "./Controls.js";
 import { Meter } from "./Meter.js";
@@ -128,7 +129,7 @@ export class TrackHeaders {
 			this.actions.activate(found.id);
 			if (!found.isBare) return;
 			this.actions.pick(found.id);
-			if (e.button === 0) this.drag = { id: found.id, x: e.clientX, y: e.clientY, moved: false };
+			if (e.button === 0) this.drag = { id: found.id, x: uiX(e), y: uiY(e), moved: false };
 		});
 		// These are on the window because a fast mouse can leave before it counts as dragging. Capturing it any earlier
 		// would send clicks to the container. The headers can't capture it, because they get rearranged on the way
@@ -136,8 +137,8 @@ export class TrackHeaders {
 			const drag = this.drag;
 			if (!drag) return;
 			const isStarting = !drag.moved;
-			if (isStarting && Math.abs(e.clientY - drag.y) < DRAG_START) return;
-			drag.y = e.clientY;
+			if (isStarting && Math.abs(uiY(e) - drag.y) < DRAG_START) return;
+			drag.y = uiY(e);
 			if (!isStarting) return this.moveDragged();
 			drag.moved = true;
 			// Adding tracks makes more room to scroll, so without a limit holding it at the bottom would add them forever
@@ -168,14 +169,14 @@ export class TrackHeaders {
 			const { id } = this.find(e.target);
 			this.actions.activate(id);
 			e.target.setPointerCapture(e.pointerId);
-			this.resizing = { id: id, y: e.clientY, height: getHeight(findById(this.project.state.tracks, id)) };
+			this.resizing = { id: id, y: uiY(e), height: getHeight(findById(this.project.state.tracks, id)) };
 			this.project.begin();
 		}, true);
 		this.container.addEventListener("pointermove", (e) => {
 			const resizing = this.resizing;
 			if (!resizing) return;
-			resizing.height += (e.clientY - resizing.y) * getDragSpeed(e);
-			resizing.y = e.clientY;
+			resizing.height += (uiY(e) - resizing.y) * getDragSpeed(e);
+			resizing.y = uiY(e);
 			this.project.update((state) => setHeight(findById(state.tracks, resizing.id), resizing.height));
 		});
 		this.container.addEventListener("pointerup", () => {
@@ -225,7 +226,7 @@ export class TrackHeaders {
 
 		const scroller = this.container.parentElement;
 		const { tracks } = this.project.state;
-		const y = e.clientY - this.container.getBoundingClientRect().top;
+		const y = uiY(e) - uiBounds(this.container).top;
 		const row = yToRow(tracks, y);
 		const fraction = (y - rowToY(tracks, row)) / getHeight(tracks[row]);
 		const top = scroller.scrollTop;
@@ -245,7 +246,7 @@ export class TrackHeaders {
 	moveDragged() {
 		// Uses the heights from before it moved. Otherwise swapping with a taller track could put the mouse over that
 		// track again, and they'd keep swapping back
-		const row = yToRow(this.drag.tracks, this.drag.y - this.container.getBoundingClientRect().top);
+		const row = yToRow(this.drag.tracks, this.drag.y - uiBounds(this.container).top);
 		this.project.update((state) => moveTrack(state, this.drag.id, Math.min(this.drag.lastRow, row)));
 	}
 
@@ -253,7 +254,7 @@ export class TrackHeaders {
 		requestAnimationFrame(() => {
 			if (!this.drag) return;
 			const scroller = this.container.parentElement;
-			const box = scroller.getBoundingClientRect();
+			const box = uiBounds(scroller);
 			const past = Math.max(0, this.drag.y - box.bottom + 20) + Math.min(0, this.drag.y - box.top - 20);
 			if (past !== 0) {
 				scroller.scrollTop += past * 0.2;
@@ -301,7 +302,5 @@ export class TrackHeaders {
 			}
 			header.mix.show([track.volume], [track.pan]);
 		});
-		// Lines up the empty rows below the last track
-		this.container.style.backgroundPositionY = `${rowToY(tracks, tracks.length)}px`;
 	}
 }

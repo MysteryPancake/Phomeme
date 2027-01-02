@@ -7,6 +7,7 @@
 import { removeExtension } from "./Clips.js";
 import { Crossfades } from "./Crossfades.js";
 import { getFileName } from "./FileFinder.js";
+import { ImageCache } from "./Image.js";
 import { areSameTiers } from "./Labels.js";
 import { getLeadKind, KINDS } from "./Recordings.js";
 import { GrowingPeaks, Peaks } from "./Peaks.js";
@@ -18,6 +19,8 @@ import { getTiersEnd, getTranscriptLength } from "./Transcripts.js";
 import { VoiceWorker } from "./VoiceWorker.js";
 import { createWav } from "./Wav.js";
 import { readAdpcm } from "./WavReader.js";
+
+const THUMBNAIL_SIZE = { width: 640, height: 360 }; // Pixels, for images on clips
 
 function createPeaks(buffer) {
 	const channels = [];
@@ -63,6 +66,7 @@ export class Library {
 		const voices = new VoiceWorker();
 		this.pitchLines = new PitchLines(voices);
 		this.spectrogram = new Spectrogram();
+		this.thumbnails = new ImageCache(THUMBNAIL_SIZE, () => {}); // The images on clips
 		this.shifter = new Shifter(this, voices); // The sound of clips which were stretched or had their pitch changed
 		this.crossfades = new Crossfades(this, voices);
 		this.softensCuts = true; // If the ends of clips get a tiny fade, see findPops in Crossfades.js
@@ -237,7 +241,7 @@ export class Library {
 
 	// Why files can't be grouped, or null if they can. Files can be added to those which are already grouped, if it has none of that kind
 	getGroupProblem(files) {
-		if (files.length < 2) return "Select the files to group first, such as some audio and its transcript";
+		if (files.length < 2) return "Select at least two files to group";
 		const group = this.getGroup(files[0].id);
 		if (group && files.every((file) => this.getGroup(file.id) === group)) return "They're already grouped";
 		const findExtra = (files) => files.find((file, i) => files.some((other, j) => j < i && other.kind === file.kind));
@@ -247,7 +251,7 @@ export class Library {
 		if (findExtra(all)) return `${files.find((file) => this.getGroup(file.id)).name} is already grouped. Ungroup it first`;
 		const [lead, ...others] = this.sort(all);
 		const long = others.find((file) => this.isTooLong(file, lead));
-		return long ? `${long.name} is longer than ${lead.name}, so it's probably for something else` : null;
+		return long ? `${long.name} is longer than ${lead.name}` : null;
 	}
 
 	// Only transcripts can be. Aligners can disagree slightly about where the audio ends. It can't be checked until both are known

@@ -1,6 +1,8 @@
 // A small picture of the whole timeline with a box around what's visible.
 // Drag the box to scroll, drag its ends to zoom, or press elsewhere to jump there
 
+import { pixelRatio, uiBounds, uiX } from "./UiScale.js";
+
 const HANDLE_REACH = 9; // How close to an end counts as grabbing it
 const SMALLEST_BOX = 24; // The box stays big enough to grab when zoomed in far
 
@@ -56,7 +58,7 @@ export class Overview {
 
 	addDragging() {
 		const canvas = this.canvas;
-		const toX = (e) => e.clientX - canvas.getBoundingClientRect().left;
+		const toX = (e) => uiX(e) - uiBounds(canvas).left;
 		const showCursor = (e) => {
 			canvas.style.cursor = { start: "ew-resize", end: "ew-resize", middle: "grab", outside: "pointer" }[this.findPart(toX(e))];
 		};
@@ -144,7 +146,7 @@ export class Overview {
 		this.latest = [start, length, total, playhead];
 		// The total gets smaller while scrolling back from past the end, but that would move the box away from the mouse
 		Object.assign(this, { start, length, total: this.drag ? Math.max(total, this.drag.total) : total });
-		const ratio = window.devicePixelRatio || 1;
+		const ratio = pixelRatio();
 		const context = this.context;
 		this.width = this.canvas.clientWidth;
 		const height = this.canvas.clientHeight;
@@ -157,7 +159,7 @@ export class Overview {
 		const box = this.getBox();
 		context.fillStyle = "rgba(255, 255, 255, 0.16)";
 		context.fillRect(box.start, 0, box.end - box.start, height);
-		context.fillStyle = "#ff9a3c";
+		context.fillStyle = "#62b3ff";
 		context.fillRect(Math.round(this.margin + playhead * this.scale), 0, 1, height);
 	}
 }
