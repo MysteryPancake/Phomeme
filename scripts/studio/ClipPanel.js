@@ -1,7 +1,7 @@
 // The Clip panel, which has the settings of whatever clips are selected
 
 import { windowNames } from "../psola/Psola.js";
-import { clipEnd, getSound, moveClips, setSoundOption, shiftFormants, shiftPitch, stretchClips, trimLinked } from "./Clips.js";
+import { clipEnd, getSound, isShifted, moveClips, setSoundOption, shiftFormants, shiftPitch, stretchClips, trimLinked } from "./Clips.js";
 import { toggleMenu } from "./Menu.js";
 import { MixControls, ShiftControls } from "./MixControls.js";
 import { addNumberEditing, TIME_STEP } from "./NumberEditing.js";
@@ -136,6 +136,11 @@ export class ClipPanel {
 		getElement("clipBlend").checked = get("blend") === true;
 		getElement("clipBlend").indeterminate = get("blend") === null;
 		getElement("clipWindow").firstElementChild.textContent = get("window") === null ? "Varies" : capitalize(get("window"));
+		// Images, and videos and transcripts by themselves, have nothing to hear. They can still be stretched and reversed
+		const isSilent = !clips.some((clip) => this.view.getFiles(clip).audio);
+		for (const knob of [this.mix.volume, this.mix.pan, this.shift.pitch, this.shift.formants]) knob.setDisabled(isSilent);
+		// These do nothing until something else about the sound is changed
+		for (const id of ["clipBlend", "clipWindow"]) getElement(id).disabled = !clips.some((clip) => isShifted(clip) && this.view.getFiles(clip).audio);
 		getElement("openDetection").disabled = clips.length > 1 || !this.view.getFiles(clips[0]).audio;
 	}
 }

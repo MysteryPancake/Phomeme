@@ -11,6 +11,7 @@ function getSize({ channels }) {
 	return channels.reduce((total, samples) => total + samples.byteLength, 0);
 }
 
+// Returns how many bytes are remembered now
 function keep(key, result) {
 	kept.delete(key);
 	kept.set(key, result);
@@ -20,6 +21,7 @@ function keep(key, result) {
 		total -= getSize(result);
 		kept.delete(other);
 	}
+	return total;
 }
 
 onmessage = function({ data }) {
@@ -44,7 +46,7 @@ onmessage = function({ data }) {
 		const key = JSON.stringify([source, same]);
 		const { channels: made, grains } = voice.render(channels, first, others, kept.get(key));
 		// These are sent to the page and might be turned around, so this needs its own
-		keep(key, { channels: made.map((samples) => samples.slice()), grains: grains });
+		const size = keep(key, { channels: made.map((samples) => samples.slice()), grains: grains });
 		const voiced = grains.filter(({ kind }) => kind === Kind.VOICED);
 		let marks = voiced.map(({ output }) => output);
 		// How far each window goes to the left and right. Two peaks can be blended, so this is whichever is louder
@@ -54,7 +56,7 @@ onmessage = function({ data }) {
 			marks = marks.map((mark) => made[0].length - 1 - mark);
 			reaches = reaches.map(([left, right]) => [right, left]);
 		}
-		postMessage({ id: id, result: { channels: made, marks: marks, reaches: reaches } }, made.map((samples) => samples.buffer));
+		postMessage({ id: id, result: { channels: made, marks: marks, reaches: reaches }, size: size }, made.map((samples) => samples.buffer));
 	} catch (error) {
 		postMessage({ id: id, problem: error.message });
 	}

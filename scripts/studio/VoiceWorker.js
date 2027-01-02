@@ -17,6 +17,7 @@ export class VoiceWorker {
 		this.measured = new Set(); // The sources which the worker knows about
 		this.waiting = new Map(); // Job IDs to { resolve, reject }
 		this.lastId = 0;
+		this.size = 0; // Bytes of sound the worker remembers, for MemoryUse.js
 	}
 
 	// The audio has to be loaded
@@ -64,7 +65,8 @@ export class VoiceWorker {
 
 	start() {
 		this.worker = new Worker(new URL("ShiftWorker.js", import.meta.url), { type: "module" });
-		this.worker.onmessage = ({ data: { id, result, problem } }) => {
+		this.worker.onmessage = ({ data: { id, result, problem, size = this.size } }) => {
+			this.size = size;
 			const { resolve, reject } = this.waiting.get(id);
 			this.waiting.delete(id);
 			if (problem) reject(new Error(problem));
@@ -76,6 +78,7 @@ export class VoiceWorker {
 			this.worker.terminate();
 			this.worker = null;
 			this.measured.clear();
+			this.size = 0;
 			const waiting = [...this.waiting.values()];
 			this.waiting.clear();
 			for (const { reject } of waiting) reject(new Error(e.message || "the page couldn't start a worker"));

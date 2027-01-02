@@ -46,6 +46,7 @@ export const COMMANDS = [
 	{ id: "deleteWhole", group: "Editing", label: "Delete whole clips", keys: ["Ctrl+Delete", "Ctrl+Backspace"], dragging: "edit", run: (studio) => studio.editing.deleteWhole(), canRun: (studio) => studio.editing.wholeClips.size > 0 },
 	{ id: "selectAll", group: "Editing", label: "Select all", keys: ["Ctrl+A"], where: "open", usesFiles: true, dragging: "edit", run: (studio) => studio.selectAll(), canRun: (studio) => studio.canSelectAll },
 	{ id: "overwrite", group: "Editing", label: "Overwrite on or off", name: "Overwrite", keys: ["O"], once: true, hasButton: true, run: (studio) => studio.editing.toggleOverwrite(), isChecked: (studio) => studio.input.overwrites },
+	{ id: "everyEdge", group: "Editing", label: "Edit every edge on or off", name: "Edit every edge", keys: [], once: true, hasButton: true, dragging: "never", run: (studio) => studio.editing.toggleEveryEdge(), isChecked: (studio) => studio.input.editsEveryEdge },
 	{ id: "addSentence", group: "Editing", label: "Add sentence", name: "Add sentence...", keys: ["Tab"], once: true, dragging: "never", run: (studio) => studio.mixing.window.show() },
 	{ id: "addTrack", group: "Editing", label: "Add track", keys: ["T"], once: true, hasButton: true, dragging: "edit", run: (studio) => studio.editing.addTrack() },
 
@@ -83,8 +84,8 @@ export const COMMANDS = [
 	{ id: "rippleCut", group: "Ripple", label: "Ripple cut", keys: ["Ctrl+Shift+X"], dragging: "edit", run: (studio) => studio.editing.rippleCut(), canRun: (studio) => studio.editing.canCopy },
 	{ id: "ripplePaste", group: "Ripple", label: "Ripple paste at playhead", keys: ["Ctrl+Shift+V"], dragging: "edit", run: (studio) => studio.editing.paste(true), canRun: (studio) => studio.editing.copied.clips.length > 0 },
 	{ id: "rippleDuplicate", group: "Ripple", label: "Ripple duplicate", keys: ["Ctrl+Shift+D"], dragging: "edit", run: (studio) => studio.editing.duplicate(true), canRun: (studio) => studio.editing.canDuplicate },
-	{ id: "rippleTrimStart", group: "Ripple", label: "Ripple trim start to playhead", keys: ["Ctrl+{"], dragging: "edit", run: (studio) => studio.editing.rippleTrimToPlayhead(true) },
-	{ id: "rippleTrimEnd", group: "Ripple", label: "Ripple trim end to playhead", keys: ["Ctrl+}"], dragging: "edit", run: (studio) => studio.editing.rippleTrimToPlayhead(false) },
+	{ id: "rippleTrimStart", group: "Ripple", label: "Ripple trim start to playhead", keys: ["Ctrl+{"], dragging: "edit", run: (studio) => studio.editing.rippleTrimToPlayhead(true), canRun: (studio) => studio.editing.rippleTrimmed.length > 0 },
+	{ id: "rippleTrimEnd", group: "Ripple", label: "Ripple trim end to playhead", keys: ["Ctrl+}"], dragging: "edit", run: (studio) => studio.editing.rippleTrimToPlayhead(false), canRun: (studio) => studio.editing.rippleTrimmed.length > 0 },
 	{ id: "rippleAll", group: "Ripple", label: "Ripple all tracks on or off", name: "Ripple all tracks", keys: [], once: true, run: (studio) => studio.editing.toggleRipple(), isChecked: (studio) => studio.input.ripplesAllTracks },
 
 	{ id: "zoomIn", group: "View", label: "Zoom in", keys: ["+", "="], where: "open", hasButton: true, dragging: "zoom", run: (studio) => studio.view.zoomBy(1 / ZOOM_STEP) },

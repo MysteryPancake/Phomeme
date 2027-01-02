@@ -106,7 +106,7 @@ export function readFades(state) {
 	};
 }
 
-// The same for alternatives, as how long each run fades into the next one for. Without a sentence, it's what new ones have
+// The same for alternatives, as how long each run fades into the next one for. Without a sentence, it's the default
 export function getRunFades(runs, chosen, sentence = null) {
 	// Which word each unit is in, as pauses have no pieces. The runs have all of the same ones in order, see getRuns
 	const words = chosen.flatMap((pieces, i) => (pieces || []).filter(({ unit, isHeld }) => unit && !isHeld).map(() => sentence && sentence.words[i]));
@@ -751,10 +751,10 @@ function matchMiddle(before, after) {
 	return pairs;
 }
 
-// Only words which weren't there before are chosen. The options are { indexes, sources }. The text only replaces the words from the first
+// Only words which weren't there before are chosen. The options are { indexes, sources, settings }. The text only replaces the words from the first
 // to the last of the indexes, or all of them if it's null. If there are sources, all of those words are chosen again from them. Returns the
-// first and last words which are different, or false
-export function setSentenceText(state, id, text, voices, { indexes = null, sources } = {}) {
+// first and last words which are different, or false. Settings are changed for all of those words too, like in setSentenceSettings, which chooses them again
+export function setSentenceText(state, id, text, voices, { indexes = null, sources, settings = {} } = {}) {
 	const { sentence, layout } = prepare(state, id);
 	const isSwitching = sources !== undefined;
 	const [from, to] = indexes ? [Math.min(...indexes), Math.max(...indexes) + 1] : [0, sentence.words.length];
@@ -763,7 +763,8 @@ export function setSentenceText(state, id, text, voices, { indexes = null, sourc
 	const typed = readWords(text, voices);
 	const pairs = matchWords(spoken, typed);
 	const words = typed.map((word, i) => pairs.has(i) ? { ...spoken[pairs.get(i)], text: word.text, pause: word.pause } : word);
-	const isKept = (word, i) => pairs.has(i) && !isSwitching;
+	const isTuning = Object.keys(settings).some((name) => name !== "fade"); // Fades don't affect what's chosen
+	const isKept = (word, i) => pairs.has(i) && !isSwitching && !isTuning;
 	// Sounds stay after the word they were after. Those at either end always stay
 	const places = new Map([...pairs].map(([i, old]) => [spoken[old], words[i]]));
 	const [leading, trailing, following] = [[], [], new Map(words.map((word) => [word, []]))];
@@ -782,10 +783,14 @@ export function setSentenceText(state, id, text, voices, { indexes = null, sourc
 	const middle = [...leading, ...words.flatMap((word) => [word, ...following.get(word)]), ...trailing];
 	sentence.words = [...sentence.words.slice(0, from), ...middle, ...sentence.words.slice(to)];
 	sentence.text = indexes ? getText(sentence.words) : text.trim();
+	const replaced = indexes && new Set(words.map((word) => sentence.words.indexOf(word)));
+	for (const [name, value] of Object.entries(settings)) changeSetting(sentence, replaced, name, value);
 	const changed = new Set();
+	// Alternatives the user chose stay if only the settings are different, unless they're all that would change
+	const isUnlocking = isSwitching || indexes !== null || words.every((word) => word.parts.every((part) => part.isLocked));
 	words.forEach((word, i) => {
 		if (isKept(word, i)) return;
-		for (const part of word.parts) part.isLocked = false;
+		if (isUnlocking) for (const part of word.parts) part.isLocked = false;
 		changed.add(sentence.words.indexOf(word));
 	});
 	if (isSwitching) sentence.sources = indexes ? joinSources(sentence.sources, sources) : sources;
@@ -873,7 +878,8 @@ export function canResetWords(state, sentence, indexes) {
 
 /* Alternatives for part of a sentence */
 
-// Which parts are in a range of time, or if that's null, in some clips. This is a Map of the positions of words to Maps of the positions of
+// Which parts a range of time touches, or if that's null, those in some clips. Touching any of a word is enough for all of it, unless it's the
+// only one, as that's how to choose some of its phonemes. This is a Map of the positions of words to Maps of the positions of
 // their parts. Those are to null, or to the start and end in the recording if only some of a whole word is selected
 export function getSelection(state, sentence, range, clipIds) {
 	const clips = getSentenceClips(state, sentence.id);
@@ -881,9 +887,9 @@ export function getSelection(state, sentence, range, clipIds) {
 	const spans = getPartSpans(state, sentence);
 	const all = sentence.words.flatMap((word, i) => !isSpoken(word) ? [] : word.parts.map((part, j) => ({ part: part, word: i, place: j, span: spans.get(part.id) }))).filter(({ span }) => span);
 	const getOverlap = ({ span }) => Math.min(span.end, range.end) - Math.max(span.start, range.start);
-	let found = all.filter((item) => range ? getOverlap(item) > (item.span.end - item.span.start) / 2 : ids.has(item.part.id));
-	// Less than half of one, such as a phoneme in a whole word
-	if (range && found.length === 0) found = all.filter((item) => getOverlap(item) > (range.end - range.start) / 2);
+	let found = all.filter((item) => range ? getOverlap(item) >= MIN_DURATION : ids.has(item.part.id));
+	const touched = new Set(found.map(({ word }) => word));
+	if (range && touched.size > 1) found = all.filter(({ word }) => touched.has(word));
 	const selection = new Map();
 	for (const { word, place } of found) {
 		if (!selection.has(word)) selection.set(word, new Map());
@@ -911,7 +917,7 @@ function describeSelection(state, sentence, selection, voices) {
 		if (times && pieces[0].unit) {
 			const { recording, first, last } = pieces[0].unit;
 			const phones = recording.phone.filter((phone) => phone.first >= first && phone.last <= last);
-			const isInside = ({ unit }) => (unit.start + unit.end) / 2 > times[0] && (unit.start + unit.end) / 2 < times[1];
+			const isInside = ({ unit }) => Math.min(unit.end, times[1]) - Math.max(unit.start, times[0]) >= MIN_DURATION;
 			const split = phones.map((phone) => ({ key: phone.key, unit: phone }));
 			if (split.some(isInside) && !split.every(isInside)) {
 				type = "phone";
@@ -991,13 +997,14 @@ export function addAlternative(state, original, { selection, chosen }, trackId, 
 }
 
 // Ways to say something which isn't a sentence yet, like getAlternatives. "unknown" has the words which can't be said,
-// and "guessed" has { key, pronunciations } for those which were guessed
-export function getTextAlternatives(text, voices, limit) {
+// and "guessed" has { key, pronunciations } for those which were guessed. The settings are those it would have, for addSentence
+export function getTextAlternatives(text, voices, limit, settings = {}) {
 	const typed = readWords(text, voices);
-	const words = typed.map((word) => ({ key: word.key, pronunciations: getPronunciations(word, voices), settings: DEFAULTS, pause: word.pause, held: null }));
+	const sentence = { settings: settings, words: typed };
+	const words = typed.map((word) => ({ key: word.key, pronunciations: getPronunciations(word, voices), settings: getSettings(sentence, word), pause: word.pause, held: null }));
 	const unknown = words.filter(({ key, pronunciations }) => pronunciations.length === 0 && voices.corpus.find("word", key).length === 0).map(({ key }) => key);
 	const options = words.length > 0 ? finish(findAlternatives(voices.corpus, words, limit)) : [];
-	return { options: options.map((option) => ({ ...option, fades: getRunFades(option.runs, option.chosen) })), unknown: [...new Set(unknown)], guessed: words.filter((word, i) => isGuessed(typed[i], voices)) };
+	return { options: options.map((option) => ({ ...option, fades: getRunFades(option.runs, option.chosen, sentence) })), unknown: [...new Set(unknown)], guessed: words.filter((word, i) => isGuessed(typed[i], voices)) };
 }
 
 // Makes each clip a sentence of its own

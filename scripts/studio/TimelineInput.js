@@ -10,7 +10,7 @@ import { canMoveLabel, findBlock, isLabelInside, SHORTEST_LABEL } from "./Labels
 import { touches } from "./ClipJoins.js";
 import { canJoin, isJoined, joinedNeighbour, findNeighbour, findSharedEdges } from "./Neighbours.js";
 import { SMALLEST_LABEL } from "./ClipDrawing.js";
-import { findEdgesTogether } from "./Together.js";
+import { findEdgesTogether, findGroup } from "./Together.js";
 import { findSection, findSectionEdges } from "./Sections.js";
 import { ClipSplitting, getSplitCursor } from "./SplitTool.js";
 import { createDrag, Drag, DRAG_START, SNAP_REACH } from "./TimelineDrags.js";
@@ -27,6 +27,7 @@ export class TimelineInput {
 		this.project = project;
 		this.actions = actions;
 		this.overwrites = false; // Whether clips cut away what they land on, instead of fading into it
+		this.editsEveryEdge = false; // Whether dragging an edge changes the same end of everything selected, instead of changing it as one from its outer edges. The piano roll uses this too
 		this.ripplesAllTracks = false; // Whether ripple edits move the clips on every track, or only the edited ones
 		this.canSnap = false; // To the grid
 		this.snapsTo = { clips: true, words: true, phonemes: true }; // These work without the grid, but only when they're close
@@ -274,13 +275,19 @@ export class TimelineInput {
 	}
 
 	// The IDs of the clips which change together when an edge of one is dragged. That's everything selected if it is too, but not if the selected time chose them. The keys
-	// for stretching one clip by itself leave out the rest. While dragging it stays the same, whatever gets selected by other commands
+	// for stretching one clip by itself leave out the rest, and so does the slip tool unless it's changing every edge. While dragging it stays the same, whatever gets selected by other commands
 	getTogether(clip) {
 		const only = new Set([clip.id]);
 		const point = this.drag ? this.drag.point : this.hover;
-		if (this.view.isSingle || (this.tool !== "slip" && point?.moveAlone && point.stretchClip)) return only;
+		if (this.view.isSingle || (this.tool === "slip" && !this.editsEveryEdge) || (this.tool !== "slip" && point?.moveAlone && point.stretchClip)) return only;
 		if (this.drag) return this.drag.together?.has(clip.id) ? this.drag.together : only;
 		return this.view.selection.has(clip.id) && !this.view.isRangeActive ? this.view.selection : only;
+	}
+
+	// What changes as one when dragging an edge, from findGroup in Together.js, or null
+	findGroup(held, isStart, state = this.project.state) {
+		const clip = findById(state.clips, held.id);
+		return clip && !this.editsEveryEdge ? findGroup(state, this.getTogether(clip), clip, isStart) : null;
 	}
 
 	// Every edge which moves when dragging one, as { clip, isStart }. Clips which touch share theirs while stretching, and linked clips are changed together
@@ -289,7 +296,7 @@ export class TimelineInput {
 		if (!clip) return [];
 		const point = this.drag ? this.drag.point : this.hover;
 		const isStretching = this.tool !== "slip" && Boolean(point?.stretchClip);
-		const together = findEdgesTogether(state, this.getTogether(clip), clip, isStart, { isStretching, isRipple: isAlone });
+		const together = findEdgesTogether(state, this.getTogether(clip), clip, isStart, { isStretching, isRipple: isAlone, isEvery: this.editsEveryEdge });
 		if (together) return together;
 		if (!isAlone && joinedNeighbour(state, clip, isStart)) return findSharedEdges(state, clip, isStart);
 		const ids = linkedIds(state, new Set([clip.id]));

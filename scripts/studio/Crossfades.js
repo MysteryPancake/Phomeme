@@ -406,6 +406,11 @@ function getReversed(buffer) {
 	return reversedBuffers.get(buffer);
 }
 
+// How many bytes the reversed copy of a recording takes, if it has one
+export function getReversedSize(buffer) {
+	return reversedBuffers.has(buffer) ? buffer.length * buffer.numberOfChannels * 4 : 0;
+}
+
 // What a clip plays, as { buffer, position }. The position is the sample in the buffer which is heard when the clip begins.
 // Null if the file is missing, or its sound isn't ready yet. The run is from findRuns, if it has one
 export function getClipSound(clip, run, buffer, rate) {

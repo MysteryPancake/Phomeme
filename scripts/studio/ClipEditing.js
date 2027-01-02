@@ -12,6 +12,7 @@ import { loadSetting, saveSetting } from "./Storage.js";
 
 const RIPPLE_KEY = "phomeme-ripple-all-tracks"; // Where the browser remembers it
 const OVERWRITE_KEY = "phomeme-overwrite";
+const EVERY_EDGE_KEY = "phomeme-every-edge";
 
 export class ClipEditing {
 	constructor(studio) {
@@ -22,6 +23,8 @@ export class ClipEditing {
 		this.input.ripplesAllTracks = loadSetting(RIPPLE_KEY) === true;
 		this.input.overwrites = loadSetting(OVERWRITE_KEY) === true;
 		getElement("overwrite").setAttribute("aria-pressed", this.input.overwrites);
+		this.input.editsEveryEdge = loadSetting(EVERY_EDGE_KEY) === true;
+		getElement("everyEdge").setAttribute("aria-pressed", this.input.editsEveryEdge);
 	}
 
 	toggleOverwrite() {
@@ -30,6 +33,15 @@ export class ClipEditing {
 		getElement("overwrite").setAttribute("aria-pressed", input.overwrites);
 		saveSetting(OVERWRITE_KEY, input.overwrites);
 		this.studio.setStatus(input.overwrites ? "Clips replace what they land on" : "Clips which overlap fade into each other");
+	}
+
+	toggleEveryEdge() {
+		const input = this.input;
+		input.editsEveryEdge = !input.editsEveryEdge;
+		getElement("everyEdge").setAttribute("aria-pressed", input.editsEveryEdge);
+		saveSetting(EVERY_EDGE_KEY, input.editsEveryEdge);
+		this.studio.setStatus(input.editsEveryEdge ? "Dragging an edge changes everything selected" : "The outer edges of what's selected change it as one");
+		this.view.queueDraw(); // For the brackets
 	}
 
 	// Call this at the end of any edit which can put clips on top of others. It does nothing unless Overwrite is on
@@ -53,7 +65,7 @@ export class ClipEditing {
 		const { studio, view } = this;
 		const { selection, range, isRangeActive } = view;
 		const { area } = studio;
-		const notes = studio.pianoRoll && studio.pianoRoll.editing.remember();
+		const notes = studio.pianoRoll.editing.remember();
 		let kept = selection;
 		this.project.change((state) => { kept = edit(state, selection); });
 		kept = new Set([...kept].filter((id) => findById(this.project.state.clips, id)));
@@ -120,7 +132,7 @@ export class ClipEditing {
 		const { clip } = this.view.findClip(x, y);
 		const overlap = findOverlap(this.project.state, clip, this.view.toTime(x));
 		if (overlap) return { time: this.input.snapOverlap(overlap, { x, y, noSnap }), clips: [], separate: overlap };
-		const edge = this.input.splitting && this.input.splitting.findEdge(clip, x);
+		const edge = this.input.splitting.findEdge(clip, x);
 		if (edge && edge.pair) return { time: edge.pair[1].start, clips: [], separate: isJoined(...edge.pair) ? edge.pair : [] };
 		const clips = this.view.selection.has(clip.id) ? this.studio.selected : [clip];
 		const time = this.view.toTime(x);
@@ -132,7 +144,7 @@ export class ClipEditing {
 
 	// Whether splitting is for notes. The mouse decides if it's over the piano roll or a clip, or else whichever was used last
 	get splitsNotes() {
-		if (this.studio.pianoRoll && this.studio.pianoRoll.editing.hover) return true;
+		if (this.studio.pianoRoll.editing.hover) return true;
 		return this.studio.area === "notes" && !this.hovered;
 	}
 
@@ -213,7 +225,7 @@ export class ClipEditing {
 
 	// Like splitting, but between clips the mouse has to be at their edge
 	get joinsNotes() {
-		if (this.studio.pianoRoll && this.studio.pianoRoll.editing.hover) return true;
+		if (this.studio.pianoRoll.editing.hover) return true;
 		return this.studio.area === "notes" && !(this.input.hover && this.findMeeting(this.input.hover));
 	}
 
@@ -277,10 +289,16 @@ export class ClipEditing {
 		});
 	}
 
+	// The selected clips which the playhead is inside
+	get rippleTrimmed() {
+		const time = this.view.playhead;
+		return this.studio.selected.filter((clip) => time > clip.start && time < clipEnd(clip));
+	}
+
 	rippleTrimToPlayhead(isStart) {
 		const time = this.view.playhead;
 		const { selection } = this.view;
-		const trimmed = this.studio.selected.filter((clip) => time > clip.start && time < clipEnd(clip));
+		const trimmed = this.rippleTrimmed;
 		if (trimmed.length === 0) return;
 		this.project.change((state) => rippleTrim(state, selection, time, isStart, this.input.ripplesAllTracks));
 		// Whatever was at the playhead has moved back to where the clip begins

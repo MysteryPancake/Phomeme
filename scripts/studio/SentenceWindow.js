@@ -1,40 +1,36 @@
 // The window for typing a sentence, which Tab opens. Enter adds it at the playhead. It lists different ways to say it, and is also where
-// the text or the pack of an existing sentence is changed, or of any clip with a transcript. The result plays while it's typed if Preview is on
+// the text, pack or settings of an existing sentence are changed, or of any clip with a transcript
 
-import { AlternativeList, getSoundKey, LISTEN_DELAY } from "./AlternativeList.js";
-import { addCloseButton, getElement, showMessage } from "./Page.js";
-import { loadSetting, saveSetting } from "./Storage.js";
-
-const TYPING_DELAY = 150; // Milliseconds after typing before it searches
-const PLAY_DELAY = 200; // Milliseconds after searching before it plays, so it waits for a pause in the typing
-const PREVIEW_KEY = "phomeme-sentence-preview"; // Where the browser remembers whether typing plays the result
+import { AlternativeList } from "./AlternativeList.js";
+import { addCloseButton, getElement } from "./Page.js";
+import { SentenceMaker } from "./SentenceMaker.js";
+import { DraftSettings, SentenceSettings } from "./SentenceSettings.js";
 
 export class SentenceWindow {
 	constructor(mixing) {
 		this.mixing = mixing;
 		this.dialog = getElement("sentenceWindow");
 		this.input = getElement("sentenceText");
-		this.select = getElement("sentenceSources");
 		this.list = new AlternativeList(mixing, getElement("sentenceOptions"), {
-			onPoint: (option) => option ? this.play(option, LISTEN_DELAY) : this.stop(),
-			onChoose: (index) => {
-				this.choose(index);
-				this.finish();
-			},
+			onChoose: (index) => this.finish(index),
 			getColor: () => mixing.getNewColor()
 		});
+		this.draft = mixing.newSettings; // What the settings change. Existing sentences have their own until it's applied
+		this.addSettings();
 		this.message = this.dialog.querySelector(".message");
+		// It has no alternatives while editing one, but still says if there are no recordings
+		this.maker = new SentenceMaker(mixing, {
+			input: this.input, list: this.list, message: this.message,
+			getTyped: () => this.dialog.open ? { text: this.editing ? "" : this.input.value.trim(), sources: this.sources, settings: this.draft.changes } : null
+		});
 		this.button = this.dialog.querySelector("[type=submit]");
 		this.editing = null; // What's being changed, from getSelected in Mixing.js, or null for a new one
-		this.options = [];
-		this.chosen = 0;
-		this.searched = ""; // What the options are for
-		this.result = null; // What typing plays, as { runs, fades }, or null for nothing
-		this.heard = ""; // What played last, so it only plays again if the result changes
+		this.couldChoose = false; // If there were any recordings when it was last shown
 		addCloseButton(this.dialog);
 		this.dialog.addEventListener("close", () => {
-			clearTimeout(this.timer);
-			this.stop();
+			if (this.dialog.open) return; // The event is late, and it has been opened again since
+			this.maker.forget();
+			this.list.stop();
 			// It can keep the focus for a moment after closing, which would swallow the next shortcut
 			if (this.dialog.contains(document.activeElement)) document.activeElement.blur();
 		});
@@ -43,38 +39,69 @@ export class SentenceWindow {
 			this.finish();
 		});
 		this.input.addEventListener("input", () => {
-			clearTimeout(this.timer);
-			clearTimeout(this.listenTimer);
-			this.timer = setTimeout(() => this.search(), TYPING_DELAY);
-			this.showButton();
+			this.maker.update();
+			this.showAvailable();
 		});
-		this.input.addEventListener("keydown", (e) => {
-			const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-			if (!step || this.options.length === 0) return;
-			e.preventDefault();
-			this.choose((this.chosen + step + this.options.length) % this.options.length);
-			this.play(this.options[this.chosen], LISTEN_DELAY);
-		});
-		this.select.addEventListener("change", () => this.search());
-		this.addPreview();
 	}
 
-	// Without it, only pointing at an alternative or choosing one with the arrow keys plays it
-	addPreview() {
-		this.previews = getElement("sentencePreview");
-		this.previews.checked = loadSetting(PREVIEW_KEY) === true;
-		// Clicking it returns the focus to the text box, so typing can carry on and Enter still works. Space counts as a click with no detail
-		this.previews.addEventListener("click", (e) => {
-			if (e.detail > 0) this.input.focus();
+	// The focus goes back to the text box after changing one, so typing can carry on and Enter still works. Space counts as a click with no detail
+	addSettings() {
+		const element = getElement("sentenceWindowSettings");
+		this.settings = new SentenceSettings(element, {
+			getTarget: () => this.draft,
+			getChoices: () => this.editing ? { choices: this.choices, index: this.pack } : this.mixing.getNewChoices(),
+			onChoosePack: (choice, index) => {
+				if (this.editing) this.choosePack(index);
+				else this.mixing.pick(choice);
+				this.input.focus();
+			},
+			onAddPreset: () => {
+				this.dialog.close();
+				this.mixing.studio.presets.window.show();
+			}
 		});
-		this.previews.addEventListener("change", () => {
-			saveSetting(PREVIEW_KEY, this.previews.checked);
-			this.playResult(this.result);
+		element.addEventListener("click", (e) => {
+			if (e.detail > 0 && e.target.type === "checkbox") this.input.focus();
 		});
+		element.addEventListener("pointerup", () => {
+			if (document.activeElement === document.body) this.input.focus();
+		});
+		// These only finish typing a number, so the result can be seen before Enter adds it
+		element.addEventListener("keydown", (e) => {
+			if (!["Enter", "Escape"].includes(e.key) || !e.target.matches(".time")) return;
+			e.preventDefault();
+			this.input.focus();
+		});
+	}
+
+	choosePack(index) {
+		this.pack = index;
+		this.settings.showPack(this.choices[index]);
+		this.showAvailable();
+		this.maker.update();
+	}
+
+	// New sentences use the same pack as everything else, which can change while it's open
+	followPack() {
+		if (!this.dialog.open || this.editing) return;
+		const { choices, index } = this.mixing.getNewChoices();
+		this.choices = choices;
+		this.choosePack(index);
+	}
+
+	getMenuItems(target) {
+		const name = this.settings.find(target);
+		return name ? this.settings.getMenuItems(name) : [];
+	}
+
+	changeSettings() {
+		if (!this.dialog.open) return;
+		this.settings.update();
+		this.maker.update();
 	}
 
 	get sources() {
-		return this.choices[this.select.selectedIndex].keys;
+		return this.choices[this.pack].keys;
 	}
 
 	// For a new one, or to change what getSelected gave. If that's only some of the words, the rest aren't shown
@@ -82,122 +109,72 @@ export class SentenceWindow {
 		if (this.dialog.open) return;
 		this.editing = selected;
 		this.before = selected ? this.mixing.getSelectedText(selected) : "";
+		this.draft = selected ? new DraftSettings(() => this.changeSettings(), this.mixing.getSelectedSettings(selected), this.mixing.getUsualSettings(selected)) : this.mixing.newSettings;
+		this.settings.update();
 		this.tab = this.mixing.studio.tabs.current;
 		getElement("sentenceTitle").textContent = selected ? "Edit sentence" : "Add sentence";
 		this.button.textContent = selected ? "Apply" : "Add";
 		this.input.value = this.before;
-		const { choices, index } = this.mixing.getSourceChoices(selected ? selected.sentence.sources : undefined);
+		const { choices, index } = selected ? this.mixing.getSourceChoices(selected.sentence.sources) : this.mixing.getNewChoices();
 		this.usual = index;
 		this.choices = choices;
-		this.select.replaceChildren(...choices.map(({ name }) => new Option(name)));
-		this.select.selectedIndex = index;
-		this.showOptions([], "");
-		this.result = null;
-		this.heard = "";
+		this.choosePack(index);
+		this.maker.forget();
+		this.list.stop();
+		this.maker.show([], "");
 		this.dialog.showModal();
 		this.input.focus();
 		this.input.select();
-		if (!this.mixing.data) this.showMessage("Loading the dictionary...", "busy");
-		const isLoaded = await this.mixing.prepare();
-		this.showMessage(isLoaded ? "" : "The dictionary couldn't be loaded", "error");
-		if (!isLoaded) return;
-		if (!selected || this.isChanged) this.search();
+		if (this.mixing.data) this.maker.update();
+		else await this.maker.loadDictionary();
 	}
 
 	get isChanged() {
-		return this.input.value.trim() !== this.before || this.select.selectedIndex !== this.usual;
+		return this.input.value.trim() !== this.before || this.pack !== this.usual || Object.keys(this.draft.changes).length > 0;
 	}
 
 	// Undefined if they're the same as before
 	get newSources() {
-		return this.select.selectedIndex === this.usual ? undefined : this.sources;
+		return this.pack === this.usual ? undefined : this.sources;
 	}
 
-	showButton() {
-		this.button.disabled = this.input.value.trim() === "";
+	get canChoose() {
+		return this.mixing.getRecordings(this.sources).length > 0;
 	}
 
-	search() {
-		clearTimeout(this.timer);
-		if (!this.mixing.data || !this.dialog.open) return;
-		const text = this.input.value;
-		if (this.editing !== null || !text.trim()) {
-			this.showOptions([], this.mixing.getRecordings(this.sources).length > 0 ? "" : this.mixing.explain(this.sources), "warning");
-			this.playResult(text.trim() && this.isChanged ? this.mixing.previewText(this.editing, text, this.newSources) : null);
-			return;
-		}
-		const { options, message, tone } = this.mixing.getTextAlternatives(text, this.sources);
-		this.showOptions(options, message, tone);
-		this.searched = this.key;
-		this.playResult(options[0] || null);
+	// Greys out whatever does nothing without recordings. Words can still be removed from a sentence which was already made
+	showAvailable() {
+		const { canChoose } = this;
+		const isMade = this.editing !== null;
+		this.couldChoose = canChoose;
+		this.input.disabled = !canChoose && !isMade;
+		this.settings.setAvailable(canChoose, isMade);
+		this.button.disabled = this.input.disabled || this.input.value.trim() === "";
 	}
 
-	get key() {
-		return JSON.stringify([this.input.value, this.select.selectedIndex]);
+	// They can finish downloading while it's open
+	checkRecordings() {
+		if (!this.dialog.open) return;
+		this.maker.checkRecordings();
+		if (this.canChoose === this.couldChoose) return;
+		this.showAvailable();
+		if (!this.input.disabled) this.input.focus();
 	}
 
-	showOptions(options, message, tone) {
-		this.options = options;
-		this.searched = "";
-		this.showMessage(message, tone);
-		this.list.show(options);
-		this.choose(0);
-		this.showButton();
-	}
-
-	showMessage(message, tone) {
-		showMessage(this.message, message, tone);
-	}
-
-	choose(index) {
-		this.chosen = index;
-		this.list.mark(index);
-		if (this.options.length > 0) {
-			const item = this.list.element.children[index];
-			this.input.setAttribute("aria-activedescendant", item.id);
-			item.scrollIntoView({ block: "nearest" });
-		} else {
-			this.input.removeAttribute("aria-activedescendant");
-		}
-	}
-
-	// Plays an option, or anything else with { runs, fades }, even if it was just heard
-	play(sound, delay) {
-		clearTimeout(this.listenTimer);
-		this.listenTimer = setTimeout(() => {
-			this.heard = this.mixing.canListen ? getSoundKey(sound) : "";
-			this.mixing.listen(sound);
-		}, delay);
-	}
-
-	// For what's been typed. Adding a space or half of a word doesn't change anything, so what's playing carries on
-	playResult(sound) {
-		this.result = sound;
-		if (!sound || !this.previews.checked) this.stop();
-		else if (getSoundKey(sound) !== this.heard) this.play(sound, PLAY_DELAY);
-	}
-
-	stop() {
-		clearTimeout(this.listenTimer);
-		this.heard = "";
-		this.mixing.stopListening();
-	}
-
-	async finish() {
+	// Applies what was changed, or adds the highlighted alternative unless another was clicked
+	async finish(index = null) {
 		const text = this.input.value.trim();
-		if (!text || !(await this.mixing.prepare()) || !this.dialog.open || this.tab !== this.mixing.studio.tabs.current) return;
+		const canFinish = () => this.dialog.open && this.tab === this.mixing.studio.tabs.current;
 		if (this.editing !== null) {
-			const { editing, isChanged, newSources } = this;
+			if (!text || !(await this.mixing.prepare()) || !canFinish()) return;
+			const { editing, isChanged, newSources, draft } = this;
 			this.dialog.close();
-			if (isChanged) this.mixing.changeText(editing, text, newSources);
+			if (isChanged) this.mixing.changeText(editing, text, newSources, draft.changes);
 			return;
 		}
-		// Enter can be pressed before it has searched for what was just typed
-		if (this.searched !== this.key) this.search();
-		const option = this.options[this.chosen];
-		if (!option) return; // The message says why
-		const { sources } = this;
+		const found = await this.maker.find(index);
+		if (!found || !canFinish()) return;
 		this.dialog.close();
-		this.mixing.add(text, { sources: sources, chosen: option.chosen });
+		this.maker.add(found);
 	}
 }

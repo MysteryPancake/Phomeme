@@ -7,10 +7,10 @@ import { fromRecordingTime, toRecordingTime } from "./Clips.js";
 const SMALLEST_FADE = 3; // Pixels before its curves are drawn. Smaller than on the timeline, as these can't be zoomed in
 
 export class ClipStrip extends ClipDrawing {
-	// The timeline is only for whether peaks and PSOLA windows are shown. The preview is from Previews.js
-	constructor(timeline, canvas, preview) {
+	// The timeline is only for whether peaks and PSOLA windows are shown. The preview is from Previews.js, and "isBroken" is if a recording can't be decoded
+	constructor(timeline, canvas, preview, isBroken = () => false) {
 		super(null, timeline.library);
-		Object.assign(this, { timeline, canvas, preview, edges: preview.edges });
+		Object.assign(this, { timeline, canvas, preview, isBroken, edges: preview.edges });
 	}
 
 	// If peaks or PSOLA windows would be visible at this size
@@ -52,7 +52,7 @@ export class ClipStrip extends ClipDrawing {
 		}
 	}
 
-	// The whole recording might not be decoded, so this uses the snippet. It's a flat line until that's ready, like the timeline
+	// The whole recording might not be decoded, so this uses the snippet. It's a grey flat line until that's ready, like the timeline
 	getWave(clip) {
 		const { snippet } = this.preview.pieces[clip.id];
 		const { sampleRate } = snippet ? snippet.buffer : this.library.context;
@@ -63,9 +63,10 @@ export class ClipStrip extends ClipDrawing {
 		};
 	}
 
-	// Alternatives have their own wheel, and only need a snippet
-	isLoading() {
-		return false;
+	// Only the snippet is needed, not the whole recording. The list has a wheel over each alternative, as its clips can be tiny
+	isLoading(clip) {
+		const { file, snippet } = this.preview.pieces[clip.id];
+		return !snippet && !this.isBroken(file);
 	}
 
 	// The same sound which is played

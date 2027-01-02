@@ -1,17 +1,13 @@
 // The Phonemes panel, which lists every phoneme that can be typed in a sentence, a word with each, and which ones the recordings have
 
+import { PackMenu } from "./PackMenu.js";
 import { getElement } from "./Page.js";
 
 // The letters which make the sound are in brackets
 export const EXAMPLES = {
-	Vowels: {
-		AA: "f[a]ther", AE: "c[a]t", AH: "c[u]p", AO: "s[aw]", AW: "c[ow]", AY: "m[y]", EH: "r[e]d", ER: "b[ir]d", EY: "d[ay]", IH: "s[i]t", IY: "s[ee]", OW: "g[o]",
-		OY: "b[oy]", UH: "b[oo]k", UW: "t[oo]"
-	},
-	Consonants: {
-		B: "[b]ed", CH: "[ch]in", D: "[d]og", DH: "[th]is", F: "[f]ish", G: "[g]o", HH: "[h]at", JH: "[j]am", K: "[c]at", L: "[l]eg", M: "[m]an", N: "[n]o", NG: "si[ng]",
-		P: "[p]en", R: "[r]ed", S: "[s]ee", SH: "[sh]oe", T: "[t]en", TH: "[th]in", V: "[v]an", W: "[w]et", Y: "[y]es", Z: "[z]oo", ZH: "mea[s]ure"
-	}
+	AA: "f[a]ther", AE: "c[a]t", AH: "c[u]p", AO: "s[aw]", AW: "c[ow]", AY: "m[y]", B: "[b]ed", CH: "[ch]in", D: "[d]og", DH: "[th]is", EH: "r[e]d", ER: "b[ir]d", EY: "d[ay]",
+	F: "[f]ish", G: "[g]o", HH: "[h]at", IH: "s[i]t", IY: "s[ee]", JH: "[j]am", K: "[c]at", L: "[l]eg", M: "[m]an", N: "[n]o", NG: "si[ng]", OW: "g[o]", OY: "b[oy]",
+	P: "[p]en", R: "[r]ed", S: "[s]ee", SH: "[sh]oe", T: "[t]en", TH: "[th]in", UH: "b[oo]k", UW: "t[oo]", V: "[v]an", W: "[w]et", Y: "[y]es", Z: "[z]oo", ZH: "mea[s]ure"
 };
 
 export class PhonemePanel {
@@ -20,20 +16,21 @@ export class PhonemePanel {
 		this.element = getElement("phonemePanel");
 		this.rows = new Map(); // From phonemes to { row, status }
 		this.corpus = null; // What the rows were last compared to
-		const columns = document.createElement("div");
-		columns.className = "columns";
-		columns.append(...Object.entries(EXAMPLES).map(([title, examples]) => this.createList(title, examples)));
-		this.element.append(columns);
+		// The same as the one in the Sentence panel. With a sentence selected, it's what that uses
+		this.packMenu = new PackMenu({
+			getChoices: () => mixing.panel.getChoices(),
+			onChoose: (choice) => mixing.panel.choosePack(choice),
+			onAddPreset: () => mixing.studio.presets.window.show()
+		});
+		this.element.prepend(this.packMenu.element);
+		this.element.append(this.createList());
 		mixing.studio.docking.onRender(() => this.update());
 	}
 
-	createList(title, examples) {
-		const column = document.createElement("section");
-		const heading = document.createElement("h3");
-		heading.textContent = title;
+	createList() {
 		const list = document.createElement("ul");
-		list.setAttribute("aria-label", title);
-		for (const [symbol, example] of Object.entries(examples)) {
+		list.setAttribute("aria-label", "Phonemes");
+		for (const [symbol, example] of Object.entries(EXAMPLES)) {
 			const row = document.createElement("li");
 			const name = document.createElement("b");
 			name.textContent = symbol;
@@ -48,26 +45,25 @@ export class PhonemePanel {
 			list.append(row);
 			this.rows.set(symbol, { row, status });
 		}
-		column.append(heading, list);
-		return column;
+		return list;
 	}
 
 	get isShown() {
 		return this.element.getClientRects().length > 0;
 	}
 
-	// Compares them to whatever the Sentence panel uses. Finding that is too slow to do constantly while something is dragged
+	// Shows the pack, and compares them to it. Finding that is too slow to do constantly while something is dragged
 	update() {
 		const { mixing } = this;
-		const { tabs, project } = mixing.studio;
-		if (!this.isShown || project.isChanging) return;
+		if (!this.isShown || mixing.project.isChanging) return;
+		const { choices, index } = mixing.panel.getChoices();
+		this.packMenu.show(choices[index]);
 		let corpus = null;
 		if (mixing.getRecordings().length > 0) {
 			if (!mixing.data) {
 				if (!mixing.loading) mixing.prepare(true); // The Sentence panel updates this once it has loaded
 				return;
 			}
-			const { choices, index } = tabs.hasSession && !tabs.isFile ? mixing.panel.getChoices() : mixing.getSourceChoices(null);
 			if (mixing.getRecordings(choices[index].keys).length > 0) corpus = mixing.getVoices(choices[index].keys).corpus;
 		}
 		if (corpus === this.corpus) return;

@@ -61,7 +61,7 @@ export class PresetFiles {
 	// Finishes once they all have
 	startDownloads(files) {
 		const finished = this.downloads.add(files);
-		this.studio.view.queueDraw(); // Their clips turn grey
+		this.studio.view.showLoading(); // Their clips turn grey
 		return finished;
 	}
 
@@ -98,7 +98,7 @@ export class PresetFiles {
 
 	// Clips could already be using it, if it was missing from their session
 	finish(file) {
-		this.studio.view.queueDraw(); // If it failed, its clips stop loading
+		this.studio.view.showLoading(); // If it failed, its clips stop loading
 		if (file.status !== "ready" || (this.studio.files.countClips([file.id]) === 0 && this.studio.tabs.getFileTabs(file.id).length === 0)) return;
 		if (file.kind !== "transcript") this.studio.files.prepare(file);
 		else this.studio.timing.set(file, file.tiers);

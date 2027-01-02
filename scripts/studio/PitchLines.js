@@ -99,6 +99,19 @@ export class PitchLines {
 		return found;
 	}
 
+	// The parts between two times in a recording whose pitch isn't known yet, as a list of { start, end }
+	getGaps(file, start, end) {
+		const gaps = [];
+		const last = Math.min(end, file.duration ?? end);
+		let position = Math.max(0, start);
+		for (const piece of [...this.getLine(file).pieces, { start: last, end: last }]) {
+			const until = Math.min(piece.start, last);
+			if (until - position > SHORTEST) gaps.push({ start: position, end: until });
+			position = Math.max(position, piece.end);
+		}
+		return gaps;
+	}
+
 	async search() {
 		if (this.isBusy || this.wanted.length === 0) return;
 		const { file, line, start, end } = this.wanted.shift();

@@ -22,7 +22,7 @@ const [SMALLEST_ROW, TALLEST_ROW] = [6, 48];
 const MOST_ZOOM = 8; // How many times taller than that it can be for tunings with more steps
 const THINNEST_LINES = 3; // Pixels in each row, before the lines between them would hide the rows
 const [LOWEST, HIGHEST] = [12, 143]; // C0 to B10
-const CORNER_GAP = 16; // Pixels from the middle of the spinner to the edges
+const SPINNER_ROOM = 22; // Pixels a gap needs before it has a spinner
 const USUAL_MIDDLE = 54; // F#3, around where voices are. It starts here, until there are notes to scroll to
 const WIDEST_KEYS = 104; // Pixels. The name of the track is beside them if there's more room
 const BLACK_LENGTH = 0.63; // Of a white key
@@ -547,11 +547,9 @@ export class PianoRoll {
 		const { view, track } = this;
 		// What's in front is searched first, but drawn last
 		const layers = this.getLayers();
-		const { wanted } = view.library.pitchLines;
-		const count = wanted.length;
 		for (const { items } of layers) items.forEach((item) => this.search(item));
-		// Only for what's on screen, as searching ahead can take minutes
-		this.spinners.show(wanted.length > count ? [{ key: "view", x: view.width - CORNER_GAP, y: this.pianoRoll.clientHeight - CORNER_GAP }] : []);
+		const { places, bands } = this.getLoading(layers);
+		this.spinners.show(places, bands);
 		this.searchAhead();
 		const pitches = this.getPitches();
 		const tab = this.studio.tabs.current;
@@ -694,6 +692,29 @@ export class PianoRoll {
 	search(item) {
 		const [start, end] = this.getTimes(item);
 		this.view.library.pitchLines.find(item.file, start - MARGIN, end + MARGIN);
+	}
+
+	// What to grey out because its notes aren't known yet, and where its spinners go, for Spinners.js. That's while a recording is downloaded or decoded, then while
+	// its pitch is found. Only for what's on screen, as searching ahead can take minutes, and not for ghosts, as this would cover the notes in front.
+	// Clips have one spinner each, in their biggest gap. Those on other tracks are at other heights, so they never overlap
+	getLoading(layers) {
+		const [places, bands] = [[], []];
+		const shown = layers.filter(({ isGhost }) => !isGhost);
+		shown.forEach(({ items }, row) => {
+			for (const item of items) {
+				const { clip, file, left, right } = item;
+				const gaps = this.view.library.pitchLines.getGaps(file, ...this.getTimes(item)).filter((gap) => this.isCovered(clip, gap, this.focus)).map(({ start, end }, i) => {
+					const [from, to] = [start, end].map((time) => this.view.toX(fromRecordingTime(clip, time))).sort((a, b) => a - b);
+					return { key: `${clip.id} ${i}`, left: Math.max(left, from), right: Math.min(right, to) };
+				});
+				if (gaps.length === 0) continue;
+				bands.push(...gaps);
+				const biggest = gaps.reduce((best, gap) => gap.right - gap.left > best.right - best.left ? gap : best);
+				if (biggest.right - biggest.left < SPINNER_ROOM) continue;
+				places.push({ key: clip.id, x: (biggest.left + biggest.right) / 2, y: this.pianoRoll.clientHeight * (row + 0.5) / shown.length });
+			}
+		});
+		return { places, bands };
 	}
 
 	// Ghosts are only shapes, or their lines and words would be in the way

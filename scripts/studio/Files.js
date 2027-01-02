@@ -43,6 +43,7 @@ export class Files {
 			open: (ids) => this.openEntries(ids),
 			toggle: (id) => this.toggleEntry(id),
 			rename: (id, name) => this.renameEntry(id, name),
+			select: () => this.studio.mixing.followFiles(),
 			startDrag: (ids) => {
 				this.dragged = this.findChosen(ids);
 			},
@@ -79,7 +80,7 @@ export class Files {
 		setTimeout(() => {
 			this.isQueued = false;
 			this.list.update();
-			this.studio.mixing.panel.checkRecordings();
+			this.studio.mixing.checkRecordings();
 		}, 60);
 	}
 
@@ -379,6 +380,7 @@ export class Files {
 		if (file.buffer) return true;
 		if (!buffer) {
 			Object.assign(file, { status: "failed", problem: PROBLEMS.audio });
+			this.view.showLoading();
 			this.studio.update();
 			this.studio.setStatus(`Couldn't load ${file.name}: ${file.problem}`, "error");
 			return false;
@@ -386,6 +388,7 @@ export class Files {
 		// Sessions remember how long it was, which is how a different file with the same name is noticed
 		if (file.duration !== null && !isSameLength(file.duration, buffer.duration)) {
 			Object.assign(file, { blob: null, status: "missing" });
+			this.view.showLoading();
 			this.studio.update();
 			this.studio.setStatus(`${file.name} has a different length now, so it wasn't used`, "warning");
 			return true;

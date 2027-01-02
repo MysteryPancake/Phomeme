@@ -9,11 +9,14 @@ export class Spinners {
 		this.element.setAttribute("aria-hidden", true);
 		canvas.after(this.element);
 		this.shown = new Map(); // Elements by key
+		this.bands = new Map(); // The same
 	}
 
 	// Replaces the last ones. Places are { key, x, y, back }, with the middle of each in pixels. Those with the same key as before carry on turning.
 	// "back" is a light colour to go behind it, or left out if it's over something dark
-	show(places) {
+	// Bands are { key, left, right }, which are greyed out from top to bottom behind the spinners
+	show(places, bands = []) {
+		this.showBands(bands);
 		const old = this.shown;
 		this.shown = new Map();
 		for (const { key, x, y, back = "" } of places) {
@@ -27,5 +30,20 @@ export class Spinners {
 			if (!spinner.parentElement) this.element.append(spinner);
 		}
 		for (const spinner of old.values()) spinner.remove();
+	}
+
+	showBands(bands) {
+		const old = this.bands;
+		this.bands = new Map();
+		for (const { key, left, right } of bands) {
+			const band = old.get(key) || document.createElement("div");
+			old.delete(key);
+			this.bands.set(key, band);
+			band.className = "band";
+			band.style.left = `${left}px`;
+			band.style.width = `${right - left}px`;
+			if (!band.parentElement) this.element.prepend(band);
+		}
+		for (const band of old.values()) band.remove();
 	}
 }

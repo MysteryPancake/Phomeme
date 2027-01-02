@@ -127,6 +127,14 @@ class Knob {
 		this.knob.setAttribute("aria-valuetext", text);
 	}
 
+	// For when it can't change anything
+	setDisabled(isDisabled) {
+		this.number.disabled = isDisabled;
+		this.knob.tabIndex = isDisabled ? -1 : 0;
+		this.knob.setAttribute("aria-disabled", isDisabled);
+		this.element.classList.toggle("disabled", isDisabled);
+	}
+
 	limit(value, step = this.fineStep, { low, high } = this) {
 		const rounded = Math.round(value / step) * step;
 		return Math.max(low, Math.min(high, parseFloat(rounded.toFixed(3))));
@@ -171,6 +179,7 @@ class Knob {
 	}
 
 	getMenuItems() {
+		if (this.number.disabled) return [];
 		return [
 			{ label: `Reset ${this.label.toLowerCase()}`, disabled: this.value === 0 && !this.isMixed, action: () => this.reset() },
 			{ label: `Type ${this.label.toLowerCase()}...`, action: () => this.number.focus() }
@@ -180,7 +189,7 @@ class Knob {
 	addListeners() {
 		const element = this.knob;
 		element.addEventListener("pointerdown", (e) => {
-			if (e.button !== 0) return;
+			if (e.button !== 0 || this.number.disabled) return;
 			element.setPointerCapture(e.pointerId);
 			this.drag = { y: uiY(e), distance: 0, moved: false };
 		});
@@ -202,9 +211,10 @@ class Knob {
 			this.drag = null;
 		});
 		element.addEventListener("pointercancel", () => this.cancel());
-		element.addEventListener("dblclick", () => this.reset());
+		element.addEventListener("dblclick", () => !this.number.disabled && this.reset());
 		this.element.addEventListener("dblclick", (e) => e.stopPropagation()); // Or it would rename the track
 		element.addEventListener("keydown", (e) => {
+			if (this.number.disabled) return;
 			if (e.key === "Escape" && this.drag) {
 				this.cancel();
 				e.preventDefault();

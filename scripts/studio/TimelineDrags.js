@@ -168,7 +168,12 @@ export class Drag {
 			input.finish();
 			return;
 		}
-		if (this.together) this.together = new Set([clip, ...together.map(follow).filter(Boolean)].map(({ id }) => id));
+		if (this.together) {
+			// Changing as one needs every piece of them, but otherwise it's only those with the same ends
+			const isPiece = (other, old) => other.track === old.track && other.group === old.group && other.start > old.start - SAME_TIME && clipEnd(other) < clipEnd(old) + SAME_TIME;
+			const pieces = input.editsEveryEdge ? together.map(follow).filter(Boolean) : project.state.clips.filter((other) => together.some((old) => isPiece(other, old)));
+			this.together = new Set([clip, ...pieces].map(({ id }) => id));
+		}
 		// Pasting selects the new clips, but the old ones are still being held
 		if (!view.selection.has(clip.id)) this.actions.select(new Set([...selection, clip.id]));
 		this.clip = clip;
@@ -359,13 +364,14 @@ class EdgeDrag extends EndDrag {
 	getMode() {
 		const { moveAlone, stretchClip } = this.point;
 		const isRipple = Boolean(this.canRipple) && !moveAlone;
-		return { isRipple: isRipple, isAlone: isRipple || moveAlone || !stretchClip, changing: this.input.getTogether(this.clip).size };
+		return { isRipple: isRipple, isAlone: isRipple || moveAlone || !stretchClip, isStretching: Boolean(stretchClip), changing: this.input.getTogether(this.clip).size };
 	}
 
 	findTargets() {
 		Object.assign(this, this.getMode());
 		const { input, view, clip, isRipple } = this;
 		const { ripplesAllTracks } = input;
+		this.group = input.findGroup(clip, this.isStart, this.prepared);
 		this.edges = input.findMovingEdges(clip, this.isStart, this.isAlone, this.prepared);
 		super.findTargets();
 		if (!isRipple) return;
@@ -378,7 +384,10 @@ class EdgeDrag extends EndDrag {
 
 	getMoving() {
 		const moving = new Set(this.edges.map(({ clip }) => clip.id));
+		const { group } = this;
+		if (group && this.isStretching) for (const id of group.ids) moving.add(id);
 		if (!this.isRipple) return moving;
+		if (group) for (const clip of this.prepared.clips) if (group.tracks.includes(clip.track) && clip.start > group.start) moving.add(clip.id);
 		const starts = new Map(); // Of the first clip being edited on each track
 		for (const { clip } of this.edges) starts.set(clip.track, Math.min(clip.start, starts.get(clip.track) ?? Infinity));
 		for (const clip of this.prepared.clips) if (clip.start > starts.get(clip.track)) moving.add(clip.id);
@@ -399,14 +408,16 @@ class EdgeDrag extends EndDrag {
 		// When rippling the start, the amount trimmed is in whole steps of the grid
 		const origin = isRipple && isStart ? clip.start : 0;
 		// Words and phonemes move while stretching, so they can't be lined up with
-		const isStretching = point.stretchClip;
-		const time = edge + this.snap([edge], { origin: origin, nearby: isStretching ? [] : input.getBoundaries(clip, true), ...(isStart ? { high: clipEnd(clip) } : { low: clip.start }) });
+		const { isStretching, group } = this;
+		const inside = group ? this.prepared.clips.filter(({ id }) => group.ids.has(id)) : [clip];
+		const nearby = isStretching ? [] : inside.flatMap((clip) => input.getBoundaries(clip, true));
+		const time = edge + this.snap([edge], { origin: origin, nearby: nearby, ...(isStart ? { high: group ? group.end : clipEnd(clip) } : { low: group ? group.start : clip.start }) });
 		// What lined up is moved back to the start of the clip
 		if (isRipple && isStart && view.snapLine !== null) view.snapLine = clip.start;
 		this.project.update((state) => {
 			if (this.junction) splitJunction(state, this.junction); // Every update starts again, but gives the same IDs
 			const held = findById(state.clips, clip.id);
-			moveEdges(state, input.getTogether(clip), held, time, isStart, { isStretching, isAlone: point.moveAlone, isRipple, allTracks: input.ripplesAllTracks });
+			moveEdges(state, input.getTogether(clip), held, time, isStart, { isStretching, isAlone: point.moveAlone, isRipple, allTracks: input.ripplesAllTracks, isEvery: input.editsEveryEdge });
 			if (!isRipple) this.overwriteUnder(state);
 		});
 		this.moveRangeWithClip();
@@ -458,7 +469,7 @@ class HandleDrag extends EndDrag {
 		});
 	}
 
-	// Stretches inside the selected clips. The sound which was at that end follows the mouse, and the other end keeps its sound
+	// Stretches inside the clip, or every selected one if it's changing every edge. The sound which was at that end follows the mouse, and the other end keeps its sound
 	applyInside(moveBy) {
 		const { input, view, project, clip, point } = this;
 		const isStartStill = !this.isStart;
@@ -470,7 +481,7 @@ class HandleDrag extends EndDrag {
 		const toLabel = point.noSnap ? null : snapInside(clip, input.getBoundaries(clip, true), wanted, isStartStill, SNAP_REACH * view.zoom);
 		const isOnLabel = toLabel !== null && (!isOnGrid || Math.abs(toLabel - wanted) <= Math.abs(ratio - wanted));
 		if (isOnLabel) ratio = toLabel;
-		project.update((state) => stretchInside(state, view.selection, ratio, isStartStill));
+		project.update((state) => stretchInside(state, input.editsEveryEdge ? view.selection : linkedIds(state, new Set([clip.id])), ratio, isStartStill));
 		const stretch = getStretch(findById(project.state.clips, clip.id));
 		// It doesn't line up if it reached a limit first
 		if (isOnLabel && Math.abs(stretch / getStretch(clip) - ratio) < 1e-5) view.snapLine = getEdge(clip, !isStartStill);

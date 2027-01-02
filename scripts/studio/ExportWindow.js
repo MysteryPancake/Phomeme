@@ -52,7 +52,6 @@ export class ExportWindow {
 		input.type = "text";
 		input.className = "link";
 		input.value = recording.name;
-		input.disabled = box.disabled;
 		input.autocomplete = "off";
 		input.setAttribute("aria-label", `Name of ${recording.name}`);
 		const detail = document.createElement("span");
@@ -71,7 +70,9 @@ export class ExportWindow {
 		const online = chosen.flatMap(({ files }) => files).filter(isOnline).length;
 		this.copies.parentElement.hidden = online === 0;
 		this.copies.nextElementSibling.textContent = `Copy ${count(online, "online video")} too, instead of linking to ${online === 1 ? "it" : "them"}`;
-		this.fields.disabled = this.exporting !== null;
+		// Nothing here does anything if the browser can't save it, or there's nothing which can be exported
+		this.fields.disabled = this.exporting !== null || !window.showDirectoryPicker || this.rows.every(({ recording }) => recording.problem !== null);
+		for (const { box, input } of this.rows) input.disabled = !box.checked;
 		this.button.disabled = this.exporting !== null || chosen.length === 0 || this.name.value.trim() === "" || !window.showDirectoryPicker;
 		this.button.textContent = chosen.length === 0 ? "Export..." : `Export ${count(chosen.length, "recording")}...`;
 	}

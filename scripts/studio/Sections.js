@@ -1,5 +1,6 @@
 // Dragging an end of the selected time, or of several selected notes, which trims or stretches everything in it as if it was one big clip.
-// Like Clips.js, this only edits the project's state. Ranges are { top, bottom, start, end }, where the top and bottom are rows, or see getRangeTracks
+// Like Clips.js, this only edits the project's state. Ranges are { top, bottom, start, end }, where the top and bottom are rows, or see getRangeTracks.
+// They can also have "ids", if it's only for certain clips, which are all inside it
 
 import { changeStretch, clipEnd, closeSpans, cutClips, cutTime, detachRange, END_SETTINGS, findById, getEdge, getLinked, getRangeTracks, getSpare, getStretch, insertTime, linkedIds, LONGEST_STRETCH, MIN_DURATION, SHORTEST_STRETCH, splitClips, trimLinked } from "./Clips.js";
 import { joinedNeighbour, limitStretch, stretchEdges } from "./Neighbours.js";
@@ -20,6 +21,7 @@ function isAcross(clip, time) {
 function divide(state, range) {
 	const tracks = new Set(getRangeTracks(state, range));
 	const clips = state.clips.filter((clip) => tracks.has(clip.track) && Math.min(clipEnd(clip), range.end) - Math.max(clip.start, range.start) >= MIN_DURATION);
+	if (range.ids) return { ids: new Set(clips.filter(({ id }) => range.ids.has(id)).map(({ id }) => id)), outside: clips.filter(({ id }) => !range.ids.has(id)) };
 	const isOutside = (clip) => [true, false].some((isStart) => {
 		const time = getEdge({ start: range.start, duration: range.end - range.start }, isStart);
 		return isAcross(clip, time) && clips.some((other) => other.track === clip.track && isAt(other, isStart, time));

@@ -1,12 +1,12 @@
 // Dragging the start or end of notes on the piano roll, for the select, ripple edit and slip tools. NoteTiming.js does the edits. They change clips, so they show on the tracks too
 
 import { BRACKET_WIDTH, drawBracket, LONGEST_ARM } from "./ClipDrawing.js";
-import { clipEnd, findById, fromRecordingTime, getEdge, getSourceEnd, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
+import { clipEnd, MIN_DURATION, findById, fromRecordingTime, getEdge, getSourceEnd, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
 import { carriesOn, isJoined, joinedNeighbour, slideEdge } from "./Neighbours.js";
 import { findChange, getRatio, noteSpan, SHORTEST_NOTE, toNumber } from "./Notes.js";
 import { slideChanges, slideNotes } from "./NoteSlides.js";
 import { findSection, stretchSection, trimSection } from "./Sections.js";
-import { moveNoteAlone, planStretch, stretchNote } from "./NoteTiming.js";
+import { moveEveryNote, moveNoteAlone, planStretch, stretchNote } from "./NoteTiming.js";
 
 const EDGE_REACH = 6; // Pixels inside a note
 const MOST_REACH = 1 / 4; // Of a note for that, so there's always room to drag it up and down
@@ -31,8 +31,8 @@ export class NoteEdges {
 		this.moved = null; // Where the edge being dragged is now
 	}
 
-	// Which edge of a note is at a point, as { clip, note, isStart, held, time, slide, group }, or null. The start is whichever is on the left. "held" is when the note is in the
-	// project, without what was trimmed off. "slide" is what the slip tool would do, and "group" is from findGroup
+	// Which edge of a note is at a point, as { clip, note, isStart, held, time, slide, group, every }, or null. The start is whichever is on the left. "held" is when the note is in the
+	// project, without what was trimmed off. "slide" is what the slip tool would do, "group" is from findGroup and "every" is from findEvery
 	find({ x, y }) {
 		const { view } = this.roll;
 		const tool = this.studio.input.chosenTool;
@@ -74,8 +74,9 @@ export class NoteEdges {
 					edge.held = { start: family[0].start, end: family.at(-1).end };
 				}
 			}
-			edge.group = edge.internal ? null : this.findGroup(edge);
-			if (edge.group) edge.held = { start: edge.group.range.start, end: edge.group.range.end };
+			const { editsEveryEdge } = this.studio.input;
+			edge.group = edge.internal || editsEveryEdge ? null : this.findGroup(edge);
+			edge.every = edge.internal || !editsEveryEdge ? null : this.findEvery(edge);
 			return edge;
 		}
 		if (internal) {
@@ -88,20 +89,52 @@ export class NoteEdges {
 		return edge.slide && edge;
 	}
 
+	// The time each selected note covers, as { clip, note, track, start, end, parts }, where the parts are from family
+	getSpans() {
+		return this.editing.selected.map(({ clip, note }) => {
+			const parts = this.family(clip, note);
+			return { clip: clip, note: note, track: clip.track, start: parts[0].start, end: parts.at(-1).end, parts: parts };
+		});
+	}
+
 	// If an edge is the start or end of everything selected, and that's several notes, they change together like the selected time on the tracks. This is the time they cover
 	// for Sections.js, and those which reach the edge, as { range, notes }. Null if it's only for the one note
 	findGroup({ clip, note, isStart, time }) {
 		if (!this.editing.isSelected(clip, note)) return null;
-		const { selected } = this.editing;
-		if (selected.length < 2) return null;
-		const spans = selected.map(({ clip, note }) => {
-			const family = this.family(clip, note);
-			return { note: note, track: clip.track, start: family[0].start, end: family.at(-1).end };
-		});
+		const spans = this.getSpans();
+		if (spans.length < 2) return null;
 		const range = { start: Math.min(...spans.map(({ start }) => start)), end: Math.max(...spans.map(({ end }) => end)), tracks: [...new Set(spans.map(({ track }) => track))] };
 		const name = isStart ? "start" : "end";
 		if (Math.abs(range[name] - time) > SAME_EDGE) return null;
 		return { range: range, notes: spans.filter((span) => Math.abs(span[name] - range[name]) <= SAME_EDGE).map(({ note }) => note) };
+	}
+
+	// With Edit every edge on, any edge of a selected note changes the same end of them all, as { spans, blocks, held } for moveEveryNote. Null if it's only for the one note.
+	// Notes which touch stretch as one block, and so do those with barely any silence between them, as that couldn't make up for it
+	findEvery({ clip, note, time }) {
+		if (!this.editing.isSelected(clip, note)) return null;
+		const spans = this.getSpans();
+		if (spans.length < 2) return null;
+		const blocks = [];
+		for (const track of new Set(spans.map(({ track }) => track))) {
+			const others = this.roll.getAllNotes({ id: track }).filter((item) => !this.editing.isSelected(item.clip, item.note)).map((item) => getMiddle(this.getPlace(item.clip, item.note)));
+			for (const { start, end } of spans.filter((span) => span.track === track).sort((a, b) => a.start - b.start)) {
+				const last = blocks.at(-1);
+				const isBeside = last && last.track === track && start - last.end < SHORTEST_BESIDE && !others.some((time) => time > last.end && time < start);
+				if (isBeside) last.end = Math.max(last.end, end);
+				else blocks.push({ track, start, end });
+			}
+		}
+		return { spans: spans, blocks: blocks, held: { track: clip.track, time: time } };
+	}
+
+	// Which of those an edge is for, as { group, every }, where both are null if it's only for its own note. The keys for stretching one note leave out the rest.
+	// Stretching where two of them touch only moves that line, the same as on the tracks
+	getScope({ group = null, every = null, isStart, time }, { isSingle, isStretching }) {
+		if (isSingle) return { group: null, every: null };
+		const name = isStart ? "start" : "end";
+		const isOuter = !every || !isStretching || every.blocks.some((block) => block.track === every.held.track && Math.abs(block[name] - time) < SAME_EDGE);
+		return { group: group, every: isOuter ? every : null };
 	}
 
 	// Either { first, second }, which are the IDs of two clips, or { index }, which is the second of two notes in the same clip. There can be noise or silence between them. Null if there's nothing to slide
@@ -168,7 +201,7 @@ export class NoteEdges {
 	getMode({ tool, keys }) {
 		const isRipple = tool === "ripple" && !keys.moveAlone;
 		const isStretching = Boolean(keys.stretchClip);
-		return { isRipple: isRipple, isAlone: Boolean(keys.moveAlone) || isRipple || !isStretching, isStretching: isStretching };
+		return { isRipple: isRipple, isAlone: Boolean(keys.moveAlone) || isRipple || !isStretching, isStretching: isStretching, isSingle: Boolean(keys.moveAlone) && isStretching };
 	}
 
 	// Like the timeline, every update begins from how things were before
@@ -215,9 +248,44 @@ export class NoteEdges {
 		this.followSelection(before);
 	}
 
+	// Trims or stretches the same end of every selected note
+	applyEvery(drag, distance) {
+		const { edge: { every, isStart, time }, before } = drag;
+		const { isRipple, isAlone, isStretching } = this.getMode(drag);
+		const { project, input } = this.studio;
+		if (isStretching && !isAlone && !drag.limits) {
+			drag.limits = every.blocks.flatMap(({ track, start, end }) => this.findLimits(before.state, { range: { start, end, tracks: [track] }, isStart }));
+		}
+		distance += this.snap(drag, distance, { isRipple, isStretching, isAlone });
+		let moved = time;
+		project.update((state) => {
+			moved = moveEveryNote(state, every, distance, isStart, { isStretching, isRipple, allTracks: input.ripplesAllTracks, limits: isStretching && !isAlone ? drag.limits : [] });
+		});
+		this.moved = { time: isRipple && isStart ? time : moved };
+		this.followSelection(before, isStretching ? null : this.keepTrimmed(before.notes, every.spans, isStart));
+	}
+
+	// Notes are remembered by their middles, which trimming can cut off. Then this uses the end which stayed still instead
+	keepTrimmed(notes, spans, isStart) {
+		const { clips } = this.studio.project.state;
+		const kept = new Map(notes);
+		for (const { clip, note } of spans) {
+			const isHeard = (time) => clips.some((other) => other.track === clip.track && other.group === clip.group && time >= other.offset && time <= getSourceEnd(other));
+			const place = this.getPlace(clip, note);
+			const still = toRecordingTime(clip, isStart ? place.end - MIN_DURATION / 2 : place.start + MIN_DURATION / 2);
+			kept.set(clip.id, (kept.get(clip.id) || []).map((time) => time >= note.start && time < note.end && !isHeard(time) ? still : time));
+		}
+		return kept;
+	}
+
 	apply(drag, distance) {
-		if (drag.edge.group) {
+		const scope = this.getScope(drag.edge, this.getMode(drag));
+		if (scope.group) {
 			this.applyGroup(drag, distance);
+			return;
+		}
+		if (scope.every) {
+			this.applyEvery(drag, distance);
 			return;
 		}
 		const { edge, before, keys } = drag;
@@ -269,12 +337,15 @@ export class NoteEdges {
 	}
 
 	// Returns how much further to go so the edge lines up with something, the same as on the tracks
-	snap({ edge, before, plan, keys }, distance, { isRipple, isStretching, isAlone }) {
+	snap(drag, distance, { isRipple, isStretching, isAlone }) {
+		const { edge, before, plan, keys } = drag;
 		const { input, view } = this.studio;
 		view.snapLine = null;
 		if (keys.noSnap) return 0;
-		const { clip, isStart, slide, held, group } = edge;
-		const moving = group && isStretching ? findSection(before.state, group.range) : new Set(slide && !slide.sound && slide.index === undefined ? [slide.first, slide.second] : plan && !isAlone ? plan.ids : [clip.id]);
+		const { clip, isStart, slide } = edge;
+		const { group, every } = this.getScope(edge, this.getMode({ tool: drag.tool, keys }));
+		const held = group ? group.range : edge.held;
+		const moving = group && isStretching ? findSection(before.state, group.range) : every && isStretching ? new Set(every.spans.flatMap(({ parts }) => parts.map((part) => part.clip.id))) : new Set(slide && !slide.sound && slide.index === undefined ? [slide.first, slide.second] : plan && !isAlone ? plan.ids : [clip.id]);
 		const { clips } = before.state;
 		const time = edge.time + distance;
 		let targets = input.snapsTo.clips ? [0, view.playhead] : [];
@@ -285,6 +356,7 @@ export class NoteEdges {
 		}
 		// The start of a note stays still while rippling, and everything after the end moves with it
 		if (isRipple) targets = isStart ? [] : targets.filter((target) => target <= edge.time + SAME_TIME || target === view.playhead);
+		if (isRipple && every) targets = []; // Others before it move it too, so it wouldn't end up where it snapped
 		const nearby = isStretching ? [] : input.getBoundaries(clip, true);
 		const move = input.getSnap([time], targets, { nearby: nearby, origin: isRipple && isStart ? edge.time : 0, ...(slide ? {} : isStart ? { high: held.end } : { low: held.start }) });
 		const line = move === 0 ? undefined : [...targets, ...nearby].find((target) => Math.abs(target - time - move) < 1e-9);
@@ -512,7 +584,7 @@ export class NoteEdges {
 	/* Drawing */
 
 	light(edge) {
-		const describe = (edge) => edge && [edge.clip.id, edge.note.index, edge.time, edge.isStart, Boolean(edge.group)].join();
+		const describe = (edge) => edge && [edge.clip.id, edge.note.index, edge.time, edge.isStart, Boolean(edge.group), Boolean(edge.every)].join();
 		if (describe(this.lit) !== describe(edge)) this.roll.view.queueDraw();
 		this.lit = edge;
 	}
@@ -526,12 +598,26 @@ export class NoteEdges {
 		const { view } = this.roll;
 		const mode = isDragging ? this.getMode(drag) : this.getMode({ tool: this.studio.input.chosenTool, keys: this.keys });
 		const time = isDragging && this.moved ? this.moved.time : edge.time;
-		const x = Math.round(view.toX(time));
+		const { group, every } = this.getScope(edge, mode);
 		const size = Math.round(this.roll.noteHeight);
-		const arm = Math.max(BRACKET_WIDTH, Math.min(LONGEST_ARM, Math.floor((view.toX(edge.held.end) - view.toX(edge.held.start)) / 2)));
+		const getArm = ({ start, end }) => Math.max(BRACKET_WIDTH, Math.min(LONGEST_ARM, Math.floor((view.toX(end) - view.toX(start)) / 2)));
 		context.fillStyle = mode.isRipple && !edge.slide ? RIPPLE_COLOR : SHARED_COLOR;
+		if (every) {
+			// Each is drawn where it is now, as some can stop before others
+			for (const span of this.getSpans()) {
+				const now = edge.isStart ? span.start : span.end;
+				const { clip } = edge.isStart ? span.parts[0] : span.parts.at(-1);
+				const other = mode.isAlone ? null : this.findBeside({ clip, note: span.note, isStart: edge.isStart, time: now });
+				const at = (pitch, isStart) => drawBracket(context, Math.round(view.toX(now)), Math.round(this.roll.toY(toNumber(pitch))) - size, size * 2, getArm(span), isStart);
+				at(span.note.pitch, edge.isStart);
+				if (other) at(other.pitch, !edge.isStart);
+			}
+			return;
+		}
+		const x = Math.round(view.toX(time));
+		const arm = getArm(group ? group.range : edge.held);
 		const draw = (pitch, isStart) => drawBracket(context, x, Math.round(this.roll.toY(toNumber(pitch))) - size, size * 2, arm, isStart);
-		for (const pitch of new Set([edge.note, ...(edge.group ? edge.group.notes : [])].map(({ pitch }) => pitch))) draw(pitch, edge.isStart);
+		for (const pitch of new Set([edge.note, ...(group ? group.notes : [])].map(({ pitch }) => pitch))) draw(pitch, edge.isStart);
 		if (mode.isAlone && !edge.slide) return;
 		const beside = edge.beside === undefined ? edge.beside = this.findBeside(edge) : edge.beside;
 		if (beside) draw(beside.pitch, !edge.isStart);

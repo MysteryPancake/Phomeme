@@ -3,6 +3,7 @@
 
 import { canSplit, changeStretch, clipEnd, getEdge, getStretch, linkedIds, LONGEST_STRETCH, MIN_DURATION, SHORTEST_STRETCH, splitClips, trimLinked } from "./Clips.js";
 import { joinedNeighbour, limitStretch, moveEdge, stretchEdges } from "./Neighbours.js";
+import { moveEdges } from "./Together.js";
 
 const SAME_TIME = MIN_DURATION * 1.5; // Splitting doesn't leave pieces shorter than that, so edges can be off by it
 
@@ -129,5 +130,46 @@ export function moveNoteAlone(state, { clip, held, isStart, family }, distance, 
 	if (!piece) return edge;
 	if (isRipple) trimLinked(state, piece, edge + distance, isStart, { isRipple, allTracks, isStretching });
 	else moveEdge(state, piece, edge + distance, isStart, { isStretching, isAlone: true });
+	return getEdge(piece, isStart);
+}
+
+// Moves the same end of several notes, by splitting them out and changing their clips like moveEdges does on the tracks. The held edge is { track, time }. Trimming moves each by the same
+// distance, and stops before its note disappears. Stretching uses the same ratio for each block, which are { track, start, end }, and "limits" are where what makes up for
+// that ends, as { id, time }. The spans are from getSpans in NoteEdges.js. Returns where the held edge is now
+export function moveEveryNote(state, { spans, blocks, held }, distance, isStart, { isStretching = false, isRipple = false, allTracks = false, limits = [] } = {}) {
+	const side = isStart ? "start" : "end";
+	if (distance === 0) return held.time;
+	const cut = (clip, time) => {
+		const ids = state.clips.filter((other) => other.track === clip.track && other.group === clip.group && canSplit(other, time)).map(({ id }) => id);
+		if (ids.length > 0) splitClips(state, new Set(ids), time);
+	};
+	const isAt = (clip, track, time) => clip.track === track && Math.abs(getEdge(clip, isStart) - time) < SAME_TIME;
+	const places = limits.map(({ id, time }) => ({ clip: state.clips.find((clip) => clip.id === id), time: time })); // Before splitting gives parts of them to other clips
+	for (const { parts } of spans) {
+		for (const { clip } of isStretching ? parts : []) {
+			for (const { track, start, end } of blocks) if (track === clip.track) for (const time of [start, end]) cut(clip, time);
+		}
+		const part = isStart ? parts[0] : parts.at(-1);
+		if (!isStretching) cut(part.clip, part[side]);
+	}
+	for (const { clip, time } of places) cut(clip, time);
+	const ids = new Set();
+	const most = new Map();
+	if (isStretching) {
+		for (const clip of state.clips) {
+			if (blocks.some(({ track, start, end }) => clip.track === track && clip.start > start - SAME_TIME && clipEnd(clip) < end + SAME_TIME)) ids.add(clip.id);
+		}
+	} else {
+		for (const { track, start, end, parts } of spans) {
+			const { group } = (isStart ? parts[0] : parts.at(-1)).clip;
+			const piece = state.clips.find((clip) => clip.group === group && isAt(clip, track, isStart ? start : end));
+			if (!piece) continue;
+			ids.add(piece.id);
+			most.set(piece.id, Math.max(0, end - start - MIN_DURATION));
+		}
+	}
+	const piece = state.clips.find((clip) => ids.has(clip.id) && isAt(clip, held.track, held.time));
+	if (!piece) return held.time;
+	moveEdges(state, ids, piece, getEdge(piece, isStart) + distance, isStart, { isStretching, isRipple, allTracks, isEvery: true, most });
 	return getEdge(piece, isStart);
 }

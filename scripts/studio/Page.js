@@ -56,11 +56,12 @@ export function addCloseButton(dialog, onClose = () => dialog.close()) {
 }
 
 // Every message to the user goes through this, so they look the same. The tone is "error" if something failed, "warning" if it can't be done yet or only partly
-// worked, "busy" while it's waiting, or empty. The details are for the tooltip, which also has whatever was cut off
+// worked, "busy" while it's waiting, or empty. The details are for the tooltip, which also has whatever was cut off.
+// Without any text there's no tone either, or its icon would be left by itself
 export function showMessage(element, text, tone = "", details = text) {
 	element.textContent = text;
 	element.title = details;
-	for (const name of ["busy", "warning", "error"]) element.classList.toggle(name, name === tone);
+	for (const name of ["busy", "warning", "error"]) element.classList.toggle(name, text !== "" && name === tone);
 }
 
 // Several problems as one short message

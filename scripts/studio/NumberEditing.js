@@ -35,7 +35,7 @@ export function addNumberEditing(input, onChange, actions, knob = null) {
 		if (document.activeElement !== input) e.preventDefault();
 	});
 	input.addEventListener("pointerdown", function(e) {
-		if (e.button !== 0 || document.activeElement === input) return;
+		if (e.button !== 0 || input.disabled || document.activeElement === input) return;
 		document.activeElement.blur();
 		input.setPointerCapture(e.pointerId);
 		drag = { y: uiY(e), distance: 0, seconds: 0, moved: false };

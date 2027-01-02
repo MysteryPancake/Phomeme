@@ -17,7 +17,6 @@
 	</head>
 	<body>
 		<header>
-			<h1>Phomeme</h1>
 			<div id="menus" role="menubar">
 				<button id="fileMenu">File</button>
 				<button id="editMenu">Edit</button>
@@ -41,6 +40,7 @@
 					<button id="glideTool" class="icon" title="Pitch glide tool" aria-label="Pitch glide tool" aria-pressed="false"><span class="picture glide"></span></button>
 				</div>
 				<button id="overwrite" class="icon" title="Overwrite" aria-label="Overwrite" aria-pressed="false"><span class="picture overwrite"></span></button>
+				<button id="everyEdge" class="icon" title="Edit every edge" aria-label="Edit every edge" aria-pressed="false"><span class="picture every-edge"></span></button>
 				<button id="zoomIn" class="icon" title="Zoom in" aria-label="Zoom in"><span class="picture zoom-in"></span></button>
 				<button id="zoomOut" class="icon" title="Zoom out" aria-label="Zoom out"><span class="picture zoom-out"></span></button>
 				<input type="text" id="time" value="0:00.000" aria-label="Playhead time" autocomplete="off" spellcheck="false">
@@ -98,20 +98,11 @@
 			</div>
 			<div id="sentencePanel" class="panel">
 				<div id="sentenceSettings" class="settings" hidden>
-					<div class="field" title="Which recordings it can use">Use <button id="sentencePack" class="dropdown" aria-label="Use" aria-haspopup="menu" aria-expanded="false"><span></span></button></div>
 					<input type="text" id="sentenceWords" placeholder="Type a sentence, word or phoneme" aria-label="Words" autocomplete="off">
-					<div id="sentenceTuning" class="settings">
-						<label class="field" title="How much it matters that the same sounds come before">Before <input type="text" id="sentenceBefore" class="time" autocomplete="off" spellcheck="false"></label>
-						<label class="field" title="How much it matters that the same sounds come after">After <input type="text" id="sentenceAfter" class="time" autocomplete="off" spellcheck="false"></label>
-						<label class="field" title="How much it matters that the length is normal">Duration <input type="text" id="sentenceDuration" class="time" autocomplete="off" spellcheck="false"></label>
-						<label class="field" title="How much to avoid cutting between recordings">Fewer cuts <input type="text" id="sentenceCuts" class="time" autocomplete="off" spellcheck="false"></label>
-						<label class="field" title="How long clips fade into each other for">Fade <input type="text" id="sentenceFade" class="time" autocomplete="off" spellcheck="false"></label>
-						<label class="tick"><input type="checkbox" id="sentenceWholeWords">Whole words</label>
-						<label class="tick"><input type="checkbox" id="sentenceSimilar">Similar phonemes</label>
-						<label class="field">Say as <input type="text" id="sentenceSay" autocomplete="off" spellcheck="false"></label>
-					</div>
-					<div id="sentenceAlternatives" class="alternatives" role="listbox" aria-label="Alternatives" hidden></div>
+					<div id="sentenceTuning" class="settings"></div>
+					<label class="field">Say as <input type="text" id="sentenceSay" autocomplete="off" spellcheck="false"></label>
 					<p class="message" role="status"></p>
+					<div id="sentenceAlternatives" class="alternatives" role="listbox" aria-label="Alternatives" hidden></div>
 				</div>
 				<p id="sentenceHint" class="hint">Open a session to make sentences</p>
 			</div>
@@ -252,7 +243,7 @@
 							<dt>Select or rename a label</dt><dd>Click its text in single view. Shift+click another label to select the ones in between. Double click to select its time. Press F2 to rename one label</dd>
 							<dt>Delete a label</dt><dd>Press Delete. A word takes its phonemes with it unless you right click and choose to keep them. Deleting a phoneme expands its neighbours within the word</dd>
 							<dt>Split or merge labels</dt><dd>Click a label with the split tool to divide it. Select adjacent labels and press J to merge them</dd>
-							<dt>Move or select a whole sentence</dt><dd>Drag or click its title. Double click it to change its text or pack</dd>
+							<dt>Move or select a whole sentence</dt><dd>Drag or click its title. Double click it to change its text, pack or settings</dd>
 							<dt>Change words or phonemes in a clip</dt><dd>Select them, then type others in the Sentence panel, or click an alternative</dd>
 							<dt>Make a sentence in the Sentence panel</dt><dd>With nothing selected, choose what to use and type, then press Enter or click an alternative</dd>
 							<dt>Add an alternative as another sentence</dt><dd>Drag it from the Sentence panel to a track, or below the last one for a new track</dd>
@@ -315,10 +306,7 @@
 				<h2 id="sentenceTitle"></h2>
 				<div class="windowBody">
 					<input type="text" id="sentenceText" placeholder="Type a sentence, word or phoneme" aria-label="Sentence" aria-controls="sentenceOptions" autocomplete="off">
-					<div id="sentenceChoices">
-						<label id="sentenceUse">Use <select id="sentenceSources"></select></label>
-						<label class="tick" title="Plays the result as you type. Pointing at an alternative always plays it"><input type="checkbox" id="sentencePreview">Preview</label>
-					</div>
+					<div id="sentenceWindowSettings"></div>
 					<div id="sentenceOptions" class="alternatives" role="listbox" aria-label="Alternatives" hidden></div>
 				</div>
 				<div class="windowEnd">
@@ -420,6 +408,7 @@
 		</dialog>
 		<footer>
 			<p id="status" role="status">Ready</p>
+			<p id="memory"></p>
 		</footer>
 	</body>
 </html>

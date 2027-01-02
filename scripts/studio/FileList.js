@@ -277,7 +277,9 @@ export class FileList {
 	}
 
 	select(ids) {
+		const before = this.selection;
 		this.selection = new Set(ids);
+		if (this.selection.size !== before.size || ids.some((id) => !before.has(id))) this.actions.select();
 		for (const item of this.items) {
 			item.setAttribute("aria-selected", this.selection.has(item.dataset.id));
 		}

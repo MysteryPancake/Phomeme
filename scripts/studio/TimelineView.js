@@ -21,6 +21,8 @@ const BOUNDARY_REACH = 5;
 const TRIM_COLOR = "rgba(255, 255, 255, 0.6)"; // The brackets on an edge
 const FAINT_COLOR = "rgba(255, 255, 255, 0.3)"; // Those which could be used, but aren't under the mouse
 const RIPPLE_COLOR = "rgba(98, 179, 255, 0.65)";
+const NAME_COLORS = { trim: "rgba(7, 9, 12, 0.7)", faint: "rgba(7, 9, 12, 0.35)", ripple: "rgba(0, 62, 130, 0.8)" }; // The same things over the names of clips, which are bright
+const BODY_COLORS = { trim: TRIM_COLOR, faint: FAINT_COLOR, ripple: RIPPLE_COLOR };
 const TRIM_GAP = 3; // Pixels around them
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
 const OUTSIDE = 2; // Pixels past the ends of a clip which still count as it
@@ -492,6 +494,15 @@ export class TimelineView extends ClipDrawing {
 	draw() {
 		const showTracks = this.scroller.clientWidth > 0;
 		if (!showTracks && !this.pianoNotes.clientWidth) return;
+		this.frameFades = new Map();
+		try {
+			this.drawFrame(showTracks);
+		} finally {
+			this.frameFades = null;
+		}
+	}
+
+	drawFrame(showTracks) {
 		const state = this.project.state;
 		this.setLimits();
 		this.runs = findRuns(state);
@@ -692,21 +703,40 @@ export class TimelineView extends ClipDrawing {
 		}
 	}
 
+	// Draws something which goes over both the name and the body of a clip, with colours which show up on each. "draw" gets the colours, and is called for both.
+	// Names on silenced tracks are dark, so those use the same colours as the body
+	drawOverName(context, trackId, y, draw) {
+		const { state } = this.project;
+		const middle = y + this.nameHeight;
+		const colors = isSilenced(state, findById(state.tracks, trackId)) ? BODY_COLORS : NAME_COLORS;
+		for (const [from, to, shown] of [[y, middle, colors], [middle, this.scroller.clientHeight, BODY_COLORS]]) {
+			if (to <= from) continue;
+			context.save();
+			context.beginPath();
+			context.rect(0, from, this.width, to - from);
+			context.clip();
+			draw(shown);
+			context.restore();
+		}
+	}
+
 	// A [ or ] just inside each edge which is being moved, so it's clear which clip that is when two touch
 	drawTrimEdge(context, lanes) {
 		const moving = this.getTrimEdge();
 		if (!moving) return;
 		for (const { clip, isStart, isFaint } of moving.edges) {
-			// Floats inside the clip below its name, or it would run into the name when that's white
+			// Floats inside the clip, over its name too
 			const lane = lanes.get(clip.track);
 			const width = clip.duration / this.zoom;
 			const gap = width > 20 ? TRIM_GAP : 0;
-			const top = lane.y + this.nameHeight + TRIM_GAP;
-			const height = lane.height - this.nameHeight - TRIM_GAP * 2;
+			const top = lane.y + TRIM_GAP;
+			const height = lane.height - TRIM_GAP * 2;
 			const arm = Math.max(BRACKET_WIDTH, Math.min(LONGEST_ARM, Math.floor(width / 2)));
 			const x = Math.round(this.toX(isStart ? clip.start + gap * this.zoom : clipEnd(clip) - gap * this.zoom));
-			context.fillStyle = moving.isRipple ? RIPPLE_COLOR : isFaint ? FAINT_COLOR : TRIM_COLOR;
-			drawBracket(context, x, top, height, arm, isStart);
+			this.drawOverName(context, clip.track, lane.y, (colors) => {
+				context.fillStyle = moving.isRipple ? colors.ripple : isFaint ? colors.faint : colors.trim;
+				drawBracket(context, x, top, height, arm, isStart);
+			});
 		}
 	}
 
@@ -791,7 +821,7 @@ export class TimelineView extends ClipDrawing {
 		}
 	}
 
-	// Where a clip's fades are drawn, as { top, height }. It's everything below the title, over any words, so the curves line up with the triangles
+	// Where a clip's fades are drawn, as { top, height }. It's everything below its title, over any words, so the curves line up with the triangles at the top
 	getFadeArea(clip) {
 		const { tracks } = this.project.state;
 		const row = tracks.findIndex((track) => track.id === clip.track);
@@ -828,14 +858,14 @@ export class TimelineView extends ClipDrawing {
 		}).reverse();
 	}
 
-	// Triangles are inside their own clip, so those of clips which touch are side by side
+	// Triangles are inside their own clip, so those of clips which touch are side by side. They can't be grabbed from the title above them, as that moves the clip
 	findFadeHandle(x, y) {
 		const handles = this.findFadeClips(x, y).flatMap((clip) => this.getFadeHandles(clip));
 		const dot = handles.find((handle) => handle.part === "middle" && Math.hypot(x - handle.x, y - handle.y) <= DOT_REACH);
 		if (dot) return dot;
 		// How far a position is outside of a triangle's box
 		const miss = (position, low) => Math.max(0, low - position, position - low - CORNER_SIZE);
-		const corners = handles.filter((handle) => handle.part === "corner").map((handle) => ({ handle, distance: Math.max(miss(x, handle.isStart ? handle.x : handle.x - CORNER_SIZE), miss(y, handle.y)) }));
+		const corners = handles.filter((handle) => handle.part === "corner" && y >= handle.y).map((handle) => ({ handle, distance: Math.max(miss(x, handle.isStart ? handle.x : handle.x - CORNER_SIZE), miss(y, handle.y)) }));
 		const closest = corners.reduce((best, corner) => !best || corner.distance < best.distance ? corner : best, null);
 		return closest && closest.distance <= CORNER_REACH ? closest.handle : null;
 	}
@@ -852,7 +882,7 @@ export class TimelineView extends ClipDrawing {
 			const [start, end] = [this.toX(fade.start), this.toX(fade.end)];
 			const clip = fade.second || fade.first;
 			const { top, height } = this.getFadeArea(clip);
-			if (end - start < SMALLEST_FADE || top > this.scroller.clientHeight || top + height < 0) continue;
+			if (end - start < SMALLEST_FADE || height <= 0 || top > this.scroller.clientHeight || top + height < 0) continue;
 			this.drawFade(context, fade, top, height);
 		}
 		// The author asked for these to be hidden unless the mouse is over the clip, like in FL Studio. Either clip shows the dot between them
@@ -864,15 +894,16 @@ export class TimelineView extends ClipDrawing {
 		for (const handle of clips.flatMap((clip) => this.getFadeHandles(clip)).filter(isShown)) {
 			const { x, y, part, isStart } = handle;
 			const isHeld = held && held.clip.id === handle.clip.id && held.isStart === isStart && held.part === part;
-			context.fillStyle = isHeld ? "#ffffff" : "rgba(255, 255, 255, 0.6)";
-			context.beginPath();
 			if (part === "corner") {
+				context.fillStyle = isHeld ? "#ffffff" : "rgba(255, 255, 255, 0.85)";
+				context.beginPath();
 				context.moveTo(x, y);
 				context.lineTo(x + (isStart ? CORNER_SIZE : -CORNER_SIZE), y);
 				context.lineTo(x, y + CORNER_SIZE);
 				context.fill();
 				continue;
 			}
+			context.beginPath();
 			context.arc(x, y, FADE_DOT, 0, Math.PI * 2);
 			context.fillStyle = "#07090c";
 			context.fill();
@@ -902,6 +933,12 @@ export class TimelineView extends ClipDrawing {
 			.map(([start, end]) => ({ start, end }));
 	}
 
+	// Call this when a recording starts or stops loading, as the overview isn't drawn again otherwise
+	showLoading() {
+		this.overviewChanged = true;
+		this.queueDraw();
+	}
+
 	updateOverview() {
 		const state = this.project.state;
 		const rows = new Map(state.tracks.map((track, i) => [track.id, i]));
@@ -914,7 +951,7 @@ export class TimelineView extends ClipDrawing {
 				const [first, last] = (clip.reversed ? [to, from] : [from, to]).map((fraction) => toRecordingTime(clip, clip.start + fraction * clip.duration));
 				audio.peaks.read(first * audio.sampleRate, last * audio.sampleRate);
 				return Math.max(audio.peaks.high, -audio.peaks.low) * volume;
-			} }, { color: TRACK_COLORS[track.color].color, background: TRACK_COLORS[track.color].background });
+			} }, audio && this.isLoading(clip) ? LOADING_COLORS : TRACK_COLORS[track.color]);
 		}), state.tracks.length);
 	}
 

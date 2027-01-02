@@ -32,6 +32,13 @@ footer {
 	white-space: nowrap;
 }
 
+/* On the right, as the status fills the rest */
+#memory {
+	font-variant-numeric: tabular-nums;
+	padding-right: 8px;
+	white-space: nowrap;
+}
+
 /* Set by showMessage in Page.js. Sentences have an icon, and short labels in lists only have the colour */
 .warning {
 	color: var(--warning) !important;
@@ -74,6 +81,20 @@ p.error::before {
 button:disabled {
 	color: #727e88;
 	cursor: default;
+}
+
+/* Along with whatever names it */
+.field:has(> :disabled, > .disabled), .tick:has(:disabled), fieldset:disabled, input[type="text"]:disabled, input[type="text"]:disabled::placeholder {
+	color: #727e88;
+	cursor: default;
+}
+
+select:disabled, input[type="checkbox"]:disabled {
+	opacity: 0.55;
+}
+
+.dropdown:disabled::after {
+	border-top-color: #727e88;
 }
 
 button:disabled:hover, .primary:disabled, .primary:disabled:hover {
@@ -139,7 +160,7 @@ header {
 }
 
 /* Space after each group so a wrapped row starts flush with the first. */
-#loop, #tools, #overwrite, #zoomOut {
+#loop, #tools, #everyEdge, #zoomOut {
 	margin-right: 12px;
 }
 
@@ -321,6 +342,10 @@ header {
 
 .picture.glide {
 	mask-image: url("../icons/studio/glide.svg");
+}
+
+.picture.every-edge {
+	mask-image: url("../icons/studio/every-edge.svg");
 }
 
 .picture.overwrite {
@@ -815,6 +840,15 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 	width: 14px;
 }
 
+/* Behind them, where the notes of the piano roll aren't known yet. They wait for the same time */
+.spinners .band {
+	animation: appear 0.1s 0.3s backwards;
+	background-color: rgba(138, 145, 153, 0.16);
+	height: 100%;
+	position: absolute;
+	top: 0;
+}
+
 /* On the names of clips, which it covers the end of */
 .spinners .onLight {
 	background-color: var(--back);
@@ -874,7 +908,7 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 	min-width: 0;
 }
 
-#sentencePanel input.changed {
+#sentencePanel input.changed:not(:disabled), #sentenceWindow input.changed:not(:disabled) {
 	color: var(--accent);
 }
 
@@ -892,28 +926,18 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 	height: 40px;
 }
 
-#sentenceChoices, #sentenceUse {
-	align-items: center;
-	display: flex;
-	gap: 10px;
+#sentenceWindowSettings {
+	display: grid;
+	gap: 8px 18px;
+	grid-template-columns: 1fr 1fr;
 }
 
-#sentenceChoices {
-	gap: 18px;
+#sentenceWindowSettings .tick {
+	grid-column: 2;
 }
 
-#sentenceChoices .tick {
-	margin-left: 0;
-}
-
-#sentenceUse {
-	flex: 1;
-	min-width: 0;
-}
-
-#sentenceUse select {
-	flex: 1;
-	min-width: 0;
+#sentenceWindowSettings .pack {
+	grid-column: 1 / -1;
 }
 
 /* Each is drawn as its clips, by ClipStrip.js */
@@ -989,6 +1013,10 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 	color: var(--dim);
 }
 
+#phonemePanel .pack {
+	margin-bottom: 14px;
+}
+
 #phonemePanel p {
 	text-wrap: pretty;
 }
@@ -1003,24 +1031,9 @@ flicker. "busy" adds one after some text, or over a button. Spinners.js puts the
 	font-weight: 600;
 }
 
-/* Vowels and consonants are always side by side. Each has more columns inside if there's room */
-#phonemePanel .columns {
-	display: grid;
-	gap: 16px;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-#phonemePanel h3 {
-	font-size: inherit;
-	margin: 14px 0 4px;
-}
-
 #phonemePanel ul {
-	display: grid;
-	gap: 0 20px;
-	grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
 	list-style: none;
-	margin: 0;
+	margin: 14px 0 0;
 	padding: 0;
 }
 
@@ -1823,10 +1836,6 @@ dialog::backdrop {
 	margin: 4px 0 0;
 }
 
-#exportAudio select:disabled, #tuningWindow select:disabled {
-	opacity: 0.55;
-}
-
 #exportPreset fieldset {
 	border-left: 0;
 	border-right: 0;
@@ -1895,7 +1904,7 @@ dialog::backdrop {
 	width: 100%;
 }
 
-.time:not(:focus), #time:not(:focus) {
+.time:not(:focus, :disabled), #time:not(:focus, :disabled) {
 	cursor: ns-resize;
 }
 
@@ -2311,7 +2320,6 @@ dialog::backdrop {
 /* Looks like text until it's used */
 .control .time {
 	background: none;
-	cursor: ns-resize;
 	height: 24px;
 	min-width: 0;
 	padding: 0 3px;
@@ -2339,7 +2347,7 @@ dialog::backdrop {
 	color: var(--dim);
 }
 
-.control .time:hover, .control .time:focus {
+.control .time:hover:not(:disabled), .control .time:focus {
 	background-color: var(--sunken);
 }
 
@@ -2347,8 +2355,13 @@ dialog::backdrop {
 	cursor: text;
 }
 
-.control.changed .time {
+.control.changed .time:not(:disabled) {
 	color: var(--accent);
+}
+
+.control.disabled .knob {
+	cursor: default;
+	opacity: 0.4;
 }
 
 .control.mixed .knob {

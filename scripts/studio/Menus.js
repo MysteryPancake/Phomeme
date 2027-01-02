@@ -36,6 +36,7 @@ export class Menus {
 			corner: () => [this.getTrackListItem()],
 			filesPanel: (e) => this.getFilesMenu(e),
 			sentencePanel: (e) => this.studio.mixing.panel.getMenuItems(e.target),
+			sentenceWindow: (e) => this.studio.mixing.window.getMenuItems(e.target),
 			addPreset: (e) => this.studio.presets.window.getMenuItems(e.target),
 			projects: (e) => this.getProjectMenu(e)
 		};
@@ -50,13 +51,14 @@ export class Menus {
 				return;
 			}
 			// Text boxes keep the browser's menu, for its copy, paste and spelling
-			const isSetting = this.studio.mixing.panel.findSetting(e.target) !== null && document.activeElement !== e.target;
+			const isSetting = [this.studio.mixing.panel, this.studio.mixing.window].some(({ settings }) => settings.find(e.target) !== null) && document.activeElement !== e.target;
 			if (e.target.closest("input[type=text]:not([readonly])") && !isSetting) return;
 			e.preventDefault();
 			if (this.input.isDragging || this.project.isChanging) return;
 			const control = findControl(e.target);
 			if (control) {
-				showMenu(uiX(e), uiY(e), control.getMenuItems());
+				const items = control.getMenuItems();
+				if (items.length > 0) showMenu(uiX(e), uiY(e), items);
 				return;
 			}
 			if (getElement("record").contains(e.target)) {
@@ -164,6 +166,7 @@ export class Menus {
 			this.studio.getItem("addSentence"),
 			null,
 			this.studio.getItem("overwrite"),
+			this.studio.getItem("everyEdge"),
 			this.studio.getItem("rippleAll"),
 			null,
 			this.studio.getItem("snap"),

@@ -15,6 +15,7 @@ import { Files } from "./Files.js";
 import { GridOptions } from "./GridOptions.js";
 import { Library } from "./Library.js";
 import { FileGroups } from "./FileGroups.js";
+import { MemoryUse } from "./MemoryUse.js";
 import { watchMouseKeys, isMouseKey } from "./MouseBindings.js";
 import { Menus } from "./Menus.js";
 import { Meter, MeterGroup } from "./Meter.js";
@@ -154,6 +155,7 @@ class Studio {
 		this.tuningWindow = new TuningWindow(this);
 		this.dropping = new Dropping(this);
 		this.menus = new Menus(this);
+		this.memory = new MemoryUse(this, getElement("memory"));
 
 		this.setArea("clips");
 		this.project.onChange(() => this.update());
@@ -247,7 +249,7 @@ class Studio {
 		this.decoded.update();
 		this.library.shifter.update(state); // Even while dragging, so waveforms follow
 		this.library.crossfades.update(state, this.project.isChanging); // The same for peaks
-		this.files.list.update();
+		if (!this.project.isChanging) this.files.list.update(); // It can have thousands of rows, so dragging updates it at the end
 		this.clipPanel.update();
 		this.mixing.panel.update();
 		this.updatePictures();

@@ -103,6 +103,20 @@ async function checkStrips(check) {
 	const runs = [[{ recording: { id: transcript.id }, start: 1.25, end: 1.75 }], [{ recording: { id: transcript.id }, start: 0.25, end: 0.5 }]];
 	const strip = new ClipStrip(timeline, canvas, new Previews(library).create({ runs }));
 	check("Only what hasn't been decoded is missing", strip.getMissing().length === 2);
+	const getColors = () => [150, 290].map((x) => {
+		const color = canvas.getContext("2d").getImageData(Math.round(x * canvas.width / 300), Math.round(17 * canvas.height / 72), 1, 1).data.slice(0, 3);
+		return Math.max(...color) - Math.min(...color) < 15 ? "grey" : "coloured";
+	}).join();
+	strip.draw(0, false);
+	const waiting = getColors();
+	strip.preview.pieces[0].snippet = snippets.find(audio, 1.25, 1.75);
+	strip.draw(0, false);
+	const half = getColors();
+	strip.isBroken = () => true;
+	strip.draw(0, false);
+	const broken = getColors();
+	check("Each piece is grey until its sound is ready, unless it can't be", waiting === "grey,grey" && half === "coloured,grey" && broken === "coloured,coloured", [waiting, half, broken].join(" / "));
+	strip.isBroken = () => false;
 	await strip.preview.load();
 	strip.draw(0, false);
 	const ratio = canvas.width / 300;
@@ -188,7 +202,7 @@ async function checkSymbols(check, symbols) {
 	check("Typed phonemes are checked", symbols.parse("jh eh1 F").join() === "JH,EH,F" && symbols.parse("JH XX") === null && symbols.parse("") === null);
 	const all = Object.keys(symbols.substitutes);
 	check("Every phoneme has substitutes, and they're all real", all.length === 39 && all.every((symbol) => symbols.getSubstitutes(symbol).length > 1 && symbols.getSubstitutes(symbol).every(([other]) => all.includes(other) && other !== symbol)));
-	const examples = Object.entries(Object.assign({}, ...Object.values(EXAMPLES)));
+	const examples = Object.entries(EXAMPLES);
 	const dictionary = new Dictionary(await (await fetch(new URL("../../data/mixing/cmudict.dict", import.meta.url))).text());
 	const wrong = examples.filter(([symbol, word]) => !dictionary.get(word.replace(/[[\]]/g, "")).some((phones) => phones.includes(symbol)));
 	check("The Phonemes panel has every phoneme, in words which use them", examples.length === all.length && all.every((symbol) => examples.some(([other]) => other === symbol)) && wrong.length === 0, wrong.join(" "));
@@ -380,6 +394,12 @@ function checkSentences(check, symbols) {
 	check("Changing the settings of an alternative chooses it again", sentence.words[1].parts.length === 3);
 	// The middle phoneme of "dog", while it's still one clip
 	({ state, sentence } = create());
+	const showWords = (...range) => [...select(...range).keys()].join();
+	check("Touching any of a word selects it", [showWords(5.15, 5.25), showWords(5.18, 5.52), showWords(5.68, 5.72), showWords(5.2, 5.5)].join(" ") === "0,1 0,1,2 2,3 1", [showWords(5.15, 5.25), showWords(5.18, 5.52), showWords(5.68, 5.72), showWords(5.2, 5.5)].join(" "));
+	const inPhonemes = create();
+	setSentenceSettings(inPhonemes.state, inPhonemes.sentence.id, null, { usesWords: false }, voices);
+	const showParts = (start, end) => [...getSelection(inPhonemes.state, inPhonemes.sentence, { start, end }, new Set())].map(([word, parts]) => `${word}:${[...parts.keys()].join("")}`).join(" ");
+	check("Words made of phonemes are the same, unless it's only inside one", `${showParts(5.45, 5.55)}, ${showParts(5.35, 5.45)}` === "1:012 2:01, 1:12", `${showParts(5.45, 5.55)}, ${showParts(5.35, 5.45)}`);
 	const phoneme = getSelection(state, sentence, { start: 5.31, end: 5.39 }, new Set());
 	options = list(phoneme);
 	check("One phoneme of a whole word has its own alternatives", options.length > 1 && options.every(({ chosen }) => chosen[1].map((piece) => piece.isHeld).join() === "true,false,true"), options.map(describeRuns).join(" / "));
@@ -430,6 +450,14 @@ function checkSentences(check, symbols) {
 	check("A single phoneme can be typed", single.sentence.words[0].parts.map((part) => `${part.type} ${part.said}`).join() === "phone AO" && getSentenceClips(single.state, single.sentence.id).length === 1);
 	const option = getTextAlternatives("my dog", voices, 5).options[1];
 	const added = addSentence(single.state, "my dog", single.state.tracks[1].id, 0, voices, { chosen: option.chosen });
+	const tuned = getTextAlternatives("my dog", voices, 5, { usesWords: false, fade: 0.2 });
+	check("Settings change them too", tuned.options.length > 0 && tuned.options.every(({ chosen }) => chosen.flat().every(({ type }) => type === "phone")) && tuned.options.flatMap(({ fades }) => fades).every((fade) => fade === 0.2));
+	const own = addSentence(single.state, "my dog", single.state.tracks[1].id, 20, voices, { chosen: tuned.options[0].chosen, settings: { usesWords: false, fade: 0.2 } });
+	check("The sentence keeps those settings", own.settings.usesWords === false && own.settings.fade === 0.2 && own.words.flatMap(({ parts }) => parts).every(({ type }) => type === "phone"));
+	setSentenceText(single.state, own.id, "my dog is", voices, { settings: { usesWords: true, cuts: 300 } });
+	check("Text and settings can change together", own.text === "my dog is" && own.settings.cuts === 300 && own.settings.fade === 0.2 && own.words.every(({ parts }) => parts.length === 1 && parts[0].type === "word"), JSON.stringify(own.words));
+	setSentenceText(single.state, own.id, "dog", voices, { indexes: new Set([1]), settings: { usesWords: false } });
+	check("So can those of some words", own.settings.usesWords === true && own.words.map(({ settings }) => settings.usesWords).join() === ",false,", JSON.stringify(own.words.map(({ settings }) => settings)));
 	check("Any of them can be added", added.words.flatMap((word) => word.parts).map((part) => part.start).join() === option.chosen.flat().map((piece) => piece.unit.start).join());
 
 	({ state, sentence } = create());
@@ -694,7 +722,7 @@ async function checkSaving(check, symbols) {
 // The real dictionary and a real transcript
 async function checkFiles(check, symbols) {
 	const dictionary = new Dictionary(await (await fetch(new URL("../../data/mixing/cmudict.dict", import.meta.url))).text());
-	check("The whole dictionary only uses known phonemes", dictionary.words.size > 125000 && [...dictionary.words.values()].flat(2).every((phone) => phone.replace(/\d$/, "") in symbols.substitutes), dictionary.words.size);
+	check("The whole dictionary only uses known phonemes", dictionary.words.size > 125000 && [...dictionary.words.keys()].every((word) => dictionary.get(word).flat().every((phone) => phone in symbols.substitutes)), dictionary.words.size);
 	const guesser = new Guesser(await (await fetch(new URL("../../data/mixing/spelling.txt", import.meta.url))).text(), dictionary);
 	const guess = (words) => words.split(" ").map((word) => guesser.get(word).map((phones) => phones.join(" ")).join("/")).join(", ");
 	check("Words are guessed from their spelling", guess("yeet doomscrolling vlogger") === "Y IY T, D UW M S K R OW L IH NG, V L AA G ER", guess("yeet doomscrolling vlogger"));

@@ -30,6 +30,7 @@ const LONGEST_DRAGGED = 2; // Seconds of fade to line up the peaks of while it's
 const FADE_POINTS = 32; // How many lines each curve is made of
 const LONGEST_PERIOD = 1.7; // How many periods apart two peaks can be before the pitch line breaks
 export const LOADING_COLORS = { color: "#8a9199", background: "#272b30", selected: "#444a52" }; // Like those of tracks, for clips which are loading
+const MIX_LIMIT = 128 * 1024 * 1024; // Bytes of mixed fades to remember. They're half the size of the fades they're from, which have twice this in Crossfades.js
 const FONT = "11px \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif";
 
 const BESIDE = 0.1; // Seconds of peaks to find past the edges of the screen, as the pitch depends on those on both sides
@@ -71,6 +72,10 @@ function mixFade({ sounds, marks, reaches }, volumes) {
 	return { buffer: buffer, marks: marks.flatMap((list, side) => list.filter(isShown[side])), reaches: reaches.flatMap((list, side) => list.filter((_, i) => isShown[side](marks[side][i]))) };
 }
 
+function getSize({ buffer }) {
+	return buffer.length * buffer.numberOfChannels * 4;
+}
+
 export function setSize(canvas) {
 	const ratio = pixelRatio();
 	const width = canvas.clientWidth;
@@ -105,7 +110,9 @@ export class ClipDrawing {
 		this.titles = new WeakMap(); // What clips say, by the tiers it's from
 		this.runs = new Map(); // The clips which were stretched or had their pitch changed, from findRuns
 		this.edges = new Map(); // The fades of clips, from findEdges
-		this.mixes = new Map(); // What both clips of a fade sound like together, by their IDs, see getMixedWave
+		this.mixes = new Map(); // What both clips of a fade sound like together, by their IDs, see getMixedWave. Those used longest ago are first
+		this.mixSize = 0; // Bytes of those
+		this.frameFades = null; // What getFade found during this frame, by fade, as every clip asks several times. Null while nothing is being drawn
 		this.matches = new Map(); // How alike the clips of each fade were, by their IDs
 		this.recording = null; // The clip being recorded, which isn't in the project yet: { clip, name, sampleRate, peaks }
 		this.continued = new Set(); // Clips with a dotted left edge, from findContinued
@@ -310,9 +317,10 @@ export class ClipDrawing {
 		this.drawLabelBoxes(context, rows, top, height);
 		const margin = rows.length > 0 ? TIER_HEIGHT : 0; // On both sides, to keep it in the middle
 		if (audio && !this.getAudio(clip).isMissing) {
-			this.drawWave(context, clip, color, left, right, top + margin, height - margin * 2);
+			const pieces = this.getShownWaves(clip, left, right);
+			for (const piece of pieces) this.drawPiece(context, piece, color, top + margin, height - margin * 2);
 			if (this.showsWindows && clip.id !== null) this.drawWindows(context, clip, this.library.get(audio), left, right, top + margin, height - margin * 2);
-			if (this.showsPitch && clip.id !== null) this.drawPeaks(context, clip, this.library.get(audio), left, right, top + margin, height - margin * 2);
+			if (this.showsPitch && clip.id !== null) this.drawPeaks(context, clip, this.library.get(audio), pieces, top + margin, height - margin * 2);
 		}
 		const thumbnail = this.getThumbnail(files);
 		if (thumbnail && thumbnail.bitmap) this.drawThumbnail(context, clip, thumbnail.bitmap, left, right, top + margin, height - margin - (rows.length > 1 ? TIER_HEIGHT : 0));
@@ -469,6 +477,12 @@ export class ClipDrawing {
 	// Both sides of a fade, or null if something isn't ready. While dragging, a rough one is made for every frame. That's too slow for long fades, which wait until they're let go of.
 	// Rough ones are also made while the sound of either clip is, or the fade would change back for a moment after letting go
 	getFade(fade) {
+		if (!this.frameFades) return this.findFade(fade);
+		if (!this.frameFades.has(fade)) this.frameFades.set(fade, this.findFade(fade));
+		return this.frameFades.get(fade);
+	}
+
+	findFade(fade) {
 		const { isChanging, state } = this.project;
 		const { shifter, crossfades } = this.library;
 		const clips = [fade.first, fade.second];
@@ -539,14 +553,24 @@ export class ClipDrawing {
 		const volumes = [fade.first, fade.second].map((clip) => gainFromDecibels(clip.volume));
 		const key = `${fade.first.id} ${fade.second.id}`;
 		let mix = this.mixes.get(key);
-		if (!mix || mix.sounds !== made.sounds || mix.volumes.join() !== volumes.join()) {
-			if (this.mixes.size > 1000) this.mixes.clear();
-			mix = { ...mixFade(made, volumes), sounds: made.sounds, volumes: volumes };
-			this.mixes.set(key, mix);
+		const isNew = !mix || mix.sounds.deref() !== made.sounds || mix.volumes.join() !== volumes.join();
+		if (mix) this.forgetMix(key);
+		// Only a weak reference, so Crossfades.js can still forget the sounds
+		if (isNew) mix = { ...mixFade(made, volumes), sounds: new WeakRef(made.sounds), volumes: volumes };
+		this.mixes.set(key, mix);
+		this.mixSize += getSize(mix);
+		for (const old of this.mixes.keys()) {
+			if (this.mixSize <= MIX_LIMIT || old === key) break;
+			this.forgetMix(old);
 		}
 		const { sampleRate } = mix.buffer;
 		return { buffer: mix.buffer, peaks: this.library.shifter.getPeaks(mix.buffer), rate: sampleRate, isBackwards: false, marks: mix.marks, reaches: mix.reaches,
 			toSample: (time) => time * sampleRate - made.from, toTime: (sample) => (sample + made.from) / sampleRate };
+	}
+
+	forgetMix(key) {
+		this.mixSize -= getSize(this.mixes.get(key));
+		this.mixes.delete(key);
 	}
 
 	// What to draw for a clip, from getWaves, along with the { volume } of each piece in decibels. Where it's fading into another clip it's both of them together,
@@ -570,10 +594,6 @@ export class ClipDrawing {
 		add(start, end, null);
 		add(Math.max(start, end), right, after);
 		return pieces;
-	}
-
-	drawWave(context, clip, color, left, right, top, height) {
-		for (const piece of this.getShownWaves(clip, left, right)) this.drawPiece(context, piece, color, top, height);
 	}
 
 	// How loud a fade is halfway through, which is the second clip if there are two
@@ -604,7 +624,7 @@ export class ClipDrawing {
 			context.lineTo(end, top);
 			context.fill();
 		}
-		context.strokeStyle = "rgba(255, 255, 255, 0.85)";
+		context.strokeStyle = "#ffffff";
 		context.lineWidth = 1.5;
 		context.beginPath();
 		[fade.first, fade.second].forEach((clip, side) => {
@@ -663,8 +683,9 @@ export class ClipDrawing {
 	}
 
 	// A dot on each peak of the voice, once there's room to tell them apart. Clips which were stretched or shifted have the peaks of their new sound
-	drawPeaks(context, clip, file, left, right, top, height) {
-		for (const piece of this.getShownWaves(clip, left, right)) this.drawPiecePeaks(context, clip, file, piece, top, height);
+	// The pieces are from getShownWaves
+	drawPeaks(context, clip, file, pieces, top, height) {
+		for (const piece of pieces) this.drawPiecePeaks(context, clip, file, piece, top, height);
 	}
 
 	drawPiecePeaks(context, clip, file, { wave, left, right, volume, getVolume = () => 1 }, top, height) {

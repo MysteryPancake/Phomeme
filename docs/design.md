@@ -55,9 +55,9 @@ Every candidate gets a score, and the best overall score wins. The aim is for th
 - If a phoneme is missing, one which sounds similar is used
 
 ### Sentences
-The author wants sentences to always be dynamic, and never set in stone. A sentence is made from its text with default settings, then any part of it can be selected to change the weights or turn off whole words for just that part, which updates straight away. This has to keep working after saving and reopening.
+The author wants sentences to always be dynamic, and never set in stone. A sentence is made from its text, with settings which can be changed before or after it's added. Then any part of it can be selected to change the weights or turn off whole words for just that part, which updates straight away. This has to keep working after saving and reopening.
 
-Tab opens a window to type one, with the text focused and a list of packs. Enter adds it. The pack is guessed from what's selected, and can be changed when editing the sentence. There shouldn't be a button for each word: part of a sentence is chosen by selecting it on the timeline.
+Tab opens a window to type one, with the text focused and a list of packs. Enter adds it. The pack is guessed from what's selected until one is picked, which is then used for every new sentence. It can be changed when editing the sentence. There shouldn't be a button for each word: part of a sentence is chosen by selecting it on the timeline.
 
 Sentences aren't a special kind of clip. The author thinks of a clip itself as a sentence, so everything here also works on imported clips with a transcript. Those use their own recording, as it's already grouped with its transcript, until another pack is chosen. Clips are titled with what they say, cut off if it's too long.
 
@@ -66,7 +66,7 @@ If a swap is longer or shorter, what comes after it moves along.
 ### Changing the result
 The Sentence panel works by itself too: with nothing selected, choose a voice and type to make a sentence, like the window. With something selected, it changes that.
 
-It lists alternatives for the selected region below its settings, and the list follows the settings as they change. They're for all of it together, not for each word or phoneme in it. Hovering over one plays it, clicking one swaps it in, and dragging one to the timeline adds it as another sentence.
+It lists alternatives for what's selected below its settings. Selected time is for every word it touches, or if it's inside one word, the phonemes it touches. The list follows the settings as they change. Alternatives are for all of it together, not for each word or phoneme in it. Hovering over one plays it, clicking one swaps it in, and dragging one to the timeline adds it as another sentence.
 
 ### Merging at a boundary
 Mixes are never merged automatically. Scoring may happen to pick neighbours from the same recording, but merging is always the user's choice, one boundary at a time.
@@ -148,7 +148,7 @@ When several things are selected and they have different values, a control can't
 - **Moving is relative:** dragging, scrolling and the arrow keys add the same amount to each thing
 - **Choosing is absolute:** typing a value, resetting, ticking a box or picking from a menu makes them all the same, as there's nothing to offset
 - If they're already the same, the control shows their value as usual
-- Dragging the edge of a selected clip changes the same end of every selected clip. This used to be an exception, until the author changed their mind. Trimming moves them by the same distance, and stretching uses the same ratio. Dragging an end of the selected time is different: that changes everything in it, like one big clip
+- Dragging the outer edge of several selected clips or notes trims or stretches them as if they were one, and any other edge only changes its own. The author wanted the timeline and piano roll to match. With Edit every edge on, any edge changes the same end of everything selected: trimming moves them by the same distance, and stretching uses the same ratio
 
 **Suggestions**, which `index.html` now uses:
 - The control is blank or dimmed while nothing is happening, and shows the offset while it's being changed, such as "+2 st"
@@ -212,7 +212,7 @@ It works like a regular track folder, but also as a unit. The author chose this 
 ### Crossfades
 Overlapping clips fade by default, see "Crossfades" in `studio.md`. They display like Ableton: each clip has one S-shaped curve drawn over it, from silent at the bottom to its full volume at the top. Where two clips overlap, one curve closes as the other opens, making an X. The waveform is drawn with the fade applied, so it visibly shrinks when a clip fades by itself. The author asked for two clips which fade into each other to look like a single clip instead, with one waveform carrying on between them.
 
-As the author asked, a triangle in the corner of each clip moves that end of the fade, and a dot in the middle moves the curve up and down. Single clips fade in and out the same way. Where two clips fade into each other, the author asked for the total volume to stay the same, so raising one curve lowers the other.
+As the author asked, a triangle below the title at each end of a clip moves that end of the fade, and a dot in the middle moves the curve up and down. Single clips fade in and out the same way. Where two clips fade into each other, the author asked for the total volume to stay the same, so raising one curve lowers the other.
 
 How the sound is joined is covered under "Clip joins" below.
 

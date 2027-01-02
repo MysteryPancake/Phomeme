@@ -1,9 +1,9 @@
 // A list of different ways to say something, in the Sentence panel and the window for typing a sentence. Each is drawn as its clips, see
-// ClipStrip.js. Pointing at one plays it, with a line which follows the sound
+// ClipStrip.js. Pointing at one plays it, and so do the up and down arrows while typing, with a line which follows the sound
 
 import { ClipStrip } from "./ClipStrip.js";
 
-export const LISTEN_DELAY = 80; // Milliseconds over one before it plays, so moving past others is silent
+const LISTEN_DELAY = 80; // Milliseconds over one before it plays, so moving past others is silent
 
 // The same for anything which sounds the same. It's for an option, or anything else with { runs, fades }
 export function getSoundKey({ runs, fades = [] }) {
@@ -11,11 +11,10 @@ export function getSoundKey({ runs, fades = [] }) {
 }
 
 export class AlternativeList {
-	// "onPoint" gets the option under the mouse, or null once there isn't one. "onChoose" gets the position of the one which was clicked.
-	// "getColor" is for the colour of the track they'd be on. "onDrag" is only for lists which can be dragged from. It gets the option, or null
-	// once it has been let go of
-	constructor(mixing, element, { onPoint, onChoose, getColor, onDrag = null }) {
-		Object.assign(this, { mixing, element, onPoint, getColor, canDrag: onDrag !== null });
+	// "onChoose" gets the position of the one which was clicked. "getColor" is for the colour of the track they'd be on. "onDrag" is only for
+	// lists which can be dragged from. It gets the option, or null once it has been let go of
+	constructor(mixing, element, { onChoose, getColor, onDrag = null }) {
+		Object.assign(this, { mixing, element, getColor, canDrag: onDrag !== null });
 		this.options = [];
 		this.rows = []; // { item, strip, key, isVisible } for each option
 		this.marked = -1; // The position of the highlighted one
@@ -35,11 +34,13 @@ export class AlternativeList {
 			if (moved === place || option === this.pointed) return;
 			place = moved;
 			this.pointed = option;
-			if (option) onPoint(option);
+			if (option) this.play(option);
 		});
 		element.addEventListener("pointerleave", () => this.leave());
 		element.addEventListener("click", (e) => {
-			if (find(e) >= 0) onChoose(find(e));
+			if (find(e) < 0) return;
+			clearTimeout(this.listenTimer);
+			onChoose(find(e));
 		});
 		element.addEventListener("dragstart", (e) => {
 			const option = this.options[find(e)];
@@ -66,7 +67,37 @@ export class AlternativeList {
 	leave() {
 		if (!this.pointed) return;
 		this.pointed = null;
-		this.onPoint(null);
+		this.stop();
+	}
+
+	// The up and down arrows highlight another one and play it, without leaving the text box. "isReady" is whether they're for what's typed in it
+	addArrowKeys(input, isReady = () => true) {
+		input.addEventListener("keydown", (e) => {
+			const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+			if (!step || this.options.length === 0 || !isReady()) return;
+			e.preventDefault();
+			this.mark((this.marked + step + this.options.length) % this.options.length);
+			const { item } = this.rows[this.marked];
+			input.setAttribute("aria-activedescendant", item.id);
+			item.scrollIntoView({ block: "nearest" });
+			this.play(this.options[this.marked]);
+		});
+		input.addEventListener("input", () => {
+			input.removeAttribute("aria-activedescendant");
+			this.stop(); // It's for what was typed before
+		});
+		input.addEventListener("blur", () => input.removeAttribute("aria-activedescendant"));
+	}
+
+	// Plays one after a moment
+	play(option) {
+		clearTimeout(this.listenTimer);
+		this.listenTimer = setTimeout(() => this.mixing.listen(option), LISTEN_DELAY);
+	}
+
+	stop() {
+		clearTimeout(this.listenTimer);
+		this.mixing.stopListening();
 	}
 
 	show(options) {
@@ -86,13 +117,26 @@ export class AlternativeList {
 			item.title = `${[before, text, after].filter(Boolean).join(" ")} (${names.join(", ")}), ${length}`;
 			const canvas = document.createElement("canvas");
 			item.append(canvas);
-			return { item, strip: new ClipStrip(this.mixing.view, canvas, this.mixing.previews.create(option)), key: getSoundKey(option), isVisible: false };
+			return { item, strip: new ClipStrip(this.mixing.view, canvas, this.mixing.previews.create(option), (file) => this.broken.has(file)), key: getSoundKey(option), isVisible: false };
 		});
 		this.element.hidden = options.length === 0;
 		this.element.replaceChildren(...this.rows.map(({ item }) => item));
 		this.draw();
 		this.rows.forEach(({ item }) => this.observer.observe(item));
 		this.followSound(); // What's playing could be in the new list too
+	}
+
+	// Shows these instead, and highlights the one in this position. Often they're the same as before, which shouldn't interrupt whichever is under the mouse
+	replace(options, marked) {
+		const describe = (options) => options.map((option) => getSoundKey(option)).join("\n");
+		if (describe(options) === describe(this.options)) {
+			this.refresh(options);
+		} else {
+			this.leave();
+			this.show(options);
+		}
+		this.mark(marked);
+		this.setBusy(false);
 	}
 
 	// For options which sound the same as those already here, so nothing under the mouse is interrupted

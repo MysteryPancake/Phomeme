@@ -67,6 +67,9 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Previews.js` | Makes alternatives into small sessions which can be drawn and played, so they fade like the sentences they'd become |
 | `Snippets.js` | Cuts out the pieces of recordings which those are drawn and played from |
 | `PhonemePanel.js` | The Phonemes panel, which lists what can be typed and which ones the recordings don't have |
+| `SentenceMaker.js` | Searches for ways to say what's typed, lists them and adds one, for that window and the Sentence panel |
+| `SentenceSettings.js` | The pack and settings of sentences, which that window and the Sentence panel both have. `DraftSettings` holds them for sentences which aren't in the session yet |
+| `PackMenu.js` | The button which shows the pack, and its menu. Both panels and the window have one |
 | `SentencePanel.js` | The Sentence panel, which has the selected words, their pack, settings and alternatives. With nothing selected, it makes new sentences |
 | `Sentences.js` | Every edit to a sentence, like `Clips.js` is for clips |
 | `GridOptions.js` | The tempo, the time signature, their menus and the snapping options |
@@ -94,6 +97,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `Library.js` | Every audio file, transcript and video, and the recording groups they belong to |
 | `Peaks.js` | Summaries of audio which make waveforms fast to draw |
 | `DecodedAudio.js` | Decoding the audio a session needs, and forgetting it when there's too much |
+| `MemoryUse.js` | How much memory the editor uses, in the bottom right |
 | `Engine.js` | Playback and clip scheduling for offline export |
 | `Shifter.js` | Makes the sound of clips whose pitch, length or formants were changed |
 | `Crossfades.js` | Finds where clips fade, changes the fades, and makes their sound |
@@ -206,7 +210,7 @@ Dragging, scrolling or using the arrow keys on a control changes everything sele
 - Number boxes are blank when the values are different. The `move` action of `addNumberEditing` can return text to show meanwhile, from `formatOffset`
 - Offsets are worked out from how things were when the drag began, so stopping at a limit doesn't lose the differences until it's let go of
 - Changing the whole of a sentence moves its own setting and any words which have their own. Pitch detection does the same for each part of the selected time
-- Dragging a fade's corner or dot changes the same end of every selected clip (`FadeDrag` in `TimelineDrags.js`). Pressing one which isn't selected selects it first, so it's only that one. Double clicking resets them all too. Dragging the edge of a clip works the same way, see "Edges of several clips"
+- Dragging a fade's corner or dot changes the same end of every selected clip (`FadeDrag` in `TimelineDrags.js`). Pressing one which isn't selected selects it first, so it's only that one. Double clicking resets them all too. Edit every edge doesn't affect fades, as they don't change the timing
 
 ### Timeline links
 
@@ -264,7 +268,7 @@ Clips which overlap on the same track fade into each other. `findFades` in `Cros
 
 - Clips in a sentence touch instead of overlapping, so `findJoin` fades them around where they meet, as the author asked. Clips which carry on from each other with different pitches or formants do the same, see `hasJoinedEnds` in `Neighbours.js`. "Fade" in the Sentence panel is how long for, which is 30 ms unless it's changed. Each uses some of the recording it hides, and the clips themselves don't change. It's shorter if a clip is, or if there isn't enough hidden. Clips which carry straight on from each other are left alone, and so are pauses. Manually joining other touching clips also gives them the default fade if there is enough hidden audio. Separating clips removes their crossfade, along with any changes to it, as the author asked. It used to stay, which looked and sounded the same as when they were joined. `clearCrossfade` does it as part of the same undo. Joining them again gives the default fade. Dragging the corners changes it independently, and can also add one back to separated clips
 - The fade is saved as `fade` in the settings of a sentence or its words, in seconds, and left out until it's changed. `USUAL_SETTINGS` in `Sentences.js` has the default. Parts of a sentence which was split keep using it where they carry on. A word with its own uses it on both sides, and where two of those meet it's the second's, see `readFades`. `setSentenceFade` changes it without choosing recordings again. Joins whose corners were dragged keep their length, until they're double clicked
-- The author asked for fades to be drawn and changed like in other audio software. Each clip has a curve from the bottom to the top, with what's above it darker if it fades by itself. The triangles at the top corners of a clip move where its fade starts or finishes, and the dot in the middle moves up and down to change how loud it is halfway through. Between two clips, the dot is on the curve of the second. Double clicking either resets it. They're hidden unless the mouse is over the clip, like in FL Studio, and need to be zoomed in far enough. They only work with the select tool. The triangles can be grabbed from slightly outside, so the edge of a clip has to be dragged below them to trim it. The curves and triangles both start right below the title, and the curves go to the bottom of the clip. A transcript doesn't move them, as the author asked, so they're drawn over its words and phonemes
+- The author asked for fades to be drawn and changed like in other audio software. Each clip has a curve from the bottom to the top, with what's above it darker if it fades by itself. The triangles below the title, at both ends of a clip, move where its fade starts or finishes, and the dot in the middle moves up and down to change how loud it is halfway through. Between two clips, the dot is on the curve of the second. Double clicking either resets it. They're hidden unless the mouse is over the clip, like in FL Studio, and need to be zoomed in far enough. They only work with the select tool. The triangles can be grabbed from slightly outside, so the edge of a clip has to be dragged above or below them to trim it. The curves and triangles are white and start just below the title, and the curves go to the bottom. They used to go over the title, in dark colours there, but the author asked for them to be moved below it. So the corners of a title trim or move the clip like the rest of it. A transcript doesn't move them, as the author asked, so they're drawn over its words and phonemes
 - `moveFade` decides what a corner does. Where clips overlap it's the other clip's edge, so it trims that. Where they touch, it changes how much of the other clip's hidden recording is used, so neither clip moves. Anywhere else, the clip fades in or out by itself
 - Clips save these as `fadeIn` and `fadeOut` for fading by themselves, and `lead` and `tail` for joins, which are how many seconds the clip is heard before its start and after its end. `fadeInMiddle` and `fadeOutMiddle` are the dots, and one between two clips belongs to the second. They're left out until changed. Splitting a clip keeps them on the outside ends, and changing a sentence keeps them where the same part is still at that end
 - Joins reach past the ends of their clips, so anything which needs to know when a clip is heard should use `getReach`. `findRuns` makes shifted clips slightly longer to cover them
@@ -394,6 +398,8 @@ The author wanted the tracks and the piano roll to be like yin and yang, so both
 - K or the split tool at a striped boundary detaches the section by separating the underlying clips. It can still be selected, trimmed, stretched, copied or deleted. J at the boundary restores the attachment. `NoteEdges.family` follows continuous joined pieces so a retimed consonant still belongs to its note
 - The ripple edit tool trims, or stretches with Shift, and moves everything after it
 - If several notes are selected, dragging the start of the first or the end of the last changes them all like one note, along with any notes and silence between them. `findGroup` in `NoteEdges.js` finds the time they cover, and the edits are the same as for the selected time, see "Sections". Edges inside the group only change the notes beside them, and so do notes which aren't selected. Trimming can go past whole notes. Trimming outwards reveals the recording over what's beside them, like with one note. The next note makes up for stretching, along with the sound before it if that's shorter than `SHORTEST_BESIDE`
+- With Edit every edge on, any edge of a selected note changes the same end of them all (`findEvery` in `NoteEdges.js` and `moveEveryNote` in `NoteTiming.js`). Trimming stops each note before it disappears, even at the end of a clip. Stretching uses the same ratio for each. Notes which touch, or have less than `SHORTEST_BESIDE` of silence between them, stretch as one block. Shift+dragging where two of them touch only moves that line
+- Ctrl+Shift+drag only stretches the note which is pressed, even if several are selected
 - The slip tool slides where one note becomes the next, see below
 - Dragging an edge straight up or down moves the note, as edges are most of a short one. Dragging notes sideways doesn't move them, as the author asked
 - The pitch tools don't use edges. Once a clip was split, the pitch glide tool changes the crossfade there instead of a glide
@@ -734,21 +740,30 @@ Settings are percentages, and 100 is normal. Pitch can be another cost once it c
 ### Making one
 Tab opens `SentenceWindow.js` with the text box focused, and Enter adds the sentence at the playhead on the active track. A single word or phoneme works too, and is still a sentence, so it can be changed later.
 
-- The pack is guessed by `getSourceChoices` from whichever was used last, the timeline or Files: the most common pack of the selected clips, or what's selected in Files. Otherwise it's everything. The list has each pack, and each group outside of them. Recordings inside a pack aren't listed, as there can be hundreds
+- New sentences all use one pack, `mixing.picked`, which the window, the Sentence panel and the Phonemes panel show and change with the same `PackMenu`. The author asked for this, as each used to choose its own. It stays once it's picked, until the page is closed or Automatic is chosen. `getNewChoices` decides what it is. Existing sentences keep their own, so changing it never changes them. With one selected, the menus in both panels are for that sentence instead
+- Automatic guesses the pack with `getSourceChoices`, from whichever was used last, the timeline or Files. It's the most common pack of the selected clips, or what's selected in Files. Otherwise it's everything. The list has each pack, and each group outside of them. Recordings inside a pack aren't listed, as there can be hundreds
 - It lists different ways to say what's typed. The up and down arrows choose one, pointing at one plays it, and clicking one adds it
-- With the Preview box ticked, the result plays after each pause in the typing, if it's different from what played last. The browser remembers it. Pointing at alternatives and the arrow keys always play them. The author wanted it off by default. It doesn't affect the Sentence panel. `previewText` does the same for an existing sentence, by changing a copy of the session
+- Typing never plays anything, here or in the Sentence panel. Only pointing at alternatives and the up and down arrows do. Both are in `AlternativeList.js`, and `SentenceMaker.js` has the rest of turning what's typed into a sentence. The author wants the window and the panel to always share code instead of each having their own. The window used to have a Preview box which played what was typed, and the panel always did, but the author had both removed
 - Sentences and alternatives don't play by themselves while the timeline is playing or recording, as the author didn't want both at once. Starting either stops them. `mixing.canListen` decides
 - Anything in capitals which is a phoneme, such as `HH`, is a phoneme instead of a word. So is anything in small letters which is a phoneme but not a word
-- The Phonemes panel lists every phoneme with an example, as the author asked for help with what can be typed. It's closed at first, and opens from Window or by right clicking the Sentence panel. Those which the pack in the Sentence panel doesn't have say which similar one is used instead
-- The same window changes the text or the pack of an existing sentence, without the list of alternatives. If only some words are selected, it only has those. Long sentences only play the part which was changed
+- The Phonemes panel lists every phoneme with an example, as the author asked for help with what can be typed. It's closed at first, and opens from Window or by right clicking the Sentence panel. It shows the pack at the top, and those which that pack doesn't have say which similar one is used instead
+- The same window changes the text, pack or settings of an existing sentence, without the list of alternatives. If only some words are selected, it only has those
 - Tab still moves between controls in windows and text boxes, and after Shift+Tab has reached a button
 
-The Sentence panel can also make them by itself while nothing is selected, as the author asked. It has the same packs in a menu, a text box and the alternatives, without the settings until there's a sentence to have them.
+The author wants the settings available everywhere a sentence is made, so anything new which makes them should have a `SentenceSettings` too. It builds the controls, including the menu of packs, and changes whatever `getTarget` gives it.
 
-- Enter adds the highlighted one at the playhead, clicking any adds that one, and they can be dragged to the timeline. The new sentence is then selected, so the panel changes to its settings
-- What was typed stays if the text box loses the focus, until it's added. The pack which was picked stays for the next one
+- The menu of packs ends with Add preset, as the author asked. From the window for typing a sentence, that closes it and opens the one for presets, which loses anything typed there
+- For new sentences that's `mixing.newSettings`, a `DraftSettings` which the window and the panel share. It stays for the next sentence, until the page is closed. Right clicking a setting resets it
+- For an existing sentence, the panel changes the session straight away, as part of undo. The window has a `DraftSettings` of its own, which `changeText` applies along with the text as a single undo
+- In the window, Enter or Escape in a number only finishes typing it and goes back to the sentence, so the result can be checked before Enter adds it
+
+The Sentence panel can also make them by itself while nothing is selected, as the author asked. It has a text box, the same packs in a menu, the settings and the alternatives.
+
+- The up and down arrows highlight one and play it, like in the window. Enter adds the highlighted one at the playhead, clicking any adds that one, and they can be dragged to the timeline. The new sentence is then selected, so the panel changes to its settings
+- It has the same warnings and errors as the window, above the alternatives so a long list can't hide them. Without any recordings, it says so before anything is typed
+- What was typed stays if the text box loses the focus, until it's added.
 - With something selected, the menu changes the pack of those words, which chooses them again
-- `isNew` in `SentencePanel.js` is for this. Its list is kept while the timeline changes, unless the recordings, pack or text do
+- `isNew` in `SentencePanel.js` is for this. The list is kept while the timeline changes, unless the recordings, pack, text or settings do
 
 ### Alternatives
 The Sentence panel lists other ways to say everything that's selected, together. They're below the settings, and change with them. Pointing at one plays it, and clicking one uses it. Nothing outside the selection changes, but it still counts as what's beside it. They used to be in the right click menu, but the author wanted them here.
@@ -766,7 +781,7 @@ Each one is drawn as the clips it's made of, here and in the window: words, wave
 - Every one is as wide as the list, however long it is. The length and the recordings are in the tooltip
 - The colour is the track's, and the chosen one looks like a selected clip
 - A sky blue line follows whichever is playing, including when typing or the arrow keys play it. `mixing.playing` says where it is
-- Alternatives can be from dozens of recordings, which would take gigabytes if they all stayed decoded. `Snippets.js` decodes one, keeps the pieces and drops the rest. Only rows on screen are loaded, from the top, and they have a flat line and a spinner until then. Listening uses the same pieces
+- Alternatives can be from dozens of recordings, which would take gigabytes if they all stayed decoded. `Snippets.js` decodes one, keeps the pieces and drops the rest. Only rows on screen are loaded, from the top, and they're grey with a flat line and a spinner until then. Listening uses the same pieces
 
 More about the search:
 
@@ -778,7 +793,7 @@ More about the search:
 - Clips are titled with what they say instead of their file's name, cut off with dots if it's too long. `getTitle` in `ClipDrawing.js` is for those which were never changed, and the one in `Sentences.js` is for the rest. Clips with no words still show the name
 - A sentence with several clips has one bar along the top of them all. Pressing it selects every clip, so dragging it moves them all. Labels still drag one clip
 - Double clicking a title changes the text. It opens the recording if there are no words. "Open in single view" in the right click menu always does
-- The Sentence panel changes the words which are at least half inside the range. The author doesn't want a list of words there, but asked for a text box at the top with the selected words, which can be edited to replace them. It uses `changeText`, like the window, and plays the result while typing. Leaving it empty changes nothing
+- The Sentence panel changes what's selected. Selected time is for every word it touches, in any clip, as the author asked. It used to need at least half of a word, so a little of two clips beside each other did nothing. Time inside a single word is for the phonemes it touches instead. The author doesn't want a list of words there, but asked for a text box at the top with the selected words, which can be edited to replace them. It uses `changeText`, like the window, and plays the result while typing. Leaving it empty changes nothing
 - An edit can replace the selected clips. Between `mixing.hold` and `release` the same words stay selected. They're counted without sounds, as an edit can remove the pause between two words
 
 ## Playing
@@ -818,7 +833,7 @@ Nothing has a delete button beside it, because those are too easy to click by ac
 
 Double clicking the space before a clip selects the gap, and Delete closes it. That cuts the time out of that track, or every track if Ripple all tracks is on. There's no gap after the last clip. `view.gap` and selected clips are never set together.
 
-A bracket, `[` or `]`, marks each edge which is being moved, or would be from where the mouse is: white usually, sky blue for the ripple edit tool. `findTrimEdge` decides, and has to match what `press` would do. Clips which share an edge both get one, and so do linked clips. `drawBracket` in `ClipDrawing.js` draws them, and the sides of pitch glides, which the author wanted to look the same.
+A bracket, `[` or `]`, marks each edge which is being moved, or would be from where the mouse is: white usually, sky blue for the ripple edit tool. `findTrimEdge` decides, and has to match what `press` would do. Clips which share an edge both get one, and so do linked clips. `drawBracket` in `ClipDrawing.js` draws them, and the sides of pitch glides, which the author wanted to look the same. On clips they're the full height, over the title too. Titles are bright, so `drawOverName` in `TimelineView.js` makes the part of anything over them dark.
 
 ### Neighbouring clips
 Clips which touch on the same track can share their edge. The author wanted to swap between trimming, changing neighbours and joining without tools, as they dislike joining and splitting all the time in Melodyne. The edits are in `Neighbours.js`.
@@ -844,13 +859,27 @@ Every edge works the same way, whether it belongs to a clip, the range, a word o
 Pasting begins on the selected track, or on a blank row below the tracks if one was clicked since (`view.blankRow`), which adds tracks to reach it. The highest copied clip goes there, or the top of the copied range, and the rest keep their arrangement below it, adding tracks if needed. Finishing a range selects its top track, so cutting and pasting puts it back.
 
 ### Edges of several clips
-Dragging the edge of a selected clip changes the same end of every selected clip. Only one used to change, but the author asked for this. The edits are `moveEdges` and `moveEdgesWithSound` in `Together.js`, and `getTogether` in `TimelineInput.js` decides which clips. With only one clip they're the same as `moveEdge`, `trimLinked` and `trimWithSound`.
+The tracks and the piano roll follow the same rule, as the author asked. Dragging the very start or end of what's selected trims or stretches all of it as if it was one big clip or note. Any other edge only changes its own clip or note, and its joined neighbour when stretching. Dragging an edge used to change the same end of every selected clip, which the author found annoying.
+
+The Edit every edge button after Overwrite brings that back, and does the same for notes. It's also in the Timeline menu. It's `input.editsEveryEdge`, starts turned off, and the browser remembers it. It can't be switched during a drag.
+
+The edits are `moveEdges` and `moveEdgesWithSound` in `Together.js`, and `getTogether` in `TimelineInput.js` decides which clips. With only one clip they're the same as `moveEdge`, `trimLinked` and `trimWithSound`. For notes, see "Timing of notes".
+
+As one:
+- `findGroup` in `Together.js` decides if an edge is an outer one, and what changes. With several tracks, only the earliest start and the latest end count. Clips between the selected ones on the same track are included, or they'd run into each other. Other clips are never split or cut, unless Ripple all tracks is on
+- Trimming uses `trimSection`, with the clips as `ids` in the range. Trimming inwards can go past whole clips, which removes them
+- Stretching scales the gaps too. What's joined to either end makes up for it, including on tracks which begin or end at a different time
+- The slip tool only changes the clip which is pressed, and so do its handles
+
+With Edit every edge on:
 - Trimming moves every edge by the same distance, each as far as its own recording goes. Stretching uses the same ratio for each, until it reaches a limit. Linked clips stop together
 - Selected clips which touch or overlap stretch as one block, or they would run into each other. What's joined after a block makes up for it, like with one clip. Shift+dragging where two of them touch only changes that line, so it still works after K, which leaves both halves selected
+
+Either way:
 - Pressing a clip which isn't selected only changes that one. So does holding Ctrl as well as Shift. Clicking an edge first selects only that clip
 - Clips which were only selected by an active range change one at a time. Dragging an edge selects just that clip, and Escape puts the range back
 - Every edge which would move has a bracket
-- `drag.together` is decided when the drag begins. `interrupt` follows the same ends if they're split halfway, instead of using what's selected by then
+- `drag.together` is decided when the drag begins. If they're split halfway, `interrupt` follows the same ends with Edit every edge on, or keeps every piece without it, instead of using what's selected by then
 - When rippling, later clips move by the total of every edit before them. With Ripple all tracks on, time which several clips lose or gain at once only counts once (`trimTape`), and clips at the same time stretch as one block. Trimming can cut out other selected clips completely if they're short, like in "Sections"
 
 ### Sections
@@ -890,6 +919,7 @@ Windows close with an X in the top right corner, never a "Close" or "Cancel" but
 - The tempo tapper isn't modal, so it has no background to click. It stays open while the session is used
 - Escape has to do the same as the X. If closing does something else, such as stopping an export, listen for the dialog's `cancel` event too
 - Buttons along the bottom are only for doing something, such as "Export..." or "Apply"
+- A `dialog`'s `close` event can arrive long after it was closed, even once it's open again. Check `dialog.open` before cleaning up in one, as `SentenceWindow.js` does
 - Questions from `studio.ask` have the X already, which answers "cancel". Only list the answers which do something, such as "Save" and "Don't save"
 
 ### Enter and Escape
@@ -904,11 +934,20 @@ Everything which opens should work without the mouse, as the author asked. Enter
 - Panels which aren't modal handle both keys themselves. In the tempo tapper, Enter applies the tempo and any other key taps
 
 ### Greying things out
+Anything which can't do anything yet is greyed out, as the author asked, instead of only saying so once it's used. If the reason isn't obvious, a message says why.
+
+- Use `disabled`, as `studio.css` greys out the label with it. Knobs have `setDisabled`. Menu items use `canRun` or `disabled`
+- Leave on whatever could fix the problem, and anything which still works. Without recordings, the Sentence panel and window keep their menu of packs, which can add a preset. A sentence which was already made keeps its text box and fade, as neither needs to choose recordings
+- It has to come back by itself once it works. `mixing.checkRecordings` does this for sentences when something finishes downloading
+- Don't disable a text box while it's being typed in, as browsers don't say it lost the focus
+- The Clip panel greys out the settings for sound if no selected clip has any, such as images. Smoothing and Window also wait until the pitch, stretch or formants of one are changed, as they do nothing before that. `isShifted` decides, so moving its notes counts too
+- Export preset greys out everything if the browser can't save to a folder or nothing can be exported, and the name of anything which isn't ticked
+
+### Split tool
 K splits the clip under the mouse, as the author asked, along with everything else selected if that clip is. It snaps like the playhead does. If the mouse isn't over a clip, or something is being dragged, it splits at the playhead: the selected clips, or all of them if none are. `splitPlace` in `ClipEditing.js` decides, and right clicking has "Split here".
 
 Shift+K, "Split at selection ends", splits at both ends of the selected time (`splitRange`), on every track it covers. The Clip panel changes the whole of every clip which is selected, so this is how to change only part of one. The pieces inside are selected afterwards and the time is dimmed. Sentences are split too, like with K. Clips which only fade into the selected time aren't cut, like in "Sections".
 
-### Split tool
 The author asked for this as K and J are hard to reach. It's in `SplitTool.js`, with `ClipSplitting` for the tracks and `NoteSplitting` for the piano roll. The commands still work the same.
 - Clicking inside a clip or note splits it there. Clicking a dotted line merges both sides, the same as double clicking with the select tool, and clicking a solid line joins them. The author asked for this, as it used to separate them. K still does. `getBoundaryStep` decides. Dotted lines where the recording doesn't continue, like in sentences, can't merge, so those are separated instead. Separating is drawn as a solid line, and joining or merging as a wide band. Clicking anywhere in a crossfade where clips overlap cuts it there. At an internal striped edge, clicking detaches the sound. A gap without an attached section can still be clicked to join across it
 - `find` says what would happen at a point. That's what is drawn, and letting go of the mouse does exactly that, so holding it and dragging adjusts where. Escape stops it
@@ -928,7 +967,7 @@ The tools are in the top bar, so nothing moves when the track list is resized or
 - **Select** does everything described above
 - **Ripple edit** trims or extends a clip, or stretches it with Shift, and moves everything after it. The author wants it to be the same as the select tool everywhere else, including fades, the selected time and every key, so only check for it where later clips move (`isRippling`). Ctrl changes one clip by itself and moves nothing else, the same as it does with the select tool. Dragging the start leaves the clip where it is, so later clips move instead. That snaps to the clip's own words and phonemes, or trims in whole steps of the grid
 - **Slip** changes which part of the recording a clip plays, without moving its ends, the same as in FL Studio. Dragging the middle of a clip slides every selected clip, each as far as its own recording goes. A clip which uses its whole recording can't slide. On a dotted line or a crossfade, it slides that instead, see `findSlide`. The author chose this over another key. Clicking, and dragging over empty space, are the same as with the select tool
-	- The ends of a clip have the same brackets as when trimming. Dragging one moves that end along with the sound (`trimWithSound`), and the other end is locked, so the sound is hidden or revealed there instead. The author described it as the inverse of the ripple edit tool. A clip which already reaches the end of its recording can only get shorter. It changes every selected clip, like trimming. Words and phonemes snap to the locked end, as well as the edge snapping like usual
+	- The ends of a clip have the same brackets as when trimming. Dragging one moves that end along with the sound (`trimWithSound`), and the other end is locked, so the sound is hidden or revealed there instead. The author described it as the inverse of the ripple edit tool. A clip which already reaches the end of its recording can only get shorter. With Edit every edge on, it changes every selected clip, like trimming. Words and phonemes snap to the locked end, as well as the edge snapping like usual
 	- Holding Shift over a clip shows a handle at both ends (`findHandles`). Dragging one stretches the recording inside the clip (`stretchInside`), and the clip's own ends don't move. The sound at that end follows the mouse, and the other end keeps its sound. The author asked for handles, as it used to work from anywhere in the clip and keep the furthest end still. Shift+dragging the middle slides it as usual
 	- Every selected clip stretches by the same ratio, until its own recording runs out or its stretch reaches a limit. Linked clips stop together. Unlike sliding, this can slow down a clip which uses its whole recording
 	- Words and phonemes snap to the end which isn't still (`snapInside`), and the grid moves the handle in whole steps. Shift can be pressed or let go of halfway, which switches between moving the end and stretching. `view.dragLabel` shows the stretch beside the mouse. Pressing a clip which isn't selected only stretches that one, even though Shift+click adds to the selection
@@ -1017,7 +1056,7 @@ The view can scroll past the end, like in FL Studio, Premiere Pro and Ableton, a
 - Selecting a range or adding a clip out there makes the timeline longer
 - Single view still stops at the end, as recordings have nothing after it
 
-One canvas covers the visible part of the timeline, and only the clips in view are drawn. The playhead is a separate element, so playing only redraws clips when the view scrolls. That's every frame if the playhead is centred. With 2,005 clips on 12 tracks in Chromium on the author's computer, JavaScript took 2.6 ms to draw everything and 5.6 ms per movement while dragging every clip.
+One canvas covers the visible part of the timeline, and only the clips in view are drawn. The playhead is a separate element, so playing only redraws clips when the view scrolls. That's every frame if the playhead is centred. `getFade` remembers what it found until the frame is finished, as every clip asks for its fades several times. The Files panel isn't updated while dragging. With 2,005 clips on 12 tracks in Chromium on the author's computer, JavaScript took 2.6 ms to draw everything and 5.6 ms per movement while dragging every clip.
 
 ### Spinners
 Anything which makes the user wait for an unknown time has a small turning wheel, as the author asked. Anything with a percentage, a count or a bar doesn't need one.
@@ -1027,8 +1066,11 @@ Anything which makes the user wait for an unknown time has a small turning wheel
 - `Spinners.js` is for canvases. The wheels are elements on top, so the canvas isn't drawn again to turn them. Pass `show` everything that's waiting on each draw. Those with the same key as before carry on turning
 - Clips are grey with a wheel in the middle while their recording is downloaded or decoded, or their image is read, as the author asked. `ClipDrawing.isLoading` decides. Each clip has its own, even in sentences, so they get their colour back one by one. If all of a sentence's loading clips are too small for one, it has one on its name instead
 - Once they've loaded, clips have one on their name while their sound is being made, or the peaks on screen or for their fades are being found. They keep their colour, and sentences share one. `TimelineView.isWorking` decides
+- The overview draws clips whose recording is loading in the same grey, with no wheels as there's no room. It's only drawn again when something changes, so call `view.showLoading` when a recording starts or stops loading
 - Nothing redraws the timeline as downloads progress, only when they start and finish. Start them with `PresetFiles.startDownloads`
-- The corner of single view and the piano roll has one while the pitch or spectrogram on screen is being found. Searching ahead for clips off screen doesn't count, as that can take minutes
+- The piano roll has a grey band wherever the notes of a clip aren't known yet, with a wheel for each clip. It covers every row, as the pitch could be anything. `PianoRoll.getLoading` finds them, from when the download starts until the pitch is found. They're elements from `Spinners.js`, so they wait 0.3 seconds too. Ghost notes have none, as they would cover the notes in front
+- Each piece of an alternative is grey until its sound is ready, see `ClipStrip.isLoading`. They share one wheel, as pieces can be tiny
+- The corner of single view has one while the pitch or spectrogram on screen is being found. Searching ahead for clips off screen doesn't count, as that can take minutes
 - A wheel can't appear while the page is frozen, so slow work on the page itself has to be split up or moved to a worker instead
 
 ## Playback
@@ -1056,7 +1098,30 @@ The level meters measure after track volumes, panning, mute and solo. They have 
 
 Volume and panning changes are heard immediately. Other edits to clips restart playback from the same place once they're finished.
 
+### Memory
+`MemoryUse.js` shows roughly how much memory the editor uses in the bottom right, once a second. Its tooltip has what uses it, and how big the session's original files are.
+
+Browsers only tell a page its real memory use if the server sends special headers, which GitHub Pages can't. So this adds up what the editor keeps: decoded audio, sounds made for clips, and pictures. It leaves out small things such as transcripts and waveform summaries, recordings on their way to a worker, and the browser itself, so Task Manager shows more. Original files are listed separately, as the browser decides whether those are in memory or on disk. Add anything new which keeps a lot to `measureMemory`.
+
 ## Checks
-Open `tests/studio/` in a browser. They cover editing, undo, saving, transcripts, presets, playback and sentences (`MixingChecks.js`). If one of them breaks, that counts as a failure and the rest still run.
+Open `tests/studio/` in a browser. `Checks.js` runs them, and there's a file for each area:
+
+| File | Checks |
+|---|---|
+| `ClipChecks.js` | Editing clips: cutting, trimming, stretching, joining, ripples and sections |
+| `TimelineChecks.js` | Using the mouse on the timeline, and its zoom, scrolling, grid and tempo |
+| `PianoChecks.js` | The piano roll |
+| `SoundChecks.js` | Pitch, crossfades, playback, recording and exporting audio |
+| `LabelChecks.js` | Transcripts, and clips following their timing |
+| `FileChecks.js` | The Files panel, presets and files on the user's computer |
+| `SessionChecks.js` | Undo, saving and opening sessions, and remembered settings |
+| `PictureChecks.js` | Videos and images |
+| `ControlChecks.js` | Shortcuts, commands, number boxes, docking and other controls |
+| `MixingChecks.js` | Sentences |
+| `PageChecks.js` | The real page, see below |
+
+To add one, call `check` in the function for what it's about. New functions also have to be added to the list at the end of their file. `Helpers.js` has what they share, such as example sessions.
+
+If one of them breaks, that counts as a failure and the rest still run.
 
 Most of them run parts of the editor by themselves, so they can't tell if the page puts them together wrong. `PageChecks.js` is for that. It opens the real `index.html` in a hidden frame with its own settings, then sends it mouse and keyboard events. It covers the basics which would make the editor useless if they broke: selecting time with every tool, selecting, moving and trimming clips, undo, copying, pasting, deleting, splitting and the playhead. Each check also fails if the page had an error during it. When adding something which people would use all the time, add a check there too. It gets the editor from `Studio.js`, which exports it only for this.
