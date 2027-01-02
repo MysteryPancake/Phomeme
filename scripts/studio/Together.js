@@ -1,15 +1,11 @@
 // Dragging an edge of one of several selected clips, which changes the same end of them all. Like Clips.js, this only edits the project's state
 
-import { changeStretch, clipEnd, closeSpans, cutTime, getSpare, getStretch, insertTime, linkedIds, LONGEST_STRETCH, MIN_DURATION, SHORTEST_STRETCH, trimEnd, trimLinked, trimStart, trimWithSound } from "./Clips.js";
+import { changeStretch, clipEnd, closeSpans, cutTime, getEdge, getLinked, getSpare, getStretch, insertTime, linkedIds, LONGEST_STRETCH, MIN_DURATION, SHORTEST_STRETCH, trimEnd, trimLinked, trimStart, trimWithSound } from "./Clips.js";
 import { findNeighbour, joinedNeighbour, limitStretch, moveEdge, stretchEdges } from "./Neighbours.js";
 import { TOUCHING } from "./ClipJoins.js";
 import { makeRoom } from "./Sections.js";
 
 const SAME_TIME = 1e-6;
-
-function getEdge(clip, isStart) {
-	return isStart ? clip.start : clipEnd(clip);
-}
 
 // One clip for each link, as the rest of it follows. The held one is first
 function getLeaders(state, ids, held) {
@@ -35,8 +31,8 @@ function findBeside(state, clips, members, isStart) {
 	for (const clip of clips) {
 		const next = joinedNeighbour(state, clip, isStart);
 		if (!next || members.has(next.id)) continue;
-		for (const other of state.clips) {
-			const isSame = other === next || (next.link && other.link === next.link && Math.abs(getEdge(other, !isStart) - getEdge(next, !isStart)) < SAME_TIME);
+		for (const other of getLinked(state, next)) {
+			const isSame = Math.abs(getEdge(other, !isStart) - getEdge(next, !isStart)) < SAME_TIME;
 			if (isSame && !members.has(other.id) && !beside.has(other)) beside.set(other, clip);
 		}
 	}
@@ -127,7 +123,7 @@ function trimTape(state, leaders, distance, isStart) {
 	const trim = isStart ? trimStart : trimEnd;
 	const longer = isStart ? -distance : distance;
 	const changes = leaders.flatMap((leader) => {
-		const clips = leader.link ? state.clips.filter(({ link }) => link === leader.link) : [leader];
+		const clips = getLinked(state, leader);
 		const added = clips.reduce((added, clip) => longer > 0 ? Math.min(added, getSpare(state, clip, isStart)) : Math.max(added, Math.min(0, MIN_DURATION - clip.duration)), longer);
 		return clips.map((clip) => ({ clip: clip, added: added, edge: getEdge(clip, isStart) }));
 	}).filter(({ added }) => Math.abs(added) > SAME_TIME);
@@ -154,7 +150,7 @@ function trimTape(state, leaders, distance, isStart) {
 // uses the same ratio. If there's only one, or it's stretching where two of them touch, it's the same as moveEdge. Rippling also moves everything after them
 export function moveEdges(state, ids, held, time, isStart, { isStretching = false, isAlone = false, isRipple = false, allTracks = false } = {}) {
 	if (!isSeveral(state, ids, held, isStart, isStretching)) {
-		if (isRipple) trimLinked(state, held, time, isStart, true, allTracks, isStretching);
+		if (isRipple) trimLinked(state, held, time, isStart, { isRipple, allTracks, isStretching });
 		else moveEdge(state, held, time, isStart, { isStretching, isAlone });
 		return;
 	}
@@ -165,7 +161,7 @@ export function moveEdges(state, ids, held, time, isStart, { isStretching = fals
 	const distance = time - getEdge(held, isStart);
 	const leaders = getLeaders(state, ids, held);
 	if (isRipple && allTracks) trimTape(state, leaders, distance, isStart);
-	else for (const clip of leaders) trimLinked(state, clip, getEdge(clip, isStart) + distance, isStart, isRipple);
+	else for (const clip of leaders) trimLinked(state, clip, getEdge(clip, isStart) + distance, isStart, { isRipple });
 }
 
 // The same for the slip tool, which moves the sound along with the edge

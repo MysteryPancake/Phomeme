@@ -3,7 +3,7 @@
 
 import { validBoundaries } from "./ClipJoins.js";
 import { areChanges, areEdges } from "./Notes.js";
-import { findById, getContentLength, getStretch, LONGEST_STRETCH, LOUDEST, MIN_DURATION, SHORTEST_STRETCH, SMALLEST_TRACK, TALLEST_TRACK, TRACK_COLORS, WIDEST_SHIFT } from "./Clips.js";
+import { getContentLength, getStretch, LONGEST_STRETCH, LOUDEST, MIN_DURATION, SHORTEST_STRETCH, SMALLEST_TRACK, TALLEST_TRACK, TRACK_COLORS, WIDEST_SHIFT } from "./Clips.js";
 import { HIGHEST_MIDDLE, LOWEST_MIDDLE } from "./Crossfades.js";
 import { getFileName } from "./FileFinder.js";
 import { BEAT_UNITS, FASTEST, MOST_BEATS, SLOWEST } from "./Grid.js";
@@ -91,6 +91,11 @@ function isNumber(value, low = -Infinity, high = Infinity) {
 	return Number.isFinite(value) && value >= low && value <= high;
 }
 
+// Most settings are only saved if they were changed
+function isOptional(value, isValid) {
+	return value === undefined || isValid(value);
+}
+
 function areSettings(settings, isWhole) {
 	const { fade = 0, ...others } = settings; // Only there if it was changed
 	return isNumber(fade, 0, LONGEST_FADE) && Object.entries(others).every(([name, value]) => WEIGHTS.includes(name) ? isNumber(value, 0, HIGHEST_WEIGHT) : ["usesWords", "usesSimilar"].includes(name) && typeof value === "boolean") &&
@@ -110,28 +115,61 @@ function isSentence({ text, sources, settings, nextPart, words }) {
 		words.every((word) => areStrings([word.text, word.key]) && (word.say === null || areStrings(word.say)) && areSettings(word.settings, false) && Array.isArray(word.parts) && word.parts.every((part) => isPart(part, nextPart)));
 }
 
+function hasTempo({ bpm, beats, beatUnit }) {
+	return isNumber(bpm, SLOWEST, FASTEST) && Number.isInteger(beats) && isNumber(beats, 1, MOST_BEATS) && BEAT_UNITS.includes(beatUnit);
+}
+
+function isTrack({ name, color, volume, pan, height }) {
+	return typeof name === "string" && Boolean(TRACK_COLORS[color]) && isNumber(volume, -Infinity, LOUDEST) && isNumber(pan, -100, 100) &&
+		isOptional(height, (height) => isNumber(height, SMALLEST_TRACK, TALLEST_TRACK));
+}
+
+// Changes to how a clip sounds, apart from its notes and fades
+function hasSound({ volume, pan, pitch, formants, reversed, blend, window }) {
+	return isNumber(volume, -Infinity, LOUDEST) && isNumber(pan, -100, 100) && [pitch, formants].every((ratio) => isNumber(ratio ?? 1, 1 / WIDEST_SHIFT, WIDEST_SHIFT)) &&
+		[undefined, true].includes(reversed) && [undefined, false].includes(blend) && isOptional(window, (window) => windowNames.includes(window));
+}
+
+function hasNotes({ notes, noteEdges, soundEdges }) {
+	return isOptional(notes, (notes) => areChanges(notes, WIDEST_SHIFT)) && isOptional(noteEdges, areEdges) &&
+		isOptional(soundEdges, (edges) => Array.isArray(edges) && edges.every(({ at, time, gap }) => isNumber(at, 0) && isNumber(time, 0) && typeof gap === "boolean"));
+}
+
+function hasFades({ fadeIn, fadeOut, lead, tail, fadeInMiddle, fadeOutMiddle }) {
+	return [fadeIn, fadeOut, lead, tail].every((length) => isOptional(length, (length) => isNumber(length, 0))) &&
+		[fadeInMiddle, fadeOutMiddle].every((middle) => isOptional(middle, (middle) => isNumber(middle, LOWEST_MIDDLE, HIGHEST_MIDDLE)));
+}
+
+// A clip can't play past the end of its recording, so this needs its group to exist
+function hasTiming(clip, state) {
+	const stretch = getStretch(clip);
+	return isNumber(clip.start) && isNumber(clip.offset, 0) && isNumber(stretch, SHORTEST_STRETCH, LONGEST_STRETCH) &&
+		isNumber(clip.duration, MIN_DURATION / 2, (getContentLength(state, clip) - clip.offset + 1e-6) * stretch);
+}
+
+// If everything a clip refers to exists. The groups are a Map by ID, and the others are Sets of IDs
+function hasReferences({ group, track, kind, link, sentence, parts }, { groups, tracks, sentences, nextId }) {
+	return groups.has(group) && tracks.has(track) && isOptional(kind, (kind) => KINDS.includes(kind) && groups.get(group).files[kind]) &&
+		isOptional(link, (link) => Number.isInteger(link) && isNumber(link, 1, nextId - 1)) &&
+		isOptional(sentence, (sentence) => sentences.has(sentence) && Array.isArray(parts) && parts.length > 0 && parts.every(Number.isInteger));
+}
+
 function check(state, files) {
 	const lists = [state.groups, state.tracks, state.clips, state.sentences];
 	if (!lists.every(Array.isArray)) return false;
+	const { nextId } = state;
 	const ids = lists.flat().map((item) => item.id);
-	const groups = new Map(state.groups.map((group) => [group.id, group]));
-	const tracks = new Set(state.tracks.map((track) => track.id));
-	const sentences = new Set(state.sentences.map((sentence) => sentence.id));
-	return isNumber(state.bpm, SLOWEST, FASTEST) && Number.isInteger(state.beats) && isNumber(state.beats, 1, MOST_BEATS) && BEAT_UNITS.includes(state.beatUnit) && (state.tuning === undefined || isTuning(state.tuning)) &&
-		isNumber(state.nextId) && validBoundaries(state.clips, state.nextId) && ids.every((id) => isNumber(id, 1, state.nextId - 1)) && new Set(ids).size === ids.length &&
-		state.groups.every((group) => isGroup(group, files)) && state.sentences.every(isSentence) &&
-		state.tracks.every((track) => typeof track.name === "string" && Boolean(TRACK_COLORS[track.color]) && isNumber(track.volume, -Infinity, LOUDEST) && isNumber(track.pan, -100, 100) && (track.height === undefined || isNumber(track.height, SMALLEST_TRACK, TALLEST_TRACK))) &&
-		state.clips.every(function(clip) {
-			const group = groups.get(clip.group);
-			return group && (clip.kind === undefined || (KINDS.includes(clip.kind) && group.files[clip.kind])) && (clip.link === undefined || (Number.isInteger(clip.link) && isNumber(clip.link, 1, state.nextId - 1))) && tracks.has(clip.track) && isNumber(clip.start) && isNumber(clip.offset, 0) && isNumber(clip.volume, -Infinity, LOUDEST) && isNumber(clip.pan, -100, 100) && [undefined, true].includes(clip.reversed) &&
-				isNumber(getStretch(clip), SHORTEST_STRETCH, LONGEST_STRETCH) && isNumber(clip.pitch ?? 1, 1 / WIDEST_SHIFT, WIDEST_SHIFT) && isNumber(clip.formants ?? 1, 1 / WIDEST_SHIFT, WIDEST_SHIFT) &&
-				(clip.soundEdges === undefined || (Array.isArray(clip.soundEdges) && clip.soundEdges.every((edge) => isNumber(edge.at, 0) && isNumber(edge.time, 0) && typeof edge.gap === "boolean"))) &&
-				(clip.notes === undefined || areChanges(clip.notes, WIDEST_SHIFT)) && (clip.noteEdges === undefined || areEdges(clip.noteEdges)) &&
-				[clip.fadeIn, clip.fadeOut, clip.lead, clip.tail].every((length) => length === undefined || isNumber(length, 0)) && [clip.fadeInMiddle, clip.fadeOutMiddle].every((middle) => middle === undefined || isNumber(middle, LOWEST_MIDDLE, HIGHEST_MIDDLE)) &&
-				[undefined, false].includes(clip.blend) && (clip.window === undefined || windowNames.includes(clip.window)) &&
-				(clip.sentence === undefined || (sentences.has(clip.sentence) && Array.isArray(clip.parts) && clip.parts.length > 0 && clip.parts.every(Number.isInteger))) &&
-				isNumber(clip.duration, MIN_DURATION / 2, (getContentLength(state, clip) - clip.offset + 1e-6) * getStretch(clip));
-		});
+	const existing = {
+		groups: new Map(state.groups.map((group) => [group.id, group])),
+		tracks: new Set(state.tracks.map((track) => track.id)),
+		sentences: new Set(state.sentences.map((sentence) => sentence.id)),
+		nextId: nextId
+	};
+	return hasTempo(state) && isOptional(state.tuning, isTuning) &&
+		isNumber(nextId) && ids.every((id) => isNumber(id, 1, nextId - 1)) && new Set(ids).size === ids.length &&
+		state.groups.every((group) => isGroup(group, files)) && state.sentences.every(isSentence) && state.tracks.every(isTrack) &&
+		state.clips.every((clip) => hasReferences(clip, existing) && hasTiming(clip, state) && hasSound(clip) && hasNotes(clip) && hasFades(clip)) &&
+		validBoundaries(state.clips, nextId);
 }
 
 // Returns the state, the folders, and a Map of file IDs to { kind, path, name, duration, tiers, importedTiers, detection }. Only transcripts have tiers,

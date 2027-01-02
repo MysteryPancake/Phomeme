@@ -2,6 +2,7 @@
 // else in a folder inside it. See Presets.js for reading them
 
 import { getExtension, removeExtension } from "./Clips.js";
+import { hasSameBytes } from "./FileFinder.js";
 import { KINDS } from "./Recordings.js";
 import { checkLink, describeContents, isLink, LIMITS, MEGABYTE } from "./Presets.js";
 import { createTranscript } from "./Transcripts.js";
@@ -10,7 +11,6 @@ import { createWav } from "./Wav.js";
 
 const FOLDER = "recordings";
 const INDEX = "index.json";
-const PART_SIZE = 4 * MEGABYTE; // How much of a file to compare at once
 
 /* What can be exported */
 
@@ -85,20 +85,11 @@ async function findFile(folder, name) {
 	}
 }
 
-async function isSame(first, second) {
-	if (first.size !== second.size) return false;
-	for (let start = 0; start < first.size; start += PART_SIZE) {
-		const [a, b] = await Promise.all([first, second].map(async (blob) => new Uint8Array(await blob.slice(start, start + PART_SIZE).arrayBuffer())));
-		if (a.some((value, i) => value !== b[i])) return false;
-	}
-	return true;
-}
-
 // Files only change once they're completely written. Those which are already the same are left alone, as the library could
 // be using them, and browsers can't read a file any more once it changes
 async function writeBlob(folder, name, blob) {
 	const existing = await findFile(folder, name);
-	if (existing && await isSame(existing, blob)) return;
+	if (existing && await hasSameBytes(existing, blob)) return;
 	const writer = await (await folder.getFileHandle(name, { create: true })).createWritable();
 	await writer.write(blob);
 	await writer.close();

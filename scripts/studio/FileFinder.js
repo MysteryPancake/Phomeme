@@ -2,6 +2,7 @@
 // as browsers only say which folder a file is in when the user picks the whole folder
 
 const TOLERANCE = 0.1; // Seconds. Browsers can disagree slightly about how long compressed audio is
+const PART_SIZE = 4 * 1024 * 1024; // Bytes of a file to compare at once
 
 // Files from presets have links for paths, where characters such as spaces are written as codes
 export function toPath(path) {
@@ -31,6 +32,16 @@ export function isSameName(first, second) {
 
 export function isSameLength(first, second) {
 	return Math.abs(first - second) <= TOLERANCE;
+}
+
+// Whether two blobs have exactly the same contents. It only reads part of each at once, as they can be too big for memory
+export async function hasSameBytes(first, second) {
+	if (first.size !== second.size) return false;
+	for (let start = 0; start < first.size; start += PART_SIZE) {
+		const [a, b] = await Promise.all([first, second].map(async (blob) => new Uint8Array(await blob.slice(start, start + PART_SIZE).arrayBuffer())));
+		if (a.some((value, i) => value !== b[i])) return false;
+	}
+	return true;
 }
 
 // Returns the files which could be the one at this path, with the most likely first. Files are anything with a path.

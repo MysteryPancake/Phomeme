@@ -2,6 +2,7 @@
 
 import { COMMANDS } from "./Commands.js";
 import { MOUSE, isMouseKey } from "./MouseBindings.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const items = [...COMMANDS, ...MOUSE];
 const byId = new Map(items.map((item) => [item.id, item]));
@@ -73,13 +74,9 @@ export class Shortcuts {
 		this.storageKey = storageKey;
 		this.changed = {};
 		this.listeners = [];
-		try {
-			const saved = JSON.parse(storage.getItem(storageKey)) || {};
-			for (const { id } of items) {
-				if (Array.isArray(saved[id]) && saved[id].every((keys) => typeof keys === "string")) this.changed[id] = saved[id];
-			}
-		} catch (error) {
-			// Damaged, or the browser doesn't allow storage, so use the defaults
+		const saved = loadSetting(storageKey, storage) || {};
+		for (const { id } of items) {
+			if (Array.isArray(saved[id]) && saved[id].every((keys) => typeof keys === "string")) this.changed[id] = saved[id];
 		}
 	}
 
@@ -142,11 +139,7 @@ export class Shortcuts {
 		for (const id of Object.keys(this.changed)) {
 			if (JSON.stringify(this.changed[id]) === JSON.stringify(this.getDefault(id))) delete this.changed[id];
 		}
-		try {
-			this.storage.setItem(this.storageKey, JSON.stringify(this.changed));
-		} catch (error) {
-			// They still work, they just won't be remembered
-		}
+		saveSetting(this.storageKey, this.changed, this.storage);
 		for (const listener of this.listeners) {
 			listener();
 		}

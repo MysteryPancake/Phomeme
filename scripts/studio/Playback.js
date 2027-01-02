@@ -5,6 +5,7 @@ import { SOUNDS } from "./Metronome.js";
 import { addNumberEditing, TIME_STEP } from "./NumberEditing.js";
 import { getElement } from "./Page.js";
 import { formatTime, parseTime } from "./Time.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 // Where the browser remembers these options
 const FOLLOW_KEY = "phomeme-follow-playhead";
@@ -24,12 +25,8 @@ export class Playback {
 			this.showPlayhead(this.view.playhead);
 		};
 		getElement("metronome").setAttribute("aria-pressed", this.studio.metronome.isOn);
-		try {
-			this.view.followsPlayhead = window.localStorage.getItem(FOLLOW_KEY) === "true";
-			this.view.scrollsContinuously = window.localStorage.getItem(SCROLLING_KEY) === "true";
-		} catch (error) {
-			// The browser doesn't allow storage, so these keep their defaults
-		}
+		this.view.followsPlayhead = loadSetting(FOLLOW_KEY) === true;
+		this.view.scrollsContinuously = loadSetting(SCROLLING_KEY) === true;
 		this.addTimeBox();
 	}
 
@@ -264,11 +261,7 @@ export class Playback {
 	finishFollowChange() {
 		const { view } = this;
 		view.isCentring = view.canCentre && (Boolean(this.engine.playing) || this.studio.recording.isOn);
-		try {
-			window.localStorage.setItem(FOLLOW_KEY, view.followsPlayhead);
-			window.localStorage.setItem(SCROLLING_KEY, view.scrollsContinuously);
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(FOLLOW_KEY, view.followsPlayhead);
+		saveSetting(SCROLLING_KEY, view.scrollsContinuously);
 	}
 }

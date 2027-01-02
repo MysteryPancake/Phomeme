@@ -1,6 +1,7 @@
 // How wide the track list is, and whether it's hidden. See TrackHeaders.js for what's inside it
 
 import { getElement } from "./Page.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const TRACK_LIST_KEY = "phomeme-track-list"; // Where the browser remembers it
 const USUAL_WIDTH = 200; // Pixels, unless it has been resized. Any less makes the knobs smaller, see studio.css
@@ -11,13 +12,9 @@ export class TrackList {
 		this.studio = studio;
 		this.width = USUAL_WIDTH;
 		this.isHidden = false;
-		try {
-			const { width, isHidden } = JSON.parse(window.localStorage.getItem(TRACK_LIST_KEY)) || {};
-			if (Number.isFinite(width)) this.width = Math.max(NARROWEST, Math.min(WIDEST, width));
-			this.isHidden = isHidden === true;
-		} catch (error) {
-			// The browser doesn't allow storage, or it's damaged
-		}
+		const { width, isHidden } = loadSetting(TRACK_LIST_KEY) || {};
+		if (Number.isFinite(width)) this.width = Math.max(NARROWEST, Math.min(WIDEST, width));
+		this.isHidden = isHidden === true;
 		this.show();
 		this.addResizing();
 		new ResizeObserver(() => this.show()).observe(getElement("timeline"));
@@ -85,10 +82,6 @@ export class TrackList {
 	}
 
 	save() {
-		try {
-			window.localStorage.setItem(TRACK_LIST_KEY, JSON.stringify({ width: this.width, isHidden: this.isHidden }));
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(TRACK_LIST_KEY, { width: this.width, isHidden: this.isHidden });
 	}
 }

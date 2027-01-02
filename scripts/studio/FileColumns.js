@@ -2,6 +2,7 @@
 // the user's choices, not the project
 
 import { formatTime } from "./Time.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 function formatSize(bytes) {
 	if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -55,15 +56,11 @@ export class FileColumns {
 		this.sort = null; // As for sortGroups
 		this.widths = {}; // Only those the user changed, by ID
 		this.listeners = [];
-		try {
-			const { shown, sort, widths } = JSON.parse(storage.getItem(storageKey)) || {};
-			if (Array.isArray(shown)) this.shownIds = COLUMNS.map(({ id }) => id).filter((id) => id === "name" || shown.includes(id));
-			if (sort && this.shownIds.includes(sort.id)) this.sort = { id: sort.id, isDown: Boolean(sort.isDown) };
-			for (const { id } of COLUMNS) {
-				if (widths && Number.isFinite(widths[id]) && widths[id] > 0) this.widths[id] = widths[id];
-			}
-		} catch (error) {
-			// Damaged, or the browser doesn't allow storage, so use the defaults
+		const { shown, sort, widths } = loadSetting(storageKey, storage) || {};
+		if (Array.isArray(shown)) this.shownIds = COLUMNS.map(({ id }) => id).filter((id) => id === "name" || shown.includes(id));
+		if (sort && this.shownIds.includes(sort.id)) this.sort = { id: sort.id, isDown: Boolean(sort.isDown) };
+		for (const { id } of COLUMNS) {
+			if (widths && Number.isFinite(widths[id]) && widths[id] > 0) this.widths[id] = widths[id];
 		}
 	}
 
@@ -93,11 +90,7 @@ export class FileColumns {
 	}
 
 	finishChange() {
-		try {
-			this.storage.setItem(this.storageKey, JSON.stringify({ shown: this.shownIds, sort: this.sort, widths: this.widths }));
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(this.storageKey, { shown: this.shownIds, sort: this.sort, widths: this.widths }, this.storage);
 		for (const listener of this.listeners) {
 			listener();
 		}

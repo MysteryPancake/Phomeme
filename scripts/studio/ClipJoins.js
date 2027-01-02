@@ -1,6 +1,6 @@
 // A choice belongs to two touching ends. Matching positive IDs join them, negative ones keep them apart.
 // Without a choice, Neighbours.js decides from the sentence and recording.
-export const TOUCHING = 0.001;
+export const TOUCHING = 0.001; // Seconds. Clips this close together touch, for everything which asks
 
 export function touches(first, second) {
 	return first !== second && first.track === second.track && Math.abs(first.start + first.duration - second.start) < TOUCHING;

@@ -6,6 +6,7 @@ import { KINDS } from "./Recordings.js";
 import { count, getElement } from "./Page.js";
 import { checkLink, isFromPreset, isLink } from "./Presets.js";
 import { PresetWindow } from "./PresetWindow.js";
+import { browserStorage } from "./Storage.js";
 
 export class PresetFiles {
 	constructor(studio) {
@@ -13,7 +14,7 @@ export class PresetFiles {
 		const { library } = studio;
 		Object.assign(this, { library });
 		this.downloads = new Downloads(() => this.studio.files.queueUpdate(), (file) => this.finish(file));
-		this.window = new PresetWindow(getElement("addPreset"), window.localStorage, "phomeme-presets", (chosen) => {
+		this.window = new PresetWindow(getElement("addPreset"), browserStorage, "phomeme-presets", (chosen) => {
 			this.studio.docking.open("files");
 			this.add(chosen);
 		});

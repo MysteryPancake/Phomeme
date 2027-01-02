@@ -1,6 +1,7 @@
 // Which microphone to use, and whether to hear the other tracks. The browser remembers these, not the project
 
 import { getInputDevices } from "./Recorder.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 export class RecordingSettings {
 	constructor(storage, storageKey) {
@@ -9,13 +10,9 @@ export class RecordingSettings {
 		this.device = { id: "", label: "Default" };
 		this.playsOthers = true;
 		this.listeners = [];
-		try {
-			const saved = JSON.parse(storage.getItem(storageKey)) || {};
-			if (saved.device && typeof saved.device.id === "string" && typeof saved.device.label === "string") this.device = saved.device;
-			if (typeof saved.playsOthers === "boolean") this.playsOthers = saved.playsOthers;
-		} catch (error) {
-			// Damaged, or the browser doesn't allow storage, so use the defaults
-		}
+		const saved = loadSetting(storageKey, storage) || {};
+		if (saved.device && typeof saved.device.id === "string" && typeof saved.device.label === "string") this.device = saved.device;
+		if (typeof saved.playsOthers === "boolean") this.playsOthers = saved.playsOthers;
 	}
 
 	onChange(listener) {
@@ -24,11 +21,7 @@ export class RecordingSettings {
 
 	set(name, value) {
 		this[name] = value;
-		try {
-			this.storage.setItem(this.storageKey, JSON.stringify({ device: this.device, playsOthers: this.playsOthers }));
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(this.storageKey, { device: this.device, playsOthers: this.playsOthers }, this.storage);
 		for (const listener of this.listeners) {
 			listener();
 		}

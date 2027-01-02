@@ -3,6 +3,7 @@
 import { scales } from "../audio/Spectrum.js";
 import { addSplitDragging } from "./Controls.js";
 import { getElement } from "./Page.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const KEY = "phomeme-spectrogram";
 const USUAL_SHARE = 0.5;
@@ -11,14 +12,10 @@ export class SpectrogramSplit {
 	constructor(studio) {
 		this.studio = studio;
 		this.view = studio.view;
-		try {
-			const { share, isHidden, scale } = JSON.parse(window.localStorage.getItem(KEY)) || {};
-			if (Number.isFinite(share)) this.view.spectrogramShare = Math.max(0, Math.min(1, share));
-			this.view.showsSpectrogram = isHidden !== true;
-			if (scales.some(({ id }) => id === scale)) this.view.spectrogramScale = scale;
-		} catch (error) {
-			// The browser doesn't allow storage, or it's damaged
-		}
+		const { share, isHidden, scale } = loadSetting(KEY) || {};
+		if (Number.isFinite(share)) this.view.spectrogramShare = Math.max(0, Math.min(1, share));
+		this.view.showsSpectrogram = isHidden !== true;
+		if (scales.some(({ id }) => id === scale)) this.view.spectrogramScale = scale;
 		this.addResizing();
 	}
 
@@ -64,10 +61,6 @@ export class SpectrogramSplit {
 	}
 
 	save() {
-		try {
-			window.localStorage.setItem(KEY, JSON.stringify({ share: this.view.spectrogramShare, isHidden: !this.view.showsSpectrogram, scale: this.view.spectrogramScale }));
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(KEY, { share: this.view.spectrogramShare, isHidden: !this.view.showsSpectrogram, scale: this.view.spectrogramScale });
 	}
 }

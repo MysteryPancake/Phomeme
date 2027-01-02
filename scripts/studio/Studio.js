@@ -46,6 +46,7 @@ import { TrackHeaders } from "./TrackHeaders.js";
 import { SpectrogramSplit } from "./SpectrogramSplit.js";
 import { TrackList } from "./TrackList.js";
 import { VideoPanel } from "./VideoPanel.js";
+import { browserStorage } from "./Storage.js";
 
 const DEFAULT_LAYOUT = {
 	type: "split", direction: "row", children: [
@@ -77,11 +78,11 @@ class Studio {
 			this.pianoRoll.reset();
 			this.videoPanel.reset();
 		};
-		this.shortcuts = new Shortcuts(window.localStorage, "phomeme-shortcuts");
+		this.shortcuts = new Shortcuts(browserStorage, "phomeme-shortcuts");
 		watchMouseKeys(this.shortcuts, readKeys);
 		this.shortcuts.onChange(() => this.updateTooltips());
-		this.recordingSettings = new RecordingSettings(window.localStorage, "phomeme-recording");
-		this.playbackSettings = new PlaybackSettings(window.localStorage, "phomeme-playback");
+		this.recordingSettings = new RecordingSettings(browserStorage, "phomeme-recording");
+		this.playbackSettings = new PlaybackSettings(browserStorage, "phomeme-playback");
 		this.preferences = new Preferences(getElement("preferences"), this.shortcuts, this.recordingSettings, this.playbackSettings);
 		this.answer = () => {}; // Answers the question being asked, see ask
 
@@ -113,7 +114,7 @@ class Studio {
 			this.engine.update();
 			this.view.queueDraw();
 		};
-		this.metronome = new Metronome(this.context, this.engine.output, this.project, window.localStorage, "phomeme-metronome");
+		this.metronome = new Metronome(this.context, this.engine.output, this.project, browserStorage, "phomeme-metronome");
 		this.engine.metronome = this.metronome;
 		this.headers = this.createHeaders();
 		this.meters = this.createMeters();
@@ -130,7 +131,7 @@ class Studio {
 		this.editing = new ClipEditing(this);
 		this.pitch = new PitchDetection(this);
 		this.clipPanel = new ClipPanel(this);
-		this.videoPanel = new VideoPanel(this, getElement("videoPanel"), { storage: window.localStorage, key: "phomeme-video-mode" });
+		this.videoPanel = new VideoPanel(this, getElement("videoPanel"), { storage: browserStorage, key: "phomeme-video-mode" });
 		this.grid = new GridOptions(this);
 		this.files = new Files(this);
 		this.decoded = new DecodedAudio(this);

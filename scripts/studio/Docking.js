@@ -7,6 +7,7 @@
 // One panel is the main one, which can't be closed. Whatever contains it takes the leftover space when the window is resized
 
 import { showMenu } from "./Menu.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const DRAG_START = 5; // Pixels before a click becomes a drag
 const SMALLEST = 70; // Pixels
@@ -34,20 +35,12 @@ export class Docking {
 	/* Saving */
 
 	load() {
-		try {
-			const layout = JSON.parse(localStorage.getItem(this.storageKey));
-			return this.isValid(layout) ? layout : null;
-		} catch (error) {
-			return null; // Damaged, or the browser doesn't allow storage
-		}
+		const layout = loadSetting(this.storageKey);
+		return this.isValid(layout) ? layout : null;
 	}
 
 	save() {
-		try {
-			localStorage.setItem(this.storageKey, JSON.stringify(this.layout));
-		} catch (error) {
-			// The layout still works, it just won't be remembered
-		}
+		saveSetting(this.storageKey, this.layout);
 	}
 
 	// What the browser stored could be damaged, or have panels which don't exist

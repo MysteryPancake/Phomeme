@@ -17,19 +17,19 @@
 // Nothing records when the user edits a clip by hand. Instead, clips which don't match their parts any more were edited. joinClips makes
 // the sentence match them again, and anything which skips that keeps those clips as they are
 
-import { hasBoundary } from "./ClipJoins.js";
+import { hasBoundary, touches, TOUCHING } from "./ClipJoins.js";
 import { getWordKey, LONGEST_JOIN } from "../mixing/Corpus.js";
 import { readNumber } from "../mixing/Guesser.js";
 import { DEFAULTS, describeRuns, findAlternatives, findBest, finish, getRuns } from "../mixing/Search.js";
 import { UNKNOWN } from "../mixing/Symbols.js";
 import { getSymbols, splitPieces } from "../mixing/Units.js";
-import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, linkedIds, MIN_DURATION, splitClips, toRecordingTime, useGroup } from "./Clips.js";
+import { clipEnd, FADE_SETTINGS, findById, fromRecordingTime, getSourceEnd, getStretch, linkedIds, MIN_DURATION, splitClips, toRecordingTime, useGroup } from "./Clips.js";
 
 export const LONGEST_FADE = 1; // Seconds
 // What sentences have until they're changed. Fading for longer would let in more of the sounds which were beside the clips
 export const USUAL_SETTINGS = { ...DEFAULTS, fade: 0.03 };
 const SAME_TIME = 1e-6;
-const TOUCHING = 0.0015; // Seconds. Clips and labels this close have nothing between them
+const SMALLEST_GAP = 0.0015; // Seconds. Parts of a recording this close have nothing between them
 
 function isSameTime(a, b) {
 	return Math.abs(a - b) < SAME_TIME;
@@ -276,7 +276,7 @@ function choose(state, sentence, layout, changed, voices, chosen = null) {
 			}
 			const part = fillPart(state, { id: 0, type: piece.type, key: piece.key, joins: piece.joins, isLocked: false }, piece.unit, voices);
 			// Clips can start or end very slightly beside a label
-			const isSame = before && ["type", "key", "said", "group"].every((name) => before[name] === part[name]) && ["start", "end"].every((name) => Math.abs(before[name] - part[name]) < TOUCHING);
+			const isSame = before && ["type", "key", "said", "group"].every((name) => before[name] === part[name]) && ["start", "end"].every((name) => Math.abs(before[name] - part[name]) < SMALLEST_GAP);
 			if (isSame) Object.assign(part, { start: before.start, end: before.end });
 			part.id = isSame ? before.id : sentence.nextPart++;
 			if (!isSame) delete word.cut; // It isn't a piece of the old word any more
@@ -290,7 +290,7 @@ function choose(state, sentence, layout, changed, voices, chosen = null) {
 
 // If one part is straight after another in the same recording
 function isTouching(before, after) {
-	return before.group !== null && before.group === after.group && Math.abs(before.end - after.start) < TOUCHING;
+	return before.group !== null && before.group === after.group && Math.abs(before.end - after.start) < SMALLEST_GAP;
 }
 
 // Sounds stay where they are, unless the words beside them carry straight on from each other somewhere else now
@@ -347,8 +347,8 @@ function place(state, sentence, layout, start, track) {
 		// Fades belong to the ends, so they only stay if the same part is still there
 		const ending = find(last);
 		const fades = [
-			...(old.parts && old.parts[0] === getOld(first).id ? ["fadeIn", "fadeInMiddle", "lead"].map((name) => [name, old[name]]) : []),
-			...(ending && ending.parts[ending.parts.length - 1] === getOld(last).id ? ["fadeOut", "fadeOutMiddle", "tail"].map((name) => [name, ending[name]]) : [])
+			...(old.parts && old.parts[0] === getOld(first).id ? FADE_SETTINGS.start.map((name) => [name, old[name]]) : []),
+			...(ending && ending.parts[ending.parts.length - 1] === getOld(last).id ? FADE_SETTINGS.end.map((name) => [name, ending[name]]) : [])
 		];
 		for (const [name, value] of fades) if (value !== undefined) kept[name] = value;
 		add(same || { id: state.nextId++, group: first.group, track: track, start: 0, offset: first.start, duration: (last.end - first.start) * getStretch(old), volume: volume, pan: pan, sentence: sentence.id, parts: ids, ...kept }, getGap(first));
@@ -405,7 +405,7 @@ function getFollowers(state, sentence, clips) {
 	const found = new Set();
 	let end = getLastEnd(clips, track);
 	for (const clip of others) {
-		if (Math.abs(clip.start - end) > TOUCHING) continue;
+		if (Math.abs(clip.start - end) >= TOUCHING) continue;
 		found.add(clip.id);
 		end = clipEnd(clip);
 	}
@@ -441,9 +441,9 @@ function readRange(source, group, from, to) {
 	let end = from;
 	for (const unit of [...words, ...phones].sort((a, b) => a.start - b.start)) {
 		const part = { type: unit.type, key: unit.key, said: unit.key, group: group, start: Math.max(unit.start, end), end: Math.min(unit.end, to) };
-		if (part.end - part.start < TOUCHING) continue;
+		if (part.end - part.start < SMALLEST_GAP) continue;
 		const before = found[found.length - 1];
-		if (part.start - end >= TOUCHING) {
+		if (part.start - end >= SMALLEST_GAP) {
 			if (before && part.start - end > LONGEST_JOIN) before.pause = true;
 			found.push(createSound(group, end, part.start));
 		} else if (!before) {
@@ -456,7 +456,7 @@ function readRange(source, group, from, to) {
 		found.push({ text: text, key: unit.key, pause: /[.,!?;:\u2026]["')\]\u201d\u2019]*$/.test(text), say: isPhone ? [unit.key] : null, settings: {}, parts: [part] });
 		end = part.end;
 	}
-	if (to - end >= TOUCHING || found.length === 0) found.push(createSound(group, end, to));
+	if (to - end >= SMALLEST_GAP || found.length === 0) found.push(createSound(group, end, to));
 	else found[found.length - 1].parts[0].end = to;
 	return found;
 }
@@ -470,12 +470,12 @@ function readEdited(clip, owners, read) {
 	for (const { word, part } of clip.parts.map((id) => owners.get(id)).filter(Boolean)) {
 		const start = Math.max(part.start, last);
 		const end = Math.min(part.end, to);
-		if (end - start < TOUCHING || end - start <= (part.end - part.start) / 2) continue;
-		if (start - last >= TOUCHING) add(last, start);
-		found.push({ word: word, part: { ...part, start: start - last < TOUCHING ? last : start, end: end } });
+		if (end - start < SMALLEST_GAP || end - start <= (part.end - part.start) / 2) continue;
+		if (start - last >= SMALLEST_GAP) add(last, start);
+		found.push({ word: word, part: { ...part, start: start - last < SMALLEST_GAP ? last : start, end: end } });
 		last = end;
 	}
-	if (to - last >= TOUCHING || found.length === 0) add(last, to);
+	if (to - last >= SMALLEST_GAP || found.length === 0) add(last, to);
 	else found[found.length - 1].part.end = to;
 	return found;
 }
@@ -501,7 +501,7 @@ export function joinClips(state, ids, read) {
 	const pieces = [];
 	for (const piece of [...all.values()].sort((a, b) => a.clips[0].start - b.clips[0].start)) {
 		const last = pieces.length > 0 && pieces[pieces.length - 1].clips.at(-1);
-		if (!last || (last.track === piece.clips[0].track && Math.abs(clipEnd(last) - piece.clips[0].start) < TOUCHING)) pieces.push(piece);
+		if (!last || touches(last, piece.clips[0])) pieces.push(piece);
 	}
 	if (pieces.length === 0) return null;
 	const base = (pieces.find(({ old }) => old) || {}).old;
@@ -566,11 +566,11 @@ export function splitSentence(state, id, time) {
 	const sentence = findById(state.sentences, id);
 	if (!sentence) return;
 	const sides = [[], []];
-	for (const clip of getSentenceClips(state, id)) sides[clip.start > time - TOUCHING ? 1 : 0].push(clip);
+	for (const clip of getSentenceClips(state, id)) sides[clip.start > time - SMALLEST_GAP ? 1 : 0].push(clip);
 	if (sides.some((clips) => clips.length === 0)) return;
 	// The part of the recording which one side plays, or null
 	const getHeard = (part, clips) => {
-		const ranges = clips.filter((clip) => clip.parts.includes(part.id)).map((clip) => ({ start: Math.max(part.start, clip.offset), end: Math.min(part.end, getSourceEnd(clip)) })).filter(({ start, end }) => end - start >= TOUCHING);
+		const ranges = clips.filter((clip) => clip.parts.includes(part.id)).map((clip) => ({ start: Math.max(part.start, clip.offset), end: Math.min(part.end, getSourceEnd(clip)) })).filter(({ start, end }) => end - start >= SMALLEST_GAP);
 		return ranges.length > 0 ? { start: Math.min(...ranges.map(({ start }) => start)), end: Math.max(...ranges.map(({ end }) => end)) } : null;
 	};
 	const lists = [[], []];

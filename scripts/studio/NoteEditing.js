@@ -1,7 +1,7 @@
 // Selecting notes on the piano roll, moving them up or down, splitting, joining and deleting them, and changing how far their pitch drifts. Glides.js changes how long it takes between them, including crossfades. NoteEdges.js changes when they start and end. Only that, deleting notes and changing crossfades can change clips. What's stored is described at the end of Notes.js
 
 import { editBoundaries } from "./Neighbours.js";
-import { canSplit, splitClips, clipEnd, copyParts, findById, fromRecordingTime, removeParts, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
+import { canSplit, splitClips, clipEnd, copyParts, findById, fromRecordingTime, pasteClips, removeParts, ripplePasteClips, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
 import { formatPitch } from "./MixControls.js";
 import { mouseMatches } from "./MouseBindings.js";
 import { applyChanges, changeEdges, findChange, findGlide, isSameEdge, noteSpan, planChanges, toNumber, WIDEST_DRIFT } from "./Notes.js";
@@ -774,6 +774,30 @@ export class NoteEditing {
 		this.studio.setStatus(`Copied ${count(this.selected.length, "note")}`);
 	}
 
+	// Puts a copy straight after the last selected note, like duplicating clips. The new notes are selected instead, so doing it again carries on from there
+	duplicate(isRipple = false) {
+		if (!this.canDelete) return;
+		const { view } = this.roll;
+		const { editing, input } = this.studio;
+		const total = this.selected.length;
+		const { clips, sentences } = copyParts(this.project.state, this.selectedParts);
+		if (clips.length === 0) return;
+		const time = Math.max(...clips.map(clipEnd));
+		const before = this.remember();
+		let created = [];
+		this.project.change((state) => {
+			created = isRipple ? ripplePasteClips(state, clips, time, input.ripplesAllTracks, sentences) : pasteClips(state, clips, time, sentences);
+			if (!isRipple) editing.overwrite(state);
+		});
+		const ids = new Set(created.map(({ id }) => id));
+		this.edges.followSelection(before);
+		// The copies have to be selected with the rest, or their notes would be ghosts. The selected time doesn't cover them, so its clips are used instead
+		if (view.isRangeActive || view.selection.size > 0) this.studio.select(new Set([...view.selection, ...ids]));
+		this.studio.setArea("notes");
+		this.select(this.roll.editable.flatMap((track) => this.roll.getAllNotes(track)).filter(({ clip }) => ids.has(clip.id)));
+		this.studio.setStatus(`Duplicated ${count(total, "note")}`);
+	}
+
 	delete(isRipple = false) {
 		if (!this.canDelete) return;
 		const [parts, total] = [this.selectedParts, this.selected.length];
@@ -813,6 +837,7 @@ export class NoteEditing {
 			this.studio.getItem("cut"),
 			this.studio.getItem("copy"),
 			this.studio.getItem("paste"),
+			this.studio.getItem("duplicate"),
 			null,
 			this.studio.getItem("delete"),
 			this.studio.getItem("rippleDelete")
@@ -859,7 +884,7 @@ export class NoteEditing {
 		const glide = this.glides.find({ x, y });
 		const edge = glide ? null : this.edges.find({ x, y });
 		if (glide) {
-			// See getScope for which others change with it
+			// See getGroup for which others change with it
 			this.drag = { ...drag, type: "glide", glide: glide };
 			this.activate(glide.clip);
 		} else if (found) {

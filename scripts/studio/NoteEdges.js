@@ -1,7 +1,7 @@
 // Dragging the start or end of notes on the piano roll, for the select, ripple edit and slip tools. NoteTiming.js does the edits. They change clips, so they show on the tracks too
 
 import { BRACKET_WIDTH, drawBracket, LONGEST_ARM } from "./ClipDrawing.js";
-import { clipEnd, findById, fromRecordingTime, getSourceEnd, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
+import { clipEnd, findById, fromRecordingTime, getEdge, getSourceEnd, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
 import { carriesOn, isJoined, joinedNeighbour, slideEdge } from "./Neighbours.js";
 import { findChange, getRatio, noteSpan, SHORTEST_NOTE, toNumber } from "./Notes.js";
 import { slideChanges, slideNotes } from "./NoteSlides.js";
@@ -60,7 +60,7 @@ export class NoteEdges {
 		const reach = Math.min(EDGE_REACH, (to - from) * MOST_REACH);
 		if (x > from + reach && x < to - reach) return null;
 		const isStart = x <= from + reach;
-		const clipEdge = isStart ? clip.start : clipEnd(clip);
+		const clipEdge = getEdge(clip, isStart);
 		const isAtEnd = !internal && Math.abs((isStart ? held.start : held.end) - clipEdge) < SAME_TIME;
 		const edge = { clip, note, isStart, held, internal, time: isStart ? held.start : held.end, slide: null };
 		if (tool !== "slip") {
@@ -119,7 +119,7 @@ export class NoteEdges {
 			if (all[index - 1].end < all[index].start || this.roll.isHeard(clip, beside)) return { index };
 		}
 		// The clip was split in the noise after the note, so its edge isn't at the same time
-		return neighbour && { ...(isStart ? { first: neighbour.id, second: clip.id } : { first: clip.id, second: neighbour.id }), from: isStart ? clip.start : clipEnd(clip) };
+		return neighbour && { ...(isStart ? { first: neighbour.id, second: clip.id } : { first: clip.id, second: neighbour.id }), from: getEdge(clip, isStart) };
 	}
 
 	// When a note is heard in the project
@@ -136,7 +136,7 @@ export class NoteEdges {
 		for (const isStart of [true, false]) {
 			let current = clip;
 			while (true) {
-				const time = toRecordingTime(current, isStart ? current.start : clipEnd(current));
+				const time = toRecordingTime(current, getEdge(current, isStart));
 				if (time <= span.start + SAME_TIME || time >= span.end - SAME_TIME || (time > note.start + SAME_TIME && time < note.end - SAME_TIME)) break;
 				const next = joinedNeighbour(this.studio.project.state, current, isStart);
 				if (!next || !(isStart ? carriesOn(next, current) : carriesOn(current, next)) || parts.some((part) => part.clip === next)) break;
@@ -185,7 +185,7 @@ export class NoteEdges {
 		const edge = isStart ? range.start : range.end;
 		return range.tracks.flatMap((track) => {
 			const clips = state.clips.filter((clip) => clip.track === track);
-			const clip = clips.find((clip) => clip.start < edge - SAME_EDGE && clipEnd(clip) > edge + SAME_EDGE) || clips.find((clip) => Math.abs((isStart ? clip.start : clipEnd(clip)) - edge) < SAME_EDGE);
+			const clip = clips.find((clip) => clip.start < edge - SAME_EDGE && clipEnd(clip) > edge + SAME_EDGE) || clips.find((clip) => Math.abs(getEdge(clip, isStart) - edge) < SAME_EDGE);
 			if (!clip) return [];
 			const { gap, absorber } = planStretch(state, clip, range, isStart, (clip) => this.getPieces(clip));
 			const isEnough = gap && gap.end - gap.start >= SHORTEST_BESIDE;
@@ -460,7 +460,7 @@ export class NoteEdges {
 			const clip = findById(project.state.clips, id);
 			const file = clip && this.roll.getFile(clip);
 			if (!file) continue;
-			const edge = toRecordingTime(clip, isStart ? clip.start : clipEnd(clip));
+			const edge = toRecordingTime(clip, getEdge(clip, isStart));
 			library.pitchLines.prepare(file, edge - SEARCHED, edge + SEARCHED);
 		}
 	}

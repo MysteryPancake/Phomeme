@@ -9,6 +9,7 @@ import { FrameCache } from "./FrameCache.js";
 import { ImageCache } from "./Image.js";
 import { getClipFiles } from "./Recordings.js";
 import { getSource, VideoCell } from "./VideoCell.js";
+import { loadText, saveText } from "./Storage.js";
 
 const AHEAD = 2; // Seconds of pictures to decode in advance
 const BEHIND = 0.5; // Seconds to also decode before the playhead while paused, for dragging it backwards
@@ -105,12 +106,8 @@ export class VideoPanel {
 		this.largest = { width: 0, height: 0 }; // Of any size it's had, or making it smaller and bigger again would decode everything twice
 		this.aspect = USUAL_ASPECT;
 		this.mode = USUAL_MODE;
-		try {
-			const mode = storage && storage.getItem(key);
-			if (VIDEO_MODES.some(({ id }) => id === mode)) this.mode = mode;
-		} catch (error) {
-			// The browser doesn't allow storage
-		}
+		const mode = loadText(key, storage);
+		if (VIDEO_MODES.some(({ id }) => id === mode)) this.mode = mode;
 		this.sheet = document.createElement("div");
 		this.sheet.className = "sheet";
 		this.message = document.createElement("span");
@@ -157,11 +154,7 @@ export class VideoPanel {
 		this.showMode();
 		this.lookedFrom = null;
 		this.update();
-		try {
-			if (this.storage) this.storage.setItem(this.key, mode);
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveText(this.key, mode, this.storage);
 	}
 
 	reset() {

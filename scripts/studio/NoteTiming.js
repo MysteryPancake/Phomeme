@@ -1,7 +1,7 @@
 // Changing when notes start and end on the piano roll. A clip only has one stretch, so this splits it around the notes and edits the pieces like any other clips.
 // Like Clips.js, this only edits the project's state. NoteEdges.js decides which edge is under the mouse
 
-import { canSplit, changeStretch, clipEnd, getStretch, linkedIds, LONGEST_STRETCH, MIN_DURATION, SHORTEST_STRETCH, splitClips, trimLinked } from "./Clips.js";
+import { canSplit, changeStretch, clipEnd, getEdge, getStretch, linkedIds, LONGEST_STRETCH, MIN_DURATION, SHORTEST_STRETCH, splitClips, trimLinked } from "./Clips.js";
 import { joinedNeighbour, limitStretch, moveEdge, stretchEdges } from "./Neighbours.js";
 
 const SAME_TIME = MIN_DURATION * 1.5; // Splitting doesn't leave pieces shorter than that, so edges can be off by it
@@ -125,10 +125,9 @@ export function moveNoteAlone(state, { clip, held, isStart, family }, distance, 
 		distance = isStart ? Math.min(furthest, distance) : Math.max(-furthest, distance);
 	}
 	const pieces = splitAt(state, new Set([clip.id]), isStretching ? [held.start, held.end] : [edge]);
-	const getEdge = (clip) => isStart ? clip.start : clipEnd(clip);
-	const piece = state.clips.find((other) => pieces.has(other.id) && other.track === clip.track && Math.abs(getEdge(other) - edge) < SAME_TIME);
+	const piece = state.clips.find((other) => pieces.has(other.id) && other.track === clip.track && Math.abs(getEdge(other, isStart) - edge) < SAME_TIME);
 	if (!piece) return edge;
-	if (isRipple) trimLinked(state, piece, edge + distance, isStart, true, allTracks, isStretching);
+	if (isRipple) trimLinked(state, piece, edge + distance, isStart, { isRipple, allTracks, isStretching });
 	else moveEdge(state, piece, edge + distance, isStart, { isStretching, isAlone: true });
-	return getEdge(piece);
+	return getEdge(piece, isStart);
 }

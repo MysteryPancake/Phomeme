@@ -3,6 +3,7 @@
 
 import { addCloseButton } from "./Page.js";
 import { describeContents, downloadIndex, findIndex, getKey, readPresets } from "./Presets.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 export class PresetWindow {
 	// The storage remembers presets the user added by link. "onAdd" gets a list of { preset, recordings }
@@ -45,19 +46,11 @@ export class PresetWindow {
 	}
 
 	load() {
-		try {
-			return readPresets(JSON.parse(this.storage.getItem(this.storageKey)));
-		} catch (error) {
-			return []; // Damaged, or the browser doesn't allow storage
-		}
+		return readPresets(loadSetting(this.storageKey, this.storage));
 	}
 
 	save() {
-		try {
-			this.storage.setItem(this.storageKey, JSON.stringify(this.added));
-		} catch (error) {
-			// They still work until the page is closed
-		}
+		saveSetting(this.storageKey, this.added, this.storage);
 	}
 
 	async show() {

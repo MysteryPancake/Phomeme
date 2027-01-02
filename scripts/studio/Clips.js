@@ -1,6 +1,6 @@
 // Edits to the project's state. These don't know about the screen, so they can be tested alone
 
-import { keepBoundaries } from "./ClipJoins.js";
+import { keepBoundaries, TOUCHING } from "./ClipJoins.js";
 import { isStill } from "./Recordings.js";
 import { renderDefaults } from "../psola/Psola.js";
 
@@ -12,6 +12,11 @@ export const LOUDEST = 300;
 
 export function clipEnd(clip) {
 	return clip.start + clip.duration;
+}
+
+// The time of either end
+export function getEdge(clip, isStart) {
+	return isStart ? clip.start : clipEnd(clip);
 }
 
 // How much longer a clip is than the part of the recording it uses. Clips only have a stretch or pitch once it's changed
@@ -64,9 +69,13 @@ function getPart(clip, start, end) {
 	return { start: start, offset: Math.max(0, toRecordingTime(clip, clip.reversed ? end : start)), duration: end - start };
 }
 
-// Fades belong to the ends of a clip, so a piece which was cut from it only has those at the ends it still has
+// What belongs to each end of a clip, instead of all of it. Anything new which does has to be here, so splitting and merging clips keep it at the right end
+export const FADE_SETTINGS = { start: ["fadeIn", "fadeInMiddle", "lead"], end: ["fadeOut", "fadeOutMiddle", "tail"] };
+export const END_SETTINGS = { start: [...FADE_SETTINGS.start, "joinIn"], end: [...FADE_SETTINGS.end, "joinOut"] };
+
+// A piece which was cut from a clip only has the settings of the ends it still has
 function dropFades(piece, { hasStart, hasEnd }) {
-	const lost = [...(hasStart ? [] : ["fadeIn", "fadeInMiddle", "lead", "joinIn"]), ...(hasEnd ? [] : ["fadeOut", "fadeOutMiddle", "tail", "joinOut"])];
+	const lost = [...(hasStart ? [] : END_SETTINGS.start), ...(hasEnd ? [] : END_SETTINGS.end)];
 	for (const name of lost) delete piece[name];
 	return piece;
 }
@@ -227,6 +236,11 @@ export function linkedIds(state, ids) {
 	return new Set([...ids, ...state.clips.filter((clip) => links.has(clip.link)).map((clip) => clip.id)]);
 }
 
+// A clip and everything linked to it
+export function getLinked(state, clip) {
+	return clip.link ? state.clips.filter((other) => other.link === clip.link) : [clip];
+}
+
 export function linkClips(state, ids) {
 	const selected = linkedIds(state, ids);
 	const clips = state.clips.filter((clip) => selected.has(clip.id));
@@ -332,12 +346,12 @@ export function trimEnd(state, clip, time) {
 }
 
 // Trim linked edges by the same distance, limited by the shortest available handle. Ripple edits can stretch them instead
-export function trimLinked(state, held, time, isStart, ripple = false, allTracks = false, isStretching = false) {
-	const members = held.link ? state.clips.filter((clip) => clip.link === held.link) : [held];
-	const edge = (clip) => isStart ? clip.start : clipEnd(clip);
+export function trimLinked(state, held, time, isStart, { isRipple = false, allTracks = false, isStretching = false } = {}) {
+	const members = getLinked(state, held);
+	const edge = (clip) => getEdge(clip, isStart);
 	const trim = isStretching ? (state, clip, time) => stretchTo(clip, time, isStart) : isStart ? trimStart : trimEnd;
 	if (members.length === 1) {
-		if (ripple) rippleEdit(state, held, time, isStart, allTracks, isStretching);
+		if (isRipple) rippleEdit(state, held, time, isStart, { allTracks, isStretching });
 		else trim(state, held, time);
 		return;
 	}
@@ -347,10 +361,10 @@ export function trimLinked(state, held, time, isStart, ripple = false, allTracks
 		trim(state, copy, edge(clip) + delta);
 		delta = edge(copy) - edge(clip);
 	}
-	if (ripple && allTracks) {
+	if (isRipple && allTracks) {
 		// Apply the ripple once to the other tracks. Linked clips get the same trim at their own edges.
 		state.clips = state.clips.filter((clip) => clip === held || !members.includes(clip));
-		rippleEdit(state, held, edge(held) + delta, isStart, true, isStretching);
+		rippleEdit(state, held, edge(held) + delta, isStart, { allTracks: true, isStretching });
 		for (const clip of members) {
 			if (clip === held) continue;
 			const start = clip.start;
@@ -361,7 +375,7 @@ export function trimLinked(state, held, time, isStart, ripple = false, allTracks
 		return;
 	}
 	for (const clip of members) {
-		if (ripple) rippleEdit(state, clip, edge(clip) + delta, isStart, false, isStretching);
+		if (isRipple) rippleEdit(state, clip, edge(clip) + delta, isStart, { isStretching });
 		else trim(state, clip, edge(clip) + delta);
 	}
 }
@@ -369,12 +383,12 @@ export function trimLinked(state, held, time, isStart, ripple = false, allTracks
 // Moves one end of a clip to a time along with its sound, while the other end stays still. So the sound is hidden or revealed at the end which
 // stays, as far as its recording goes. Linked clips move by the same distance
 export function trimWithSound(state, held, time, isStart) {
-	const members = held.link ? state.clips.filter((clip) => clip.link === held.link) : [held];
+	const members = getLinked(state, held);
 	const toLonger = (distance) => isStart ? -distance : distance;
 	const longer = members.reduce((longer, clip) => {
 		const room = isStart ? clip.start - Math.min(0, clip.start) : Infinity; // Like trimming, this can't hide more of it before 0
 		return clamp(longer, MIN_DURATION - clip.duration, Math.min(room, getSpare(state, clip, !isStart)));
-	}, toLonger(time - (isStart ? held.start : clipEnd(held))));
+	}, toLonger(time - getEdge(held, isStart)));
 	for (const clip of members) {
 		const { start } = clip;
 		const end = clipEnd(clip);
@@ -436,7 +450,7 @@ export function stretchClips(state, ids, stretch) {
 		const before = last.get(clip.track);
 		last.set(clip.track, { clip: clip, end: clipEnd(clip) });
 		const gap = before ? clip.start - before.end : 0;
-		const isFollowing = before && (Math.abs(gap) < 0.0015 || (clip.sentence && clip.sentence === before.clip.sentence));
+		const isFollowing = before && (Math.abs(gap) < TOUCHING || (clip.sentence && clip.sentence === before.clip.sentence));
 		if (isFollowing) clip.start = clipEnd(before.clip) + gap;
 		changeStretch(clip, getNew(stretch, getStretch(clip)));
 	}
@@ -444,8 +458,8 @@ export function stretchClips(state, ids, stretch) {
 
 // Stretches a clip so one end reaches a time, and the other stays still. Linked clips stretch by the same ratio from the same place
 export function stretchEdge(state, held, time, isStart) {
-	const members = held.link ? state.clips.filter((clip) => clip.link === held.link) : [held];
-	const still = isStart ? clipEnd(held) : held.start;
+	const members = getLinked(state, held);
+	const still = getEdge(held, !isStart);
 	const limits = members.map((clip) => [SHORTEST_STRETCH / getStretch(clip), LONGEST_STRETCH / getStretch(clip)]);
 	// Like trimming, this can't hide more of it before 0
 	const reached = isStart ? Math.max(Math.min(0, held.start), time) : time;
@@ -856,7 +870,7 @@ export function rippleTrim(state, ids, time, isStart, allTracks = false) {
 
 // Trims, extends or stretches one end of a clip, and moves everything after it to match. Trimming the start changes
 // what the clip begins with, but leaves it where it is
-export function rippleEdit(state, clip, time, isStart, allTracks = false, isStretching = false) {
+export function rippleEdit(state, clip, time, isStart, { allTracks = false, isStretching = false } = {}) {
 	const [start, end] = [clip.start, clipEnd(clip)];
 	if (isStretching) {
 		stretchTo(clip, time, isStart);
@@ -908,9 +922,9 @@ export function ripplePasteOnRow(state, copied, time, row, allTracks = false) {
 	return pasteOnRow(state, copied, time, row);
 }
 
-export function ripplePasteClips(state, copies, time, allTracks = false) {
+export function ripplePasteClips(state, copies, time, allTracks = false, sentences = undefined) {
 	insertTime(state, new Set(allTracks ? state.tracks.map((track) => track.id) : copies.map((copy) => copy.track)), time, getSpan(copies));
-	return pasteClips(state, copies, time);
+	return pasteClips(state, copies, time, sentences);
 }
 
 // Copies the part of each clip inside a range to straight after it, including any silence at its ends. Rippling makes room for all of it. Returns the new clips

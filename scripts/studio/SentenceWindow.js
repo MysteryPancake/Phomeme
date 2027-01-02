@@ -3,6 +3,7 @@
 
 import { AlternativeList, getSoundKey, LISTEN_DELAY } from "./AlternativeList.js";
 import { addCloseButton, getElement } from "./Page.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const TYPING_DELAY = 150; // Milliseconds after typing before it searches
 const PLAY_DELAY = 200; // Milliseconds after searching before it plays, so it waits for a pause in the typing
@@ -61,21 +62,13 @@ export class SentenceWindow {
 	// Without it, only pointing at an alternative or choosing one with the arrow keys plays it
 	addPreview() {
 		this.previews = getElement("sentencePreview");
-		try {
-			this.previews.checked = window.localStorage.getItem(PREVIEW_KEY) === "true";
-		} catch (error) {
-			// The browser doesn't allow storage, so it stays off
-		}
+		this.previews.checked = loadSetting(PREVIEW_KEY) === true;
 		// Clicking it returns the focus to the text box, so typing can carry on and Enter still works. Space counts as a click with no detail
 		this.previews.addEventListener("click", (e) => {
 			if (e.detail > 0) this.input.focus();
 		});
 		this.previews.addEventListener("change", () => {
-			try {
-				window.localStorage.setItem(PREVIEW_KEY, this.previews.checked);
-			} catch (error) {
-				// It still works until the page is closed
-			}
+			saveSetting(PREVIEW_KEY, this.previews.checked);
 			this.playResult(this.result);
 		});
 	}

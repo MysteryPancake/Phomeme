@@ -3,7 +3,7 @@
 
 import { clipEnd, getExtension, placeSources, removeExtension, removeGroup } from "./Clips.js";
 import { FileColumns, sortGroups } from "./FileColumns.js";
-import { getFileName, isSameLength, isSameName } from "./FileFinder.js";
+import { getFileName, hasSameBytes, isSameLength, isSameName } from "./FileFinder.js";
 import { FileList } from "./FileList.js";
 import { getFileRows } from "./FileRows.js";
 import { isImage, readImage } from "./Image.js";
@@ -14,6 +14,7 @@ import { isUnsaved } from "./Project.js";
 import { getSessionFileIds, getHistory, getNextOrder } from "./Tab.js";
 import { findRecording, isTranscript, readEmbedded, readTranscript } from "./Transcripts.js";
 import { isVideo, readVideo } from "./Video.js";
+import { browserStorage } from "./Storage.js";
 
 // For the browser's file picker. The first is what it shows, and people can still choose to see everything
 const FILE_TYPES = [{
@@ -28,14 +29,6 @@ const FILE_TYPES = [{
 
 const PROBLEMS = { audio: "the browser doesn't recognise it as audio", video: "the browser can't play it", image: "the browser can't open it as an image" };
 
-function areSameBytes(first, second) {
-	return first.length === second.length && first.every((value, i) => value === second[i]);
-}
-
-async function readBytes(blob) {
-	return new Uint8Array(await blob.arrayBuffer());
-}
-
 export class Files {
 	constructor(studio) {
 		this.studio = studio;
@@ -44,7 +37,7 @@ export class Files {
 		this.importPlace = null; // Where the files being chosen will go on the timeline
 		this.isQueued = false;
 		this.dragged = []; // As { file, kind }, from findChosen
-		this.columns = new FileColumns(window.localStorage, "phomeme-columns");
+		this.columns = new FileColumns(browserStorage, "phomeme-columns");
 		this.list = new FileList(getElement("files"), getElement("fileColumns"), this.columns, () => this.getEntries(), {
 			open: (ids) => this.openEntries(ids),
 			toggle: (id) => this.toggleEntry(id),
@@ -294,7 +287,7 @@ export class Files {
 	// If it's a file which was missing, this finds it
 	async addAudio(name, blob) {
 		for (const file of this.library.listed.filter((file) => file.kind === "audio" && file.name === name && file.blob)) {
-			if (file.blob.size === blob.size && areSameBytes(await readBytes(file.blob), await readBytes(blob)) && file.isListed) return file;
+			if (await hasSameBytes(file.blob, blob) && file.isListed) return file;
 		}
 		const buffer = await this.library.decode(blob);
 		const missing = this.studio.missing.getFiles().find((file) => file.kind === "audio" && isSameName(file.path, name) && isSameLength(file.duration, buffer.duration));
@@ -325,8 +318,8 @@ export class Files {
 	// Lists an image, unless the same one is already there. Throws if it isn't one. They have no length to recognise a missing one by, only a name
 	async addImage(name, blob) {
 		const contents = await this.read("image", blob);
-		for (const file of this.library.listed.filter((file) => file.kind === "image" && file.name === name && file.blob && file.blob.size === blob.size)) {
-			if (areSameBytes(await readBytes(file.blob), await readBytes(blob)) && file.isListed) return file;
+		for (const file of this.library.listed.filter((file) => file.kind === "image" && file.name === name && file.blob)) {
+			if (await hasSameBytes(file.blob, blob) && file.isListed) return file;
 		}
 		const missing = this.studio.missing.getFiles().find((file) => file.kind === "image" && isSameName(file.path, name));
 		if (!missing) return this.add(this.library.addImage(name, blob, contents.duration));

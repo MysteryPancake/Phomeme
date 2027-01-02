@@ -23,7 +23,8 @@ const SHORTEST_BESIDE = 0.2; // Seconds beside a section which make up for stret
 const SAME_TIME = 1e-6; // Seconds between an end of the range and the edge of a clip which are in the same place
 
 export class TimelineInput {
-	// The actions are { openClip(clip, time), openSentence(clip, time), select(ids), selectGap(track, time), activateTrack(id), activateRow(row), seek(time), startSeek(), endSeek(), setRange(range), join(ids), useSplitTool(plan), selectRange(range), finishRange(), clearRange() }
+	// The actions are { openClip(clip, time), openSentence(clip, time), select(ids), selectGap(track, time), activateTrack(id), activateRow(row), seek(time), startSeek(), endSeek(), setRange(range), join(ids), useSplitTool(plan), selectRange(range), finishRange(), clearRange(),
+	// scaleTracks(e), slide(state, first, second, distance, active), selectLabel(label, extend), splitLabel(label, time) }
 	constructor(view, project, actions) {
 		this.view = view;
 		this.project = project;

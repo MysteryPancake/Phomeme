@@ -1,6 +1,7 @@
 // Ticks on every beat while playing or recording. It isn't part of the project, so it isn't exported
 
 import { getBeat } from "./Grid.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const LOOK_AHEAD = 2; // Seconds to schedule in advance. Less than the engine does, so it always knows what comes next
 const LOUDEST = 0.5;
@@ -59,13 +60,9 @@ export class Metronome {
 		this.buffers = new Map();
 		this.getPasses = null; // Only while running
 		this.ticks = [];
-		try {
-			const { isOn, sound } = JSON.parse(storage.getItem(storageKey)) || {};
-			this.isOn = isOn === true;
-			if (SOUNDS.some(({ id }) => id === sound)) this.sound = sound;
-		} catch (error) {
-			// Damaged, or the browser doesn't allow storage, so use the defaults
-		}
+		const { isOn, sound } = loadSetting(storageKey, storage) || {};
+		this.isOn = isOn === true;
+		if (SOUNDS.some(({ id }) => id === sound)) this.sound = sound;
 		project.onChange(() => {
 			if (this.getPasses && this.tempo !== this.getTempo()) this.restart();
 		});
@@ -73,11 +70,7 @@ export class Metronome {
 
 	set(name, value) {
 		this[name] = value;
-		try {
-			this.storage.setItem(this.storageKey, JSON.stringify({ isOn: this.isOn, sound: this.sound }));
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(this.storageKey, { isOn: this.isOn, sound: this.sound }, this.storage);
 		if (this.getPasses) this.restart();
 	}
 

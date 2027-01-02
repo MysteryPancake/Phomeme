@@ -101,28 +101,15 @@ export class Glides {
 		return [...found.values(), ...this.getCrossfades().filter((glide) => this.isBesideSelected(glide))];
 	}
 
-	// Every glide which isn't a ghost, even off screen. Crossfades need both of their clips to be selected, or in the selected range of time
-	get covered() {
-		const inside = this.roll.editable.flatMap((track) => this.roll.getAllNotes(track)).flatMap(({ clip, note }, i, all) => {
-			const last = all[i - 1];
-			return last && last.clip === clip && note.index === last.note.index + 1 ? this.get(clip, note.index) || [] : [];
-		});
-		return [...inside, ...this.getCrossfades()];
-	}
-
-	// What pressing a glide changes along with it. That's "notes" if it's beside one of several selected notes, "clips" if the selection has several clips, or null for only that
-	// one. Clicking a note always leaves one selected, so a single one doesn't count
-	getScope(glide) {
-		if (this.editing.selected.length > 1) return this.isBesideSelected(glide) ? "notes" : null;
-		if (!this.roll.focus) return null;
-		const clips = new Set(this.roll.editable.flatMap((track) => this.roll.getAllNotes(track)).map(({ clip }) => clip.id));
-		return clips.size > 1 ? "clips" : null;
+	// If pressing a glide changes those of every selected note, as it's beside one of several. Clicking a note always leaves one selected, so a single one doesn't count.
+	// Which clips are selected only decides which notes are ghosts
+	changesSelected(glide) {
+		return this.editing.selected.length > 1 && this.isBesideSelected(glide);
 	}
 
 	// The glide and everything which changes with it
 	getGroup(glide) {
-		const scope = this.getScope(glide);
-		return scope === "notes" ? this.selected : scope === "clips" ? this.covered : [glide];
+		return this.changesSelected(glide) ? this.selected : [glide];
 	}
 
 	// Where a glide is on screen, as { left, right, top, bottom }, and which part can be pressed as { from, to }. The edge is where the notes meet, and the widths are
@@ -303,11 +290,12 @@ export class Glides {
 		if (!this.isActive) return;
 		const { drag } = this.editing;
 		const held = drag ? drag.glide : this.lit;
-		const scope = held ? this.getScope(held) : null;
+		const isMoving = !held && drag && drag.type === "move";
+		const lightsSelected = held ? this.changesSelected(held) : isMoving;
 		for (const glide of this.shown) {
 			const { left, right } = glide;
 			const [top, bottom] = [glide.top, glide.bottom].map(Math.round);
-			const isLit = this.isSame(held, glide) || scope === "clips" || (scope === "notes" && this.isBesideSelected(glide)) || (!held && drag && drag.type === "move" && this.isBesideSelected(glide));
+			const isLit = this.isSame(held, glide) || (lightsSelected && this.isBesideSelected(glide));
 			const width = Math.max(1, Math.round(right - left));
 			const x = Math.round(Math.min(left, (left + right - width) / 2));
 			context.fillStyle = `rgba(255, 255, 255, ${isLit ? 0.3 : 0.1})`;

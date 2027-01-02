@@ -1,16 +1,11 @@
 // Dragging an end of the selected time, or of several selected notes, which trims or stretches everything in it as if it was one big clip.
 // Like Clips.js, this only edits the project's state. Ranges are { top, bottom, start, end }, where the top and bottom are rows, or see getRangeTracks
 
-import { changeStretch, clipEnd, closeSpans, cutClips, cutTime, detachRange, findById, getRangeTracks, getSpare, getStretch, insertTime, linkedIds, LONGEST_STRETCH, MIN_DURATION, SHORTEST_STRETCH, splitClips, trimLinked } from "./Clips.js";
+import { changeStretch, clipEnd, closeSpans, cutClips, cutTime, detachRange, END_SETTINGS, findById, getEdge, getLinked, getRangeTracks, getSpare, getStretch, insertTime, linkedIds, LONGEST_STRETCH, MIN_DURATION, SHORTEST_STRETCH, splitClips, trimLinked } from "./Clips.js";
 import { joinedNeighbour, limitStretch, stretchEdges } from "./Neighbours.js";
 
 const SAME_TIME = 1e-6;
 const SHORTEST_SECTION = MIN_DURATION * 2;
-const END_SETTINGS = { true: ["fadeIn", "fadeInMiddle", "lead", "joinIn"], false: ["fadeOut", "fadeOutMiddle", "tail", "joinOut"] }; // By whether it's the start
-
-function getEdge(clip, isStart) {
-	return isStart ? clip.start : clipEnd(clip);
-}
 
 function isAt(clip, isStart, time) {
 	return Math.abs(getEdge(clip, isStart) - time) < SAME_TIME;
@@ -87,7 +82,7 @@ export function trimSection(state, range, time, isStart, { isRipple = false, all
 		const cut = linkedIds(state, ids);
 		// Cutting drops the fades from that end, but trimming a clip keeps them
 		const isTrimmed = (clip) => cut.has(clip.id) && getEdge(clip, isStart) >= span.start - SAME_TIME && getEdge(clip, isStart) <= span.end + SAME_TIME;
-		const kept = state.clips.filter(isTrimmed).map((clip) => [clip.id, END_SETTINGS[isStart].filter((name) => clip[name] !== undefined).map((name) => [name, clip[name]])]);
+		const kept = state.clips.filter(isTrimmed).map((clip) => [clip.id, END_SETTINGS[isStart ? "start" : "end"].filter((name) => clip[name] !== undefined).map((name) => [name, clip[name]])]);
 		if (isRipple && allTracks) {
 			cutTime(state, [span]);
 		} else {
@@ -111,7 +106,7 @@ export function trimSection(state, range, time, isStart, { isRipple = false, all
 		const edges = held.map((clip) => getEdge(clip, isStart));
 		return isStart ? { ...range, start: Math.max(0, Math.min(...edges)) } : { ...range, end: Math.max(...edges) };
 	}
-	const getRoom = (clip) => Math.min(...state.clips.filter((other) => other === clip || (clip.link && other.link === clip.link)).map((other) => getSpare(state, other, isStart)));
+	const getRoom = (clip) => Math.min(...getLinked(state, clip).map((other) => getSpare(state, other, isStart)));
 	const rooms = held.map((clip) => Math.min(added, getRoom(clip)));
 	const most = Math.max(...rooms);
 	if (most <= 0) return range;

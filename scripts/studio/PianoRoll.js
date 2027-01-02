@@ -15,6 +15,7 @@ import { Spinners } from "./Spinners.js";
 import { DOT_SPACING, setSize } from "./ClipDrawing.js";
 import { findFirstLabel } from "./Transcripts.js";
 import { Rows } from "./Tunings.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const KEY = "phomeme-piano-roll"; // Where the browser remembers it
 const USUAL_SHARE = 0.5;
@@ -73,16 +74,12 @@ export class PianoRoll {
 		this.fitsNotes = true; // Auto-Fit
 		this.fitted = null; // What Auto-Fit last saw, see updateFit
 		this.fitGlide = null; // While it's moving: { top, bottom, target, time, scrollTop, rowHeight }
-		try {
-			const { share, isShown, rowHeight, showsGhosts, fitsNotes } = JSON.parse(window.localStorage.getItem(KEY)) || {};
-			if (Number.isFinite(share)) this.share = Math.max(0, Math.min(1, share));
-			if (Number.isFinite(rowHeight)) this.rowHeight = Math.max(SMALLEST_ROW, Math.min(TALLEST_ROW * MOST_ZOOM, rowHeight));
-			this.isShown = isShown !== false;
-			this.fitsNotes = fitsNotes !== false;
-			this.showsGhosts = showsGhosts !== false;
-		} catch (error) {
-			// The browser doesn't allow storage, or it's damaged
-		}
+		const { share, isShown, rowHeight, showsGhosts, fitsNotes } = loadSetting(KEY) || {};
+		if (Number.isFinite(share)) this.share = Math.max(0, Math.min(1, share));
+		if (Number.isFinite(rowHeight)) this.rowHeight = Math.max(SMALLEST_ROW, Math.min(TALLEST_ROW * MOST_ZOOM, rowHeight));
+		this.isShown = isShown !== false;
+		this.fitsNotes = fitsNotes !== false;
+		this.showsGhosts = showsGhosts !== false;
 		this.spinners = new Spinners(this.pianoNotes);
 		this.view.onDraw = () => this.draw();
 		addSplitDragging(this.pianoEdge, {
@@ -144,11 +141,7 @@ export class PianoRoll {
 	}
 
 	save() {
-		try {
-			window.localStorage.setItem(KEY, JSON.stringify({ share: this.share, isShown: this.isShown, rowHeight: this.rowHeight, showsGhosts: this.showsGhosts, fitsNotes: this.fitsNotes }));
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(KEY, { share: this.share, isShown: this.isShown, rowHeight: this.rowHeight, showsGhosts: this.showsGhosts, fitsNotes: this.fitsNotes });
 	}
 
 	/* Which tracks it shows */

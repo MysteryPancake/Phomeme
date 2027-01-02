@@ -3,7 +3,7 @@
 
 import { getWordKey } from "../mixing/Corpus.js";
 import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, removeExtension, toRecordingTime, TRACK_COLORS } from "./Clips.js";
-import { getClipSound, getGains, getMix, getNaturalMiddle } from "./Crossfades.js";
+import { getClipSound, getGains, getMix, getNaturalMiddle, USUAL_MATCH } from "./Crossfades.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { isLabelInside } from "./Labels.js";
 import { getClipFiles, KINDS } from "./Recordings.js";
@@ -25,7 +25,6 @@ const LONGEST_PIXEL = 0.05; // Seconds in each pixel, before the pitch line woul
 const DOT_SIZE = 2; // Pixels from the middle to the edge
 const SCALE_GAP = 24; // The least room between lines on the spectrogram
 const LABEL_ROOM = 16; // The height of their labels, above each line
-const UNKNOWN_MATCH = 0.4; // How alike two clips are, before it's known. This sets the shape of their fade, see getGains
 const LONGEST_DRAGGED = 2; // Seconds of fade to line up the peaks of while it's being dragged
 const FADE_POINTS = 32; // How many lines each curve is made of
 const LONGEST_PERIOD = 1.7; // How many periods apart two peaks can be before the pitch line breaks
@@ -546,7 +545,7 @@ export class ClipDrawing {
 		const key = `${fade.first.id} ${fade.second.id}`;
 		const made = this.getFade(fade);
 		if (made) this.matches.set(key, made.match);
-		return this.matches.get(key) ?? UNKNOWN_MATCH;
+		return this.matches.get(key) ?? USUAL_MATCH;
 	}
 
 	// Each clip has a curve from silent at the bottom to its full volume at the top. What's above it is darker. Two make an X, which isn't darker so they look like one clip

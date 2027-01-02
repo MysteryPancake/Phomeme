@@ -8,6 +8,7 @@ import { count, getElement } from "./Page.js";
 import { findSection } from "./Sections.js";
 import { splitAt } from "./Sentences.js";
 import { applyClipPlan } from "./SplitTool.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const RIPPLE_KEY = "phomeme-ripple-all-tracks"; // Where the browser remembers it
 const OVERWRITE_KEY = "phomeme-overwrite";
@@ -18,16 +19,8 @@ export class ClipEditing {
 		const { project, library, view, input } = studio;
 		Object.assign(this, { project, library, view, input });
 		this.copied = { nextId: 1, clips: [], rows: [], groups: [], sentences: [] };
-		try {
-			this.input.ripplesAllTracks = window.localStorage.getItem(RIPPLE_KEY) === "true";
-		} catch (error) {
-			// The browser doesn't allow storage, so it starts turned off
-		}
-		try {
-			this.input.overwrites = window.localStorage.getItem(OVERWRITE_KEY) === "true";
-		} catch (error) {
-			// The same as above
-		}
+		this.input.ripplesAllTracks = loadSetting(RIPPLE_KEY) === true;
+		this.input.overwrites = loadSetting(OVERWRITE_KEY) === true;
 		getElement("overwrite").setAttribute("aria-pressed", this.input.overwrites);
 	}
 
@@ -35,11 +28,7 @@ export class ClipEditing {
 		const input = this.input;
 		input.overwrites = !input.overwrites;
 		getElement("overwrite").setAttribute("aria-pressed", input.overwrites);
-		try {
-			window.localStorage.setItem(OVERWRITE_KEY, input.overwrites);
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(OVERWRITE_KEY, input.overwrites);
 		this.studio.setStatus(input.overwrites ? "Clips replace what they land on" : "Clips which overlap fade into each other");
 	}
 
@@ -365,8 +354,17 @@ export class ClipEditing {
 		this.studio.activateRow(row);
 	}
 
+	// Like copying, this is for notes if they were used last
+	get canDuplicate() {
+		return this.studio.area === "notes" ? this.studio.pianoRoll.editing.canDelete : this.studio.selected.length > 0;
+	}
+
 	// The selected time moves to the copy, so doing it again carries on from there
 	duplicate(isRipple = false) {
+		if (this.studio.area === "notes") {
+			this.studio.pianoRoll.editing.duplicate(isRipple);
+			return;
+		}
 		if (this.view.isRangeActive) {
 			const { range } = this.view;
 			if (this.studio.copyable.length === 0) return;
@@ -435,11 +433,7 @@ export class ClipEditing {
 	toggleRipple() {
 		const input = this.input;
 		input.ripplesAllTracks = !input.ripplesAllTracks;
-		try {
-			window.localStorage.setItem(RIPPLE_KEY, input.ripplesAllTracks);
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(RIPPLE_KEY, input.ripplesAllTracks);
 	}
 
 	deleteGap() {

@@ -1,7 +1,7 @@
 // Joining clips shares their timing boundary. Merging also needs the recording to continue across it.
 // Like Clips.js, this only edits the project's state
 
-import { changeStretch, clipEnd, dropSingleLinks, findById, getSourceEnd, getStretch, linkedIds, LONGEST_STRETCH, MIN_DURATION, setSource, SHORTEST_STRETCH, splitClips, stretchEdge, trimEnd, trimLinked, trimStart } from "./Clips.js";
+import { changeStretch, clipEnd, dropSingleLinks, END_SETTINGS, findById, getEdge, getLinked, getSourceEnd, getStretch, linkedIds, LONGEST_STRETCH, MIN_DURATION, setSource, SHORTEST_STRETCH, splitClips, stretchEdge, trimEnd, trimLinked, trimStart } from "./Clips.js";
 import { applyChanges, cropChanges, mergeEdges } from "./Notes.js";
 import { hasBoundary, touches, TOUCHING } from "./ClipJoins.js";
 import { combineSentences, splitSentence } from "./Sentences.js";
@@ -9,15 +9,11 @@ import { combineSentences, splitSentence } from "./Sentences.js";
 const SAME_TIME = 1e-6;
 const SLIDE_STEPS = 30; // To find how far an edge can slide. Each halves what's left
 
-function getEdge(clip, isStart) {
-	return isStart ? clip.start : clipEnd(clip);
-}
-
 // Whether the second clip begins where the first one ends, and plays what comes next in the recording. They can have different settings
 export function carriesOn(first, second) {
 	if (first.track !== second.track || first.group !== second.group || first.kind !== second.kind || Boolean(first.reversed) !== Boolean(second.reversed)) return false;
 	const gap = first.reversed ? first.offset - getSourceEnd(second) : second.offset - getSourceEnd(first);
-	return Math.abs(second.start - clipEnd(first)) < TOUCHING && Math.abs(gap) < SAME_TIME;
+	return touches(first, second) && Math.abs(gap) < SAME_TIME;
 }
 
 // The part of a recording played by a clip and those beside it which carry on from each other, as { start, end }. Null if it's not in the list
@@ -32,11 +28,15 @@ export function getContinuedPart(clips, id) {
 	return { start: Math.min(...parts.map((part) => part.offset)), end: Math.max(...parts.map(getSourceEnd)) };
 }
 
-export function isJoined(first, second) {
-	if (!touches(first, second)) return false;
+// If clips which meet are joined, or only beside each other. The user's choice comes first
+export function hasJoinedEnds(first, second) {
 	if (hasBoundary(first, second)) return first.joinOut > 0;
 	if (first.joinOut || second.joinIn) return false;
 	return Boolean(first.sentence && first.sentence === second.sentence) || carriesOn(first, second);
+}
+
+export function isJoined(first, second) {
+	return touches(first, second) && hasJoinedEnds(first, second);
 }
 
 export function joinedNeighbour(state, clip, isStart) {
@@ -140,8 +140,8 @@ function planSlide(first, second, distance) {
 export function slideEdge(state, firstId, secondId, wanted) {
 	const [first, second] = [firstId, secondId].map((id) => findById(state.clips, id));
 	if (!first || !second) return 0;
-	const isTouching = Math.abs(second.start - clipEnd(first)) < TOUCHING;
-	const edges = isTouching ? findSharedEdges(state, first, false, true) : [first, second].flatMap((held) => state.clips.filter((clip) => clip === held || (held.link && clip.link === held.link)).map((clip) => ({ clip: clip, isStart: held === second })));
+	const isTouching = touches(first, second);
+	const edges = isTouching ? findSharedEdges(state, first, false, true) : [first, second].flatMap((held) => getLinked(state, held).map((clip) => ({ clip: clip, isStart: held === second })));
 	if (!carriesOn(first, second) || Math.abs(getStretch(first) - getStretch(second)) <= SAME_TIME) {
 		const distance = limitTrim(state, edges, wanted);
 		for (const { clip, isStart } of edges) (isStart ? trimStart : trimEnd)(state, clip, getEdge(clip, isStart) + distance);
@@ -356,7 +356,7 @@ export function mergeClips(state, ids, matches = carriesOn) {
 			if (value) clip[name] = value;
 			else delete clip[name];
 		}
-		const kept = [[first, ["fadeIn", "fadeInMiddle", "lead", "joinIn"]], [last, ["fadeOut", "fadeOutMiddle", "tail", "joinOut"]], [list.find((clip) => clip.link) || first, ["link"]], [owner || first, ["sentence"]]];
+		const kept = [[first, END_SETTINGS.start], [last, END_SETTINGS.end], [list.find((clip) => clip.link) || first, ["link"]], [owner || first, ["sentence"]]];
 		for (const [from, names] of kept) {
 			for (const name of names) {
 				if (from[name] === undefined) delete clip[name];

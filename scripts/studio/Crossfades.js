@@ -2,8 +2,8 @@
 // The sound of each fade is made when it's played or drawn, and remembered
 
 import { clipEnd, canRenderTogether, getStretch, getSpare, soundKey, MIN_DURATION, SILENT, toRecordingTime, trimLinked } from "./Clips.js";
-import { hasBoundary } from "./ClipJoins.js";
-import { carriesOn } from "./Neighbours.js";
+import { touches } from "./ClipJoins.js";
+import { hasJoinedEnds } from "./Neighbours.js";
 import { findReach, LOWEST_PITCH, PitchLines } from "./PitchLines.js";
 import { readFades, USUAL_SETTINGS } from "./Sentences.js";
 import { findRuns } from "./Shifter.js";
@@ -11,11 +11,10 @@ import { alignVoices } from "../psola/Joins.js";
 
 export const MARGIN = 0.05; // Seconds to read on both sides of a fade, which is as far as the grains on its edges reach
 const SHORTEST = 0.001; // Seconds for a fade to be worth having
-const TOUCHING = 0.001; // Seconds
 const SOFTENED = 0.003; // Seconds to fade the ends of clips for. Long enough to stop them popping, but too short to hear
 const NEARBY = 0.5; // Seconds beside a fade which should be searched for peaks before it's dragged there
 const AHEAD = 2; // Seconds to search once they haven't been
-const USUAL_MATCH = 0.4; // How alike two clips are, before they've been lined up
+export const USUAL_MATCH = 0.4; // How alike two clips are, before they've been lined up. This sets the shape of their fade, see getGains
 const LIMIT = 256 * 1024 * 1024; // Bytes of fades to remember
 
 // If the second clip carries straight on from the first, so there's nothing to hide
@@ -23,25 +22,15 @@ function isSameSound(first, second) {
 	return canRenderTogether(first, second) && soundKey(first) === soundKey(second);
 }
 
-// Clips which were joined by hand fade, and those which were separated are cut, whatever they'd do by themselves
-function isUsuallyFaded(first, second) {
-	if (hasBoundary(first, second)) return first.joinOut > 0;
-	return Boolean(second.sentence && second.sentence === first.sentence) || carriesOn(first, second);
-}
-
-function isTouching(first, second) {
-	return Math.abs(second.start - clipEnd(first)) < TOUCHING;
-}
-
 // Clips which touch can only fade by using some of the recording they hide. "lead" is how much earlier than its start the second clip is heard, and
-// "tail" is how much later than its end the first one is. Until the user changes them, clips from isUsuallyFaded have the same amount of each, and others have none.
+// "tail" is how much later than its end the first one is. Until the user changes them, joined clips have the same amount of each, and others have none.
 // getFade is from readFades in Sentences.js. It has no length if they're cut, and it's null if there's nothing to hide
 function findJoin(state, first, second, getFade) {
 	if (isSameSound(first, second)) return null;
 	const [tailSpare, leadSpare] = [getSpare(state, first, false), getSpare(state, second, true)];
 	// They can be from different sentences, if one was split where its recording carries on
 	const fade = first.sentence && second.sentence ? getFade(first, second) : USUAL_SETTINGS.fade;
-	const usual = isUsuallyFaded(first, second) ? Math.min(fade / 2, first.duration / 2, second.duration / 2, tailSpare, leadSpare) : 0;
+	const usual = hasJoinedEnds(first, second) ? Math.min(fade / 2, first.duration / 2, second.duration / 2, tailSpare, leadSpare) : 0;
 	const lead = Math.min(second.lead ?? usual, leadSpare, first.duration);
 	const tail = Math.min(first.tail ?? usual, tailSpare, second.duration);
 	return { first: first, second: second, start: second.start - lead, end: second.start + tail, isJoin: true };
@@ -77,7 +66,7 @@ function findMeetings(state) {
 	for (const clip of clips.sort((a, b) => a.start - b.start || b.duration - a.duration)) {
 		const before = last.get(clip.track);
 		if (before && clipEnd(clip) <= clipEnd(before.clip)) continue;
-		let fade = before && isTouching(before.clip, clip) ? findJoin(state, before.clip, clip, getFade) : before && clip.start < clipEnd(before.clip) ? { first: before.clip, second: clip, start: clip.start, end: clipEnd(before.clip) } : null;
+		let fade = before && touches(before.clip, clip) ? findJoin(state, before.clip, clip, getFade) : before && clip.start < clipEnd(before.clip) ? { first: before.clip, second: clip, start: clip.start, end: clipEnd(before.clip) } : null;
 		if (fade && fade.isJoin && fade.end - fade.start < SHORTEST) {
 			cuts.push(fade);
 			fade = null;
@@ -145,20 +134,20 @@ export function findPops(state, edges) {
 		if (starting.has(place)) starting.get(place).push(clip);
 		else starting.set(place, [clip]);
 	}
-	const [carriesOn, isCarried] = [new Set(), new Set()];
+	const [isCarrying, isCarried] = [new Set(), new Set()];
 	for (const clip of state.clips) {
 		const end = clipEnd(clip);
 		const nearby = [-1, 0, 1].flatMap((step) => starting.get(getPlace(clip, toSteps(end) + step)) || []);
 		const next = nearby.find((next) => next !== clip && Math.abs(next.start - end) < 1e-6 && next.volume === clip.volume && next.pan === clip.pan && isSameSound(clip, next));
 		if (!next) continue;
-		carriesOn.add(clip.id);
+		isCarrying.add(clip.id);
 		isCarried.add(next.id);
 	}
 	return new Map(state.clips.filter((clip) => groups.has(clip.group)).map((clip) => {
 		const { before, after } = edges.get(clip.id) || {};
 		return [clip.id, {
 			start: !before && !isCarried.has(clip.id),
-			end: !after && !carriesOn.has(clip.id)
+			end: !after && !isCarrying.has(clip.id)
 		}];
 	}));
 }
@@ -249,11 +238,11 @@ export function moveFade(state, id, isStart, time) {
 		trimLinked(state, other, limited, !isStart);
 		return;
 	}
-	const beside = other || state.clips.find((next) => next !== clip && next.track === clip.track && next.volume > SILENT && (isStart ? isTouching(next, clip) : isTouching(clip, next)));
+	const beside = other || state.clips.find((next) => next.volume > SILENT && (isStart ? touches(next, clip) : touches(clip, next)));
 	const canJoin = beside && getSpare(state, beside, !isStart) >= SHORTEST &&
 		(getStretch(clip) !== getStretch(beside) || !isSameSound(...(isStart ? [beside, clip] : [clip, beside])));
 	const length = Math.min(clip.duration, Math.max(0, isStart ? time - clip.start : clipEnd(clip) - time));
-	if (other || canJoin) setLength(beside, isStart ? "tail" : "lead", length, isUsuallyFaded(...(isStart ? [beside, clip] : [clip, beside])));
+	if (other || canJoin) setLength(beside, isStart ? "tail" : "lead", length, hasJoinedEnds(...(isStart ? [beside, clip] : [clip, beside])));
 	else setLength(clip, isStart ? "fadeIn" : "fadeOut", length);
 }
 
@@ -364,7 +353,7 @@ function placeCrossfade(state, { first: { id }, second: { id: nextId }, isJoin }
 		trimLinked(state, second, start, true);
 		if (end > start) return;
 	}
-	const isUsual = isUsuallyFaded(first, second);
+	const isUsual = hasJoinedEnds(first, second);
 	setLength(first, "tail", isJoin ? end - second.start : 0, isUsual);
 	setLength(second, "lead", isJoin ? second.start - start : 0, isUsual);
 }
@@ -378,7 +367,7 @@ export function resetCrossfade(state, { first, second }) {
 
 // How long clips which were cut should fade for, or null if they go back to how they usually meet
 export function getUsualLength({ first, second }) {
-	return isUsuallyFaded(first, second) ? null : USUAL_SETTINGS.fade;
+	return hasJoinedEnds(first, second) ? null : USUAL_SETTINGS.fade;
 }
 
 // Moves the middle of several fades by the same amount. The middles are where they were, by the IDs of clips

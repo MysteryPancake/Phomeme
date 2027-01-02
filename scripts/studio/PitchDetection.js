@@ -8,6 +8,7 @@ import { getSourceEnd } from "./Clips.js";
 import { groupByQuality, toggleMenu } from "./Menu.js";
 import { addNumberEditing, formatOffset } from "./NumberEditing.js";
 import { getElement } from "./Page.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const SHOWS_KEY = "phomeme-pitch";
 const WINDOWS_KEY = "phomeme-windows";
@@ -58,12 +59,8 @@ export class PitchDetection {
 		this.studio = studio;
 		const { project, library, view } = studio;
 		Object.assign(this, { project, library, view });
-		try {
-			this.view.showsPitch = window.localStorage.getItem(SHOWS_KEY) !== "false";
-			this.view.showsWindows = window.localStorage.getItem(WINDOWS_KEY) === "true";
-		} catch (error) {
-			// The browser doesn't allow storage, so they start with their defaults
-		}
+		this.view.showsPitch = loadSetting(SHOWS_KEY) !== false;
+		this.view.showsWindows = loadSetting(WINDOWS_KEY) === true;
 		const button = getElement("detectionMethod");
 		button.addEventListener("click", () => toggleMenu(button, this.getMethodMenu()));
 		getElement("detectionReset").addEventListener("click", () => this.change(detectionDefaults));
@@ -77,11 +74,7 @@ export class PitchDetection {
 		this.view.showsPitch = showsPitch;
 		this.view.queueDraw();
 		this.studio.mixing.drawAlternatives();
-		try {
-			window.localStorage.setItem(SHOWS_KEY, showsPitch);
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(SHOWS_KEY, showsPitch);
 	}
 
 	// The PSOLA windows around each peak
@@ -89,11 +82,7 @@ export class PitchDetection {
 		this.view.showsWindows = showsWindows;
 		this.view.queueDraw();
 		this.studio.mixing.drawAlternatives();
-		try {
-			window.localStorage.setItem(WINDOWS_KEY, showsWindows);
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(WINDOWS_KEY, showsWindows);
 	}
 
 	/* Changing the settings */

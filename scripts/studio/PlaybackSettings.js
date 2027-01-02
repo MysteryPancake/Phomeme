@@ -3,6 +3,7 @@
 import { interpolations } from "../audio/Resample.js";
 import { renderDefaults } from "../psola/Psola.js";
 import { groupByQuality } from "./Menu.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 export class PlaybackSettings {
 	constructor(storage, storageKey) {
@@ -11,13 +12,9 @@ export class PlaybackSettings {
 		this.interpolation = renderDefaults.interpolation; // An ID from interpolations
 		this.softensCuts = true;
 		this.onChange = () => {};
-		try {
-			const saved = JSON.parse(storage.getItem(storageKey)) || {};
-			if (interpolations.some(({ id }) => id === saved.interpolation)) this.interpolation = saved.interpolation;
-			this.softensCuts = saved.softensCuts !== false;
-		} catch (error) {
-			// Damaged, or the browser doesn't allow storage, so use the default
-		}
+		const saved = loadSetting(storageKey, storage) || {};
+		if (interpolations.some(({ id }) => id === saved.interpolation)) this.interpolation = saved.interpolation;
+		this.softensCuts = saved.softensCuts !== false;
 	}
 
 	get label() {
@@ -35,11 +32,7 @@ export class PlaybackSettings {
 	}
 
 	save() {
-		try {
-			this.storage.setItem(this.storageKey, JSON.stringify({ interpolation: this.interpolation, softensCuts: this.softensCuts }));
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(this.storageKey, { interpolation: this.interpolation, softensCuts: this.softensCuts }, this.storage);
 		this.onChange();
 	}
 

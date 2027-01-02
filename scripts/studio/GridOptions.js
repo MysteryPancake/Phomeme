@@ -7,6 +7,7 @@ import { addNumberEditing } from "./NumberEditing.js";
 import { getElement } from "./Page.js";
 import { DEFAULT_SIGNATURE, DEFAULT_TEMPO } from "./Project.js";
 import { TempoTapper } from "./TempoTapper.js";
+import { loadSetting, saveSetting } from "./Storage.js";
 
 const PRESET_TEMPOS = [80, 90, 100, 110, 120, 130, 140, 150, 160];
 const PRESET_SIGNATURES = [[2, 4], [3, 4], [4, 4], [5, 4], [6, 4], [7, 4], null, [6, 8], [7, 8], [9, 8], [12, 8]];
@@ -17,17 +18,13 @@ export class GridOptions {
 		this.studio = studio;
 		const { project, view, input } = studio;
 		Object.assign(this, { project, view, input });
-		try {
-			const { snapId, canSnap, showsBeats, snapsTo = {} } = JSON.parse(window.localStorage.getItem(GRID_KEY)) || {};
-			if (findSnapSize(snapId)) this.view.snapId = snapId;
-			this.input.canSnap = canSnap === true;
-			for (const name of Object.keys(this.input.snapsTo)) {
-				this.input.snapsTo[name] = snapsTo[name] !== false;
-			}
-			this.view.showsBeats = showsBeats === true;
-		} catch (error) {
-			// The browser doesn't allow storage, or it's damaged
+		const { snapId, canSnap, showsBeats, snapsTo } = loadSetting(GRID_KEY) || {};
+		if (findSnapSize(snapId)) this.view.snapId = snapId;
+		this.input.canSnap = canSnap === true;
+		for (const name of Object.keys(this.input.snapsTo)) {
+			this.input.snapsTo[name] = !snapsTo || snapsTo[name] !== false;
 		}
+		this.view.showsBeats = showsBeats === true;
 		this.showSnap();
 		this.addTempo();
 		this.tapper = new TempoTapper(getElement("tempoTapper"), {
@@ -50,11 +47,7 @@ export class GridOptions {
 		Object.assign(this.input, { canSnap: canSnap, snapsTo: snapsTo });
 		this.showSnap();
 		this.view.queueDraw();
-		try {
-			window.localStorage.setItem(GRID_KEY, JSON.stringify({ snapId: snapId, canSnap: canSnap, showsBeats: showsBeats, snapsTo: snapsTo }));
-		} catch (error) {
-			// It still works until the page is closed
-		}
+		saveSetting(GRID_KEY, { snapId: snapId, canSnap: canSnap, showsBeats: showsBeats, snapsTo: snapsTo });
 	}
 
 	toggleSnap() {
