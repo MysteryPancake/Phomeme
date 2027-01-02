@@ -660,7 +660,7 @@ async function checkExporting() {
 	delete json.tiers;
 	check("Words keep their timing without the exact version", JSON.stringify((await readTranscript("a.json", new Blob([JSON.stringify(json)])))[0]) === JSON.stringify(tiers[0]));
 
-	const small = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await createWav([new Float32Array([0, 0.5, -1, 2])], RATE, false).arrayBuffer());
+	const small = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await createWav([new Float32Array([0, 0.5, -1, 2])], RATE, 16).arrayBuffer());
 	check("16 bit WAV files work, and clip anything too loud", small.length === 4 && [0, 0.5, -1, 1].every((value, i) => Math.abs(small.getChannelData(0)[i] - value) < 0.001));
 
 	const library = new Library(null);

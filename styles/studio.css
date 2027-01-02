@@ -1820,20 +1820,25 @@ dialog::backdrop {
 	min-width: 0;
 }
 
-#exportAudio .window, #tuningWindow .window {
+#exportAudio .window, #exportSession .window, #tuningWindow .window {
 	width: min(420px, 92vw);
 }
 
-#exportAudio .windowBody, #tuningWindow .windowBody {
+#exportAudio .windowBody, #exportSession .windowBody, #tuningWindow .windowBody {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
 	align-items: center;
 	gap: 10px 16px;
 }
 
-#exportAudio .message, #tuningWindow .message {
+#exportAudio .message, #exportSession .message, #tuningWindow .message {
 	grid-column: 1 / -1;
 	margin: 4px 0 0;
+}
+
+#exportAudio .tick, #exportSession .tick {
+	grid-column: 1 / -1;
+	margin: 0;
 }
 
 #exportPreset fieldset {

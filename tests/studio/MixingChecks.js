@@ -74,7 +74,7 @@ async function checkStrips(check) {
 	const library = new Library(context);
 	// The first second is silent, and the next is loud
 	const samples = Float32Array.from({ length: 88200 }, (_, i) => i < 44100 ? 0 : Math.sin(i / 20) * 0.9);
-	const audio = library.add("audio", "a.wav", { blob: await createWav([samples], 44100, false), duration: 2 });
+	const audio = library.add("audio", "a.wav", { blob: await createWav([samples], 44100, 16), duration: 2 });
 	const transcript = library.addTranscript("a.json", [{ name: "words", labels: [{ start: 0, end: 1, label: "quiet" }, { start: 1, end: 2, label: "loud" }] }, { name: "phones", labels: [{ start: 0, end: 1, label: "k" }, { start: 1, end: 2, label: "l" }] }]);
 	library.group([audio, transcript]);
 	let decoded = 0;
@@ -140,7 +140,7 @@ async function checkPreviewFades(check) {
 		phase += (100 + i / rate * 20) / rate;
 		return Array.from({ length: 12 }, (_, j) => Math.cos(phase * (j + 1) * Math.PI * 2)).reduce((a, b) => a + b) / 15;
 	});
-	const audio = library.add("audio", "a.wav", { blob: await createWav([samples], rate, false), duration: 3 });
+	const audio = library.add("audio", "a.wav", { blob: await createWav([samples], rate, 16), duration: 3 });
 	const transcript = library.addTranscript("a.json", [{ name: "words", labels: [{ start: 0, end: 3, label: "buzz" }] }, { name: "phones", labels: [{ start: 0, end: 3, label: "z" }] }]);
 	library.group([audio, transcript]);
 	const recording = { id: transcript.id };

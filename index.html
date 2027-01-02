@@ -229,7 +229,7 @@
 							<dt>Split out the selected time</dt><dd>Hold Shift and drag inside it</dd>
 							<dt>Select all of a clip</dt><dd>Double click between words</dd>
 							<dt>Open a recording in single view</dt><dd>Double click it in the Files panel, or right click a clip and choose Open in single view. The selected time, or the word or phoneme you clicked, is selected there too</dd>
-							<dt>Export audio</dt><dd>Choose File &gt; Export audio... to save the session or a time selection as WAV, FLAC or MP3</dd>
+							<dt>Export audio</dt><dd>Choose File &gt; Export audio... to save the session or a time selection as WAV, FLAC, MP3, Opus or M4A</dd>
 							<dt>Preview video</dt><dd>Play or drag the playhead with the Video panel open. If it’s closed, choose Video in the Window menu</dd>
 							<dt>Show an image</dt><dd>Drag it onto the timeline from your computer or the Files panel, then drag its edges to make it any length. Videos without sound work too</dd>
 							<dt>Choose which videos to show</dt><dd>Use the buttons in the corner of the Video panel, or right click it. All tracks shows every video which is playing. Split tracks gives each track with videos its own place, so nothing moves. Current track only shows the selected one</dd>
@@ -319,16 +319,24 @@
 			<form class="window">
 				<h2 id="audioTitle">Export audio</h2>
 				<div class="windowBody">
-					<label for="audioFormat">Format</label>
-					<select id="audioFormat">
-						<option value="wav">WAV</option>
-						<option value="flac">FLAC</option>
-						<option value="mp3">MP3</option>
+					<label for="audioSplit" title="Tracks all start and end together, so they line up in other software. Clips are named by what they say, and each sentence is one file">Export</label>
+					<select id="audioSplit">
+						<option value="mix">Everything as one file</option>
+						<option value="tracks">Tracks as separate files</option>
+						<option value="clips">Clips as separate files</option>
 					</select>
 					<label for="audioRange">Range</label>
 					<select id="audioRange">
 						<option value="session">Entire session</option>
 						<option value="selection">Selected time across all tracks</option>
+					</select>
+					<label for="audioFormat">Format</label>
+					<select id="audioFormat">
+						<option value="wav">WAV</option>
+						<option value="flac">FLAC</option>
+						<option value="mp3">MP3</option>
+						<option value="opus">Opus</option>
+						<option value="m4a">M4A (AAC)</option>
 					</select>
 					<label for="audioChannels">Channels</label>
 					<select id="audioChannels">
@@ -347,8 +355,32 @@
 						<option value="24">24-bit PCM</option>
 						<option value="32">32-bit float</option>
 					</select>
-					<label for="mp3Bitrate" hidden>Bitrate</label>
-					<select id="mp3Bitrate" hidden></select>
+					<label for="audioBitrate" hidden>Bitrate</label>
+					<select id="audioBitrate" hidden></select>
+					<label class="tick" title="Starts from the first sound. Separate tracks are all trimmed by the same amount, so they still line up"><input type="checkbox" id="audioTrims">Trim blank space before the first clip</label>
+					<p role="status" class="message"></p>
+				</div>
+				<div class="windowEnd">
+					<button type="submit" class="primary">Export...</button>
+				</div>
+			</form>
+		</dialog>
+		<dialog id="exportSession" aria-labelledby="sessionTitle">
+			<form class="window">
+				<h2 id="sessionTitle">Export session</h2>
+				<div class="windowBody">
+					<label for="sessionSoftware" title="Which software to make a session for">Software</label>
+					<select id="sessionSoftware"></select>
+					<label class="tick"><input type="checkbox" name="pitch">Pitch</label>
+					<label class="tick" title="Without this, clips play at their original speed and can leave gaps"><input type="checkbox" name="stretch">Stretch</label>
+					<label class="tick" title="Crossfades, fades at the ends of clips and the tiny ones which prevent pops"><input type="checkbox" name="fades">Fades</label>
+					<label class="tick" title="Volume and pan of clips and tracks. Mute and solo are always kept"><input type="checkbox" name="mix">Volume and pan</label>
+					<label class="tick"><input type="checkbox" name="bakes">Bake pitch and stretch into the audio</label>
+					<label for="sessionDepth">Bit depth</label>
+					<select id="sessionDepth">
+						<option value="16">16-bit PCM</option>
+						<option value="32">32-bit float</option>
+					</select>
 					<p role="status" class="message"></p>
 				</div>
 				<div class="windowEnd">

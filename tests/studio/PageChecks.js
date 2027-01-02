@@ -693,7 +693,7 @@ async function checkLoading(check, { page, studio }) {
 	const { project, library, view, engine } = studio;
 	page.document.getElementById("newProject").click();
 	const samples = new Float32Array(32000).map((_, i) => Math.sin(i * 0.1) / 2);
-	const blob = new page.Blob([await createWav([samples], 8000, false).arrayBuffer()]);
+	const blob = new page.Blob([await createWav([samples], 8000, 16).arrayBuffer()]);
 	const buffer = await library.decode(blob);
 	const audio = library.addAudio("Voice.wav", blob, buffer);
 	library.unload(audio);
@@ -827,4 +827,77 @@ async function checkEfficiency(check, { page, studio }) {
 	});
 	view.draw();
 	expect("Only sentences on screen get a title", titles.map(({ made }) => made).join(), "1,0");
+
+	// The software is chosen in the window
+	studio.getItem("exportSession").action();
+	const { dialog, software, boxes } = studio.sessionExport;
+	const opened = dialog.open;
+	const hints = [...software.options].map(({ value }) => {
+		software.value = value;
+		software.dispatchEvent(new page.Event("change", { bubbles: true }));
+		return `${studio.sessionExport.format.name} ${boxes.pitch.parentElement.title.length > 0}`;
+	});
+	dialog.dispatchEvent(new page.Event("cancel", { cancelable: true }));
+	expect("Sessions can be exported for any of the software", `${opened} ${hints.join()} ${dialog.open}`, "true Adobe Audition true,REAPER true false");
+
+	// Real exports to a folder
+	const { audioExport } = studio;
+	const change = (control, value) => {
+		if (control.type === "checkbox") control.checked = value;
+		else control.value = value;
+		control.dispatchEvent(new page.Event("change", { bubbles: true }));
+	};
+	const picker = page.showDirectoryPicker;
+	const written = new Map();
+	page.showDirectoryPicker = async () => ({
+		name: "Folder",
+		getFileHandle: async (name, options) => {
+			if (!written.has(name) && !options) throw new page.DOMException("", "NotFoundError");
+			if (!written.has(name)) written.set(name, 0);
+			let size = 0;
+			return { createWritable: async () => ({ write: async (part) => { size += part.byteLength; }, close: async () => written.set(name, size), abort: async () => {} }) };
+		},
+		removeEntry: async (name) => written.delete(name)
+	});
+	for (const option of audioExport.split.options) option.disabled = false; // Browsers without the picker can't do it
+	project.change((state) => {
+		const { group } = state.clips[0];
+		state.sentences = [];
+		state.clips = [];
+		for (const [i, track] of state.tracks.slice(0, 2).entries()) Object.assign(addClip(state, state.groups.find(({ id }) => id === group), track.id, 1 + i), { duration: 0.5 });
+	});
+	const count = new Set(project.state.clips.map(({ track }) => track)).size;
+	studio.getItem("exportAudio").action();
+	change(audioExport.split, "tracks");
+	change(audioExport.trims, true);
+	const kept = JSON.parse(page.localStorage.getItem("phomeme-export-audio"));
+	expect("The audio export window remembers its settings", `${kept.split} ${kept.trims} ${audioExport.trims.disabled}`, "tracks true false");
+	const sizes = audioExport.update().map(({ name, plan }) => `${name} ${plan.size}`).join();
+	await audioExport.export();
+	expect("Each track is written to the folder", `${[...written].map((entry) => entry.join(" ")).join()} ${written.size} ${audioExport.dialog.open}`, `${sizes} ${count} false`);
+	studio.getItem("exportAudio").action();
+	await audioExport.ready;
+	change(audioExport.format, "wav");
+	change(audioExport.depth, "24");
+	change(audioExport.format, "mp3");
+	change(audioExport.bitrate, "320");
+	const isGrey = (format) => [...audioExport.format.options].find((option) => option.value === format).disabled;
+	for (const format of ["opus", "m4a"].filter((format) => !isGrey(format))) {
+		change(audioExport.format, format);
+		const [{ name, plan }] = audioExport.update();
+		expect(`Exporting ${format} only offers what works`, `${name.endsWith("." + format)} ${audioExport.depth.hidden} ${audioExport.bitrate.hidden} ${audioExport.bitrate.selectedOptions[0].disabled} ${[44100, 48000].includes(plan.outputRate)}`, "true true false false true");
+	}
+	change(audioExport.format, "wav");
+	expect("The bit depth is kept while another format is chosen", `${audioExport.depth.value} ${audioExport.depth.hidden} ${audioExport.update()[0].plan.depth}`, "24 false 24");
+	change(audioExport.split, "clips");
+	expect("Trimming is greyed out for clips, as they're only their own sound", audioExport.trims.disabled, true);
+	change(audioExport.split, "tracks");
+	const again = audioExport.export();
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	const question = page.document.getElementById("questionText").textContent;
+	studio.answer("cancel");
+	await again;
+	expect("Replacing files asks first", `${/already has/.test(question)} ${audioExport.dialog.open}`, "true true");
+	audioExport.dialog.close();
+	page.showDirectoryPicker = picker;
 }

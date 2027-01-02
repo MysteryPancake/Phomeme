@@ -41,8 +41,16 @@ export function describeRecording({ group, files }) {
 /* Names */
 
 // Some characters aren't allowed on every system. GitHub Pages leaves out files which begin with "_" or "."
-function cleanName(name) {
+export function cleanName(name) {
 	return name.replace(/[\p{Cc}\\/:*?"<>|]+/gu, "_").replace(/^[_.\s]+|[.\s]+$/g, "") || "file";
+}
+
+// Adds a number if the name is already taken, which is a set of names in lowercase. The end is the extension, with its dot
+export function takeName(taken, base, end) {
+	let name = `${base}${end}`;
+	for (let number = 2; taken.has(name.toLowerCase()); number++) name = `${base} (${number})${end}`;
+	taken.add(name.toLowerCase());
+	return name;
 }
 
 // Returns { recording, file, name } for each file to write. The name is null if it's staying online.
@@ -54,10 +62,7 @@ export function planFiles(recordings, copiesVideos) {
 		// The sound of a video becomes a WAV, or people would download the video twice
 		const type = file.kind === "transcript" ? "json" : file.kind === "audio" && isVideo({ name: file.name, type: "" }) ? "wav" : getExtension(file.name).toLowerCase();
 		const base = cleanName(removeExtension(file.name));
-		const end = type ? `.${type}` : "";
-		let name = `${base}${end}`;
-		for (let number = 2; taken.has(name.toLowerCase()); number++) name = `${base} (${number})${end}`;
-		taken.add(name.toLowerCase());
+		const name = takeName(taken, base, type ? `.${type}` : "");
 		return { recording: recording, file: file, name: name };
 	}));
 }
@@ -87,7 +92,7 @@ async function findFile(folder, name) {
 
 // Files only change once they're completely written. Those which are already the same are left alone, as the library could
 // be using them, and browsers can't read a file any more once it changes
-async function writeBlob(folder, name, blob) {
+export async function writeBlob(folder, name, blob) {
 	const existing = await findFile(folder, name);
 	if (existing && await hasSameBytes(existing, blob)) return;
 	const writer = await (await folder.getFileHandle(name, { create: true })).createWritable();
@@ -115,7 +120,7 @@ async function getContents(file, prepare) {
 	if (file.kind === "video" || !isVideo(file)) return file.blob;
 	if (!(await prepare(file)) || !file.buffer) throw new Error("it can't be decoded");
 	const { buffer } = file;
-	return createWav(Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i)), buffer.sampleRate, false);
+	return createWav(Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i)), buffer.sampleRate, 16);
 }
 
 // How many of the files are already in a folder, including the index

@@ -5,7 +5,7 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 ## What works
 - Importing audio, videos and images, from the File menu, by right clicking or by dropping files. Anything the browser can decode works. Watch videos with Window > Video
 - Moving, trimming, splitting, copying and deleting clips, on any number of tracks
-- Exporting the session or a time selection as stereo or mono WAV, FLAC or MP3
+- Exporting the session or a time selection as stereo or mono WAV, FLAC, MP3, Opus or M4A
 - Recording from a chosen microphone, while hearing the other tracks
 - Splitting and joining clips and notes by clicking them, with the split tool
 - Sliding the recording inside a clip, with the slip tool
@@ -121,7 +121,12 @@ Notes on `index.html` and `scripts/studio/`. It was written from scratch to repl
 | `RecordingSettings.js` | The chosen microphone, which the browser remembers |
 | `Wav.js` | Encodes WAV headers and samples |
 | `AudioExport.js` | Plans and renders the stereo mix in five-second blocks using `scheduleClips` |
-| `AudioExportWindow.js` | WAV, FLAC and MP3 options, progress, cancellation and saving |
+| `AudioExportWindow.js` | Options for each audio format, progress, cancellation and saving |
+| `BrowserEncoder.js` | Encodes Opus and M4A with the browser, for exporting audio |
+| `SessionExport.js` | Exports sessions for other software: works out where clips, fades and pitch changes go, and writes the sounds |
+| `Audition.js` | Writes Adobe Audition sessions |
+| `Reaper.js` | Writes REAPER projects |
+| `SessionExportWindow.js` | What to include in them, progress and choosing a folder |
 | `Flac.js` | The FLAC encoder, which `FlacWorker.js` runs in a worker |
 | `Mp3Worker.js` | Encodes the mix with LAME in a worker, keeping one encoder across blocks |
 | `Grid.js` | Works out the lines on the timeline, and the snap sizes |
@@ -448,17 +453,65 @@ View > Tuning... changes which pitches the rows are at, as described under "Tuni
 ### Exporting audio
 Choose File > Export audio... in a session. An active time selection is the default. The selection sets the start and end across all tracks. The whole session runs from zero to the last clip's end. Both follow playback volume, pan, mute and solo, without looping or the metronome.
 
+It can be one file, or several in a folder. The author asked for this after seeing Audacity's export window. `planExport` in `AudioExport.js` decides what goes in each:
+- **Tracks as separate files** all start and end together, so they line up in other software, and add up to the whole mix. Each keeps its volume and pan. Tracks with nothing to hear are left out, including muted ones
+- **Clips as separate files** only have their own sound, and are named by what they say, or their recording. All of a sentence is one file. They don't fade into clips outside their file
+- **Trim blank space** starts from the first sound in the range. Every track is trimmed by the same amount. It's greyed out if there's nothing to trim, and for clips
+- Names which are taken get a number, and it asks before replacing anything. Separate files need `showDirectoryPicker`, so they're greyed out except in Chrome and Edge
+
+There's no range for the loop like Audacity has, as looping here repeats the selected time. The browser remembers everything except the range.
+
 - Stereo keeps both sides of the mix. Mono (merged) averages the left and right channels after panning. Mono (left only) and Mono (right only) keep just the chosen side
 - The playback sample rate skips conversion. Choosing a different rate converts it with the chosen interpolation
 - Interpolation is separate from the playback quality, and starts at 64-point sinc. It's used for clips whose pitch, length or formants were changed, and for converting the sample rate. It's disabled if there's neither. Exporting makes the sounds of those clips again if it's different from playback
-- WAV offers the playback rate plus 44100, 48000 and 96000 Hz. 16-bit PCM clips peaks above full scale. 32-bit float preserves them
+- WAV offers the playback rate plus 44100, 48000 and 96000 Hz. 16-bit and 24-bit PCM clip peaks above full scale. 32-bit float preserves them
 - FLAC offers the same rates, as 16-bit or 24-bit PCM. Both clip peaks above full scale, as FLAC only stores whole numbers. Its size depends on the sound, so the window shows the most it could be
 - MP3 offers 44100 and 48000 Hz and constant bitrates from 128 to 320 kbps. The default is 192 kbps. The size is an estimate. MP3 adds encoder delay and padding, so use WAV for sample-exact cuts
+- Opus is always 48000 Hz, as that's what it uses inside, from 64 to 320 kbps. M4A has AAC inside, at 44100 or 48000 Hz and from 96 kbps. Both sizes are estimates. They line up with the WAV, but can have up to about 20 ms of silence at the end
 - Browsers with a save picker write blocks directly to the chosen file. Others collect the blocks for one download. Closing the window stops the export. Standard WAV files must fit the 32-bit RIFF size limit (about 4 GB)
 
 FLAC encoding is our own, in `Flac.js`, as browsers can only decode it. It follows [RFC 9639](https://www.rfc-editor.org/rfc/rfc9639), with blocks of 4096 samples, linear prediction up to order 12 and whichever stereo layout is smallest. The header is written before the sound is made, so it has the length but leaves out the optional MD5 checksum. Some tools warn about that. Each frame still has its own checksums.
 
+Opus and M4A use the browser's own encoders, in `BrowserEncoder.js`, and [Mediabunny](https://mediabunny.dev/) writes the files. It only loads when exporting them. It measures the delay which encoders add to the start, and writes it in the file so players skip it. What works depends on the browser and computer, so `findFormats` in `AudioExportWindow.js` asks when the page opens. Formats which don't work are greyed out, and bitrates which don't work are hidden. AAC in Chrome on Windows stops at 192 kbps. It also fails if the first block of sound is under 2048 samples, so shorter sounds get silence after them. An M4A is kept in memory until it's finished, as its start says where everything is.
+
 MP3 encoding runs locally using [LAME](https://lame.sourceforge.io/) via [@breezystack/lamejs 1.2.7](https://www.npmjs.com/package/@breezystack/lamejs/v/1.2.7). The studio loads the unmodified ES module in `scripts/lib/lamejs.js` only for MP3 exports. See the [source](https://github.com/shijinyu/lamejs), [package notice](../scripts/lib/lamejs-license.txt), [LGPL v3](../scripts/lib/lgpl-3.0.txt) and [GPL v3](../scripts/lib/gpl-3.0.txt).
+
+### Exporting sessions
+File > Export session... writes a session for other software, which is chosen in its window, and a folder of WAVs beside it. It needs `showDirectoryPicker`, so it only works in Chrome and Edge. The author asked for one menu item instead of one for each format. `SessionExport.js` works out where every clip and fade goes, and each format only writes that down. To add one, make an object like `reaper` in `Reaper.js` and add it to `FORMATS` in `SessionExportWindow.js`. The browser remembers what was chosen:
+
+- **Pitch** and **Stretch** use the other software's own, so they can be changed there. The author asked for this to be the default
+- **Bake pitch and stretch into the audio** uses ours instead, from `Shifter.js`. Each clip gets its own WAV, which only has the part it plays, so it can't be made longer there
+- **Fades** includes the tiny ones which prevent pops. Clips which overlap fade into each other, but their peaks aren't lined up
+- **Volume and pan** is for clips and tracks. Mute and solo are always kept
+
+Other clips use a WAV of their whole recording, so they can be trimmed longer. Clips are named by what they say. The window says if anything would be lost without baking.
+
+### Exporting to Audition
+Audition has one pitch for each clip, so a clip whose notes were changed uses its longest changed note, if most of the clip was changed. Formants and glides are lost. It can't reverse clips, so those use a reversed copy.
+
+There's no documentation for the format, so these were measured by mixing down test sessions in Audition 2025:
+- `sourceInPoint` and `sourceOutPoint` are in stretched time, so they're multiplied by `stretchRatio`, which is the same as our stretch. `pitchAdjustment` is in semitones. Everything from 0.1 to 10 times and 4 octaves each way works. `realtime` stretching doesn't make the user wait when opening it
+- "cosine" fades with a shape of 0 are the same curve as ours. Shapes are whole numbers, and `SHAPES` has how loud each is halfway
+- Panning to one side turns the other down to `1 - pan`, and keeps the power the same. Ours follows a cosine, so `convertPan` changes the number, and panned clips show a smaller pan there
+- Tracks are 3 dB quieter even in the middle, whatever `panPower` is. The `static gain` of the master track undoes that, which isn't shown in Audition. It's also used for volumes above 15 dB, where the faders stop
+- Overlapping clips only play together with `playOverlappingClips`, which is off by default
+
+Baked sessions were within 0.0001 of our own mix, except inside crossfades.
+
+### Exporting to REAPER
+REAPER keeps more than Audition. It reverses clips itself, and changes to notes become a pitch envelope on the clip, with glides and drift. `findCurve` in `SessionExport.js` makes it, with only as many points as it needs. Only formants are lost without baking.
+
+Projects are text, and REAPER's own were the example to follow. These were measured by rendering test projects in REAPER 7.86:
+- `SOFFS` is where the clip starts in the recording, and isn't stretched. `PLAYRATE` has the speed, which is 1 divided by our stretch, then the semitones and the pitch mode. Everything from 0.1 to 10 times and 4 octaves each way works
+- Points in a `PITCHENV` are timed from the start of the clip, but at the speed of the recording, so they're divided by the stretch. They add to the clip's own pitch
+- Reversed clips have their `SOURCE WAVE` inside a `SOURCE SECTION` with `MODE 3`, and count from the end of the recording
+- Panning to one side turns the other down to `1 - pan`, and ours follows a cosine, so `convertReaperPan` changes the number. Nothing is quieter in the middle with `PANLAW 1`. Volumes can be as loud as ours
+- Fades with shape 5 are within about 1% of ours. `CURVES` has how loud they are halfway when they're curved
+- The tempo counts quarter notes like ours, whatever the time signature is
+- The pitch mode is élastique Soloist, monophonic. With a synthetic voice its loudness and formants were nearly the same as ours. The Pro modes changed one or the other, including those which preserve formants, and so did Soloist's speech mode
+- Names can't have anything escaped, so they're put in whichever of the three kinds of quotes they don't have
+
+Baked projects were within 0.0005 of our own mix, except inside crossfades. Without baking, clips had the same timing, pitch and levels.
 
 ### Exporting presets
 "Export preset..." is in the File menu, and when right clicking anything in the Files panel, which only exports what's selected. It writes `index.json` and a `recordings` folder, which can be uploaded anywhere. It needs `showDirectoryPicker`, so it only works in Chrome and Edge.
@@ -482,7 +535,7 @@ Importing a video lists two grouped files: the video, and its sound as ordinary 
 - The preview follows the playhead through trims, cuts and loops, forwards or reversed. `lookAhead` lists the pictures for the next 2 seconds, or 0.5 seconds before as well when paused, and `FrameCache.js` decodes them with WebCodecs. They're drawn on a canvas. If one isn't ready the last one stays
 - Pictures are shrunk to about the size of the panel, at most 1280x720, and the ones used longest ago are forgotten past 256 MB. Hiding the panel frees everything
 - Most pictures need others since the last whole one, so `VideoReader.js` finds them in groups, and only the groups which are needed. Each decoder carries on from where it stopped if it can, so long clips aren't decoded from the start of the group every time
-- `scripts/lib/mediabunny.js` is version 1.66.8 of [Mediabunny](https://mediabunny.dev/), and only loads once there's a video to show. It only reads files, as `FrameCache.js` does the decoding. It was as fast as a reader made just for H.264 in MP4s, and its own decoding was about 15% slower
+- `scripts/lib/mediabunny.js` is version 1.66.8 of [Mediabunny](https://mediabunny.dev/), and only loads once there's a video to show, or for exporting Opus and M4A. For videos it only reads files, as `FrameCache.js` does the decoding. It was as fast as a reader made just for H.264 in MP4s, and its own decoding was about 15% slower
 - Links go through `openLink` instead of the library's own source, which downloaded much more than it needed. That made opening 25 videos at once take about 4 times as long
 - MP4, MOV, WebM and MKV work with H.264, HEVC, VP8, VP9 and AV1, including rotated videos, if the browser can decode them. Anything else uses a video element, which seeks at every cut, so short clips can pass before it shows anything. That includes files with over 3000 pictures in a group. The console says why a video uses it
 - `tests/video/` compares the two. With 200 random phonemes in a row from all 49 Rosen videos by link, decoding ahead always showed the right picture, and the video element did 5% of the time. This was on one computer

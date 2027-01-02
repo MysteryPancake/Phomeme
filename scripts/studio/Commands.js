@@ -105,6 +105,7 @@ export const COMMANDS = [
 	{ id: "open", group: "Project", label: "Open", name: "Open...", keys: ["Ctrl+O"], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.saving.choose() },
 	{ id: "save", group: "Project", label: "Save", keys: ["Ctrl+S"], where: "open", once: true, dragging: "never", run: (studio) => studio.saving.save(), canRun: (studio) => !studio.tabs.isFile },
 	{ id: "exportAudio", group: "Project", label: "Export audio", name: "Export audio...", keys: ["Ctrl+E"], once: true, dragging: "never", run: (studio) => studio.audioExport.show(), canRun: (studio) => studio.audioExport.available },
+	{ id: "exportSession", group: "Project", label: "Export session", name: "Export session...", keys: [], once: true, dragging: "never", run: (studio) => studio.sessionExport.show(), canRun: (studio) => studio.audioExport.available },
 	{ id: "exportPreset", group: "Project", label: "Export preset", name: "Export preset...", keys: ["Ctrl+Shift+E"], where: "anywhere", once: true, dragging: "never", run: (studio) => studio.presets.showExport(studio.library.listed), canRun: (studio) => studio.library.listed.length > 0 },
 	{ id: "close", group: "Project", label: "Close", keys: ["Alt+W", "Ctrl+W"], where: "open", once: true, dragging: "never", run: (studio) => studio.tabs.close(studio.tabs.current) },
 	{ id: "nextProject", group: "Project", label: "Next session", keys: ["Alt+Right"], where: "open", dragging: "never", run: (studio) => studio.tabs.step(1) },

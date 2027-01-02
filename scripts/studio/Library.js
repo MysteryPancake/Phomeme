@@ -157,7 +157,7 @@ export class Library {
 			const adpcm = await readAdpcm(blob);
 			if (!adpcm) throw error;
 			// The browser still converts the sample rate, so it's the same as for any other audio
-			return this.context.decodeAudioData(await createWav(adpcm.channels, adpcm.sampleRate, false).arrayBuffer());
+			return this.context.decodeAudioData(await createWav(adpcm.channels, adpcm.sampleRate, 16).arrayBuffer());
 		}
 	}
 

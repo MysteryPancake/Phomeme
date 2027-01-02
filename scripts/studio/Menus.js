@@ -102,6 +102,7 @@ export class Menus {
 			this.studio.getItem("save"),
 			null,
 			this.studio.getItem("exportAudio"),
+			this.studio.getItem("exportSession"),
 			this.studio.getItem("exportPreset"),
 			null,
 			this.studio.getItem("close")

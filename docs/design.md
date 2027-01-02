@@ -316,7 +316,7 @@ So export in two parts: the finished mix as a WAV, which keeps the exact timing,
 | Format | Suggestion | Why |
 |---|---|---|
 | Final Cut Pro 7 XML (`xmeml`) | First | One text format for Premiere, Resolve and Audition, and After Effects on Windows through its Pro Import plug-in. |
-| REAPER project (`.rpp`) | Second | Plain text with times in seconds, so every audio clip stays editable at its exact position |
+| REAPER project (`.rpp`) | Done | Plain text with times in seconds, so every audio clip stays editable at its exact position |
 | OpenTimelineIO (`.otio`) | Later | JSON. Resolve reads it, Premiere support is newer |
 | EDL (CMX 3600) | Later | Simple to write, but one video track and no file paths. A fallback for software that reads nothing else |
 | DAWproject | Later | Open format for audio software: zipped XML, supports seconds, fades and transposing |

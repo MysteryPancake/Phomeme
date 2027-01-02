@@ -52,8 +52,6 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- The pitch drift tool changes both together
 - [ ] An STFT or other frequency based method, after PSOLA
 	- It needs good formant control: shifted voices must not sound like chipmunks
-- [ ] Maybe mirroring a note around another one, as a small piano roll feature
-	- From the author's `noteinversion` experiment
 
 ## Audio
 - [ ] J and K on the piano roll where clips overlap
@@ -75,10 +73,8 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- `old-mixer.html` sends it to the Gentle demo server. Doing it in the browser is optional. See "Alignment" in `design.md`
 
 ## Importing and exporting
-- [ ] Adobe Audition export
-	- `old-mixer.html` has this, and it has to stay available
 - [ ] Maybe a Final Cut type XML export option **(author)**
-	- See "Exporting to other software" in `design.md`, which also suggests REAPER and other formats
+	- See "Exporting to other software" in `design.md`, which also suggests other formats
 - [ ] MIDI parsing **(author)**
 	- `scripts/index/Convert.js` has a converter, but no page passes it anything. See `old-experiments.md` for what it gets wrong, such as drums
 - [ ] Verify the full preset workflow with a real folder in Chrome or Edge
@@ -91,4 +87,3 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 
 ## After it works properly
 - [ ] Remove the old pages, once everything useful in them exists in `index.html`
-- [ ] Maybe a Twitch or YouTube livestream where you type something and it says it in another voice, and the voices rotate every now and then **(author)**

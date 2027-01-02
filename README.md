@@ -30,7 +30,7 @@ Phomeme is under the [GNU General Public License, version 3](LICENSE). Libraries
 Used by Phomeme:
 - [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) for pronunciations
 - [Gentle](https://github.com/lowerquality/gentle) for aligning transcripts in the old mixer, and its JSON format
-- [Mediabunny](https://mediabunny.dev) by Vanilagy for reading videos
+- [Mediabunny](https://mediabunny.dev) by Vanilagy for reading videos, and exporting Opus and M4A
 - [lamejs](https://www.npmjs.com/package/@breezystack/lamejs), a version of [LAME](https://lame.sourceforge.io), for exporting MP3s
 - [FLAC](https://xiph.org/flac/) by Josh Coalson and Xiph.Org for its [file format](https://www.rfc-editor.org/rfc/rfc9639), which audio can be exported to
 - [Praat](https://www.praat.org) by Paul Boersma and David Weenink for four pitch detection methods, translated from [its code](https://github.com/praat/praat.github.io) under GPL v3, and for the TextGrid format, which [WebMAUS](https://clarin.phonetik.uni-muenchen.de/BASWebServices/interface/WebMAUSBasic) can export

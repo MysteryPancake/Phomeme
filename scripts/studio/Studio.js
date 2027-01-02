@@ -37,6 +37,7 @@ import { RecordingSettings } from "./RecordingSettings.js";
 import { AudioExportWindow } from "./AudioExportWindow.js";
 import { TuningWindow } from "./TuningWindow.js";
 import { Saving } from "./Saving.js";
+import { SessionExportWindow } from "./SessionExportWindow.js";
 import { listenForKeys, readKeys, Shortcuts } from "./Shortcuts.js";
 import { Tabs } from "./Tabs.js";
 import { TimelineInput } from "./TimelineInput.js";
@@ -154,6 +155,7 @@ class Studio {
 		this.saving = new Saving(this);
 		this.mixing = new Mixing(this);
 		this.audioExport = new AudioExportWindow(this);
+		this.sessionExport = new SessionExportWindow(this);
 		this.tuningWindow = new TuningWindow(this);
 		this.dropping = new Dropping(this);
 		this.menus = new Menus(this);

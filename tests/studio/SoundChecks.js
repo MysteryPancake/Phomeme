@@ -24,7 +24,11 @@ import { createFileTab } from "../../scripts/studio/Tab.js";
 import { TimelineView } from "../../scripts/studio/TimelineView.js";
 import { editBoundaries, isJoined } from "../../scripts/studio/Neighbours.js";
 import { createInterpolator } from "../../scripts/audio/Resample.js";
-import { planAudio, renderAudio } from "../../scripts/studio/AudioExport.js";
+import { findBitrates } from "../../scripts/studio/BrowserEncoder.js";
+import { planAudio, planExport, renderAudio } from "../../scripts/studio/AudioExport.js";
+import { audition, convertPan, findShape } from "../../scripts/studio/Audition.js";
+import { convertReaperPan, findCurvature, reaper } from "../../scripts/studio/Reaper.js";
+import { buildExport, exportDefaults, getExportFiles, hasSession, writeSession } from "../../scripts/studio/SessionExport.js";
 import { FlacEncoder, flacHeader, mostFlacSize } from "../../scripts/studio/Flac.js";
 import { createWav } from "../../scripts/studio/Wav.js";
 import { Saving } from "../../scripts/studio/Saving.js";
@@ -964,6 +968,44 @@ async function checkAudioExport() {
 			return flac.getChannelData(i).every((value, j) => isExact(value, expected[j], depth));
 		}));
 	}
+	const wav24 = await render({ depth: 24 });
+	check("Stereo 24-bit WAV is exact across blocks", wav24.length === 7 * RATE && [0, 1].every((i) => {
+		const expected = mix.getChannelData(i);
+		return wav24.getChannelData(i).every((value, j) => isExact(value, expected[j], 24));
+	}));
+	const odd = await render({ start, end: end + 1 / RATE, depth: 24, mode: "left" }); // This also checks its size, which has to be even
+	check("Mono 24-bit WAV with an odd number of samples is exact", odd.numberOfChannels === 1 && odd.length === 985 &&
+		odd.getChannelData(0).every((value, i) => isExact(value, samples[i + 17], 24)));
+	const loud = new DataView(await createWav([new Float32Array([2, -2, 0.5])], RATE, 24).arrayBuffer());
+	check("24-bit WAV stops at full scale, and has an even size", loud.byteLength === 68 && loud.getUint32(4, true) === 60 && loud.getUint32(54, true) === 9 &&
+		[58, 61, 64].map((place) => loud.getUint16(place, true) + loud.getInt8(place + 2) * 65536).join() === "8388607,-8388608,4194304");
+	for (const [format, outputRate, tail] of [["opus", 48000, 960], ["m4a", 48000, 1024], ["m4a", 44100, 1024]]) {
+		const name = `${format === "opus" ? "Opus" : "M4A"} at ${outputRate} Hz`;
+		const [stereo, mono] = await Promise.all([2, 1].map((channels) => findBitrates(format, [128], outputRate, channels)));
+		if (!stereo.length || !mono.length) {
+			check(`${name} can't be made by this browser`, true);
+			continue;
+		}
+		const whole = await render({ format, bitrate: 128, outputRate });
+		const expected = await render({ outputRate });
+		const [one, two] = [whole, expected].map((sound) => sound.getChannelData(1));
+		// How alike they are around a seam between blocks, when one is moved by some samples
+		const compare = (lag) => {
+			let [both, first, second] = [0, 0, 0];
+			for (let i = 5 * outputRate - 5000; i < 5 * outputRate + 5000; i++) {
+				both += one[i + lag] * two[i];
+				first += one[i + lag] ** 2;
+				second += two[i] ** 2;
+			}
+			return both / Math.sqrt(first * second);
+		};
+		const lags = Array.from({ length: 101 }, (_, i) => i - 50);
+		const best = lags.reduce((a, b) => compare(b) > compare(a) ? b : a);
+		check(`${name} lines up with the WAV, and is as long`, whole.numberOfChannels === 2 && best === 0 && compare(0) > 0.5 &&
+			whole.length >= expected.length && whole.length < expected.length + tail, `${best}, ${compare(0).toFixed(2)}, ${whole.length - expected.length}`);
+		const short = await render({ format, bitrate: 128, outputRate, start, end, mode: "left" });
+		check(`Short mono ${name} has sound`, short.numberOfChannels === 1 && short.duration < 0.05 && short.getChannelData(0).some((sample) => Math.abs(sample) > 0.01));
+	}
 	clip.reversed = true;
 	clip.pan = -100;
 	const other = addClip(state, state.groups[0], state.tracks[1].id, 1);
@@ -1014,6 +1056,282 @@ async function checkAudioExport() {
 	await chunks.next();
 	controller.abort();
 	check("A cancelled render stops before the next block", await chunks.next().then(() => false, (error) => error.name === "AbortError"));
+}
+
+// Exporting tracks and clips as separate files
+async function checkSeparateExport() {
+	const samples = createNoise(3 * RATE);
+	const buffer = new AudioBuffer({ numberOfChannels: 1, sampleRate: RATE, length: samples.length });
+	buffer.copyToChannel(samples, 0);
+	const file = { name: "Voice.wav", kind: "audio", status: "ready", buffer };
+	const library = { get: () => file };
+	const voices = new VoiceWorker();
+	library.shifter = new Shifter(library, voices);
+	library.crossfades = new Crossfades(library, voices);
+	const state = createState();
+	const group = addGroup(state, "Voice", { audio: "audio1" }, 3);
+	const [first, second, third] = [addTrack(state), addTrack(state), addTrack(state)];
+	Object.assign(first, { name: "Tom/1", volume: -6, pan: 30 });
+	Object.assign(second, { name: "tom:1" });
+	addClip(state, group, first.id, 1).duration = 1;
+	Object.assign(addClip(state, group, second.id, 1.5), { offset: 1, duration: 2, fadeIn: 0.3 });
+	Object.assign(addClip(state, group, third.id, 0.25), { duration: 0.5 });
+	third.muted = true;
+	const create = (changes = {}) => planExport(state, library, { name: "Mix", getClipTitle: () => "hello", start: 0, end: 4, rate: RATE, outputRate: RATE, quality: "sinc64", depth: 32, ...changes });
+	const render = async ({ plan }) => {
+		const chunks = [];
+		for await (const chunk of renderAudio(plan, library, new AbortController().signal)) chunks.push(chunk);
+		return new OfflineAudioContext(2, 1, RATE).decodeAudioData(await new Blob(chunks).arrayBuffer());
+	};
+	const describe = ({ parts }) => parts.map(({ name, plan }) => `${name} ${plan.first / RATE} ${plan.frames / RATE}`).join();
+	const tracks = create({ split: "tracks" });
+	check("Tracks are exported with the same length, without muted ones", describe(tracks) === "Mix - Tom_1.wav 0 4,Mix - tom_1 (2).wav 0 4", describe(tracks));
+	const [mix, ...sounds] = await Promise.all([...create().parts, ...tracks.parts].map(render));
+	check("Separate tracks add up to the whole mix", [0, 1].every((side) => {
+		const [one, two] = sounds.map((sound) => sound.getChannelData(side));
+		return mix.getChannelData(side).every((value, i) => Math.abs(value - one[i] - two[i]) < 1e-6);
+	}));
+	const trimmed = create({ split: "tracks", trims: true });
+	check("Trimming takes the same amount from every track", trimmed.blank === 1 && describe(trimmed) === "Mix - Tom_1.wav 1 3,Mix - tom_1 (2).wav 1 3", describe(trimmed));
+	check("Trimming works for one file, and only inside the range", describe(create({ trims: true })) === "Mix.wav 1 3" && describe(create({ trims: true, start: 1.25 })) === "Mix.wav 1.25 2.75");
+	const clips = create({ split: "clips" });
+	check("Clips are exported by themselves, with names which aren't taken", describe(clips) === "hello.wav 1 1,hello (2).wav 1.5 2", describe(clips));
+	check("Clips are cut to the range", describe(create({ split: "clips", start: 1.25, end: 1.75 })) === "hello.wav 1.25 0.5,hello (2).wav 1.5 0.25");
+	state.sentences.push({ id: 900, text: "good morning", words: [], settings: {} });
+	for (const clip of state.clips) Object.assign(clip, { sentence: 900, parts: [] });
+	check("Each sentence is one file, named by its text", describe(create({ split: "clips" })) === "good morning.wav 1 2.5", describe(create({ split: "clips" })));
+	for (const clip of state.clips) delete clip.sentence;
+	let problem = "";
+	try {
+		create({ split: "tracks", end: 0.5 });
+	} catch (error) {
+		problem = error.message;
+	}
+	check("Separate files still need something to hear", problem === "There's nothing to hear in this range");
+}
+
+// Mixes a session the way Audition was measured to, for clips which it doesn't stretch or shift
+function mixAudition({ text, sounds }, length) {
+	const session = new DOMParser().parseFromString(text, "text/xml");
+	const mix = [new Float32Array(length), new Float32Array(length)];
+	const get = (element, name) => Number(element.getAttribute(name));
+	const getMixer = (element, prefix) => {
+		const getValue = (id, index) => get(element.querySelector(`:scope > component[id=${id}] > parameter[index="${index}"]`), "parameterValue");
+		const pan = getValue(`${prefix}Pan`, 0) / 100;
+		const sides = [Math.min(1, 1 - pan), Math.min(1, 1 + pan)];
+		const gain = getValue(prefix === "clip" ? "clipGain" : "trackFader", 0) * getValue(prefix === "clip" ? "clipGain" : "trackFader", 1) * (1 - getValue(`${prefix}Mute`, 1));
+		return sides.map((side) => side * gain * (prefix === "clip" ? Math.SQRT2 : 1) / Math.hypot(...sides));
+	};
+	const master = getMixer(session.querySelector("masterTrack > trackAudioParameters"), "track");
+	for (const track of session.querySelectorAll("audioTrack")) {
+		const levels = getMixer(track.querySelector("trackAudioParameters"), "track");
+		for (const clip of track.querySelectorAll("audioClip")) {
+			const own = getMixer(clip, "clip");
+			const { buffer, isBackwards } = sounds[get(clip, "fileID")];
+			const samples = isBackwards ? buffer.getChannelData(0).slice().reverse() : buffer.getChannelData(0);
+			const [start, end, source] = ["startPoint", "endPoint", "sourceInPoint"].map((name) => get(clip, name));
+			const fades = [...clip.querySelectorAll("fadeIn, fadeOut")].map((fade) => ({ from: get(fade, "startPoint"), to: get(fade, "endPoint"), isIn: fade.tagName === "fadeIn" }));
+			for (let i = 0; i < end - start; i++) {
+				const fade = fades.reduce((total, { from, to, isIn }) => {
+					const progress = Math.max(0, Math.min(1, (i - from) / (to - from)));
+					return total * (0.5 + (isIn ? -0.5 : 0.5) * Math.cos(Math.PI * progress));
+				}, 1);
+				// The middle of the master is another pan, but it only counts once
+				for (const side of [0, 1]) mix[side][start + i] += samples[source + i] * fade * own[side] * levels[side] * master[side] * Math.SQRT2;
+			}
+		}
+	}
+	return mix;
+}
+
+// A noisy session with volume, pan, fades and a reversed clip, for checking exports
+function createExported() {
+	const samples = createNoise(3 * RATE);
+	const buffer = new AudioBuffer({ numberOfChannels: 1, sampleRate: RATE, length: samples.length });
+	buffer.copyToChannel(samples, 0);
+	const file = { name: "Voice <1>.wav", kind: "audio", status: "ready", buffer };
+	const library = { get: () => file };
+	const voices = new VoiceWorker();
+	library.shifter = new Shifter(library, voices);
+	library.crossfades = new Crossfades(library, voices);
+	const state = createState();
+	const group = addGroup(state, "Voice", { audio: "audio1" }, 3);
+	const [first, second] = [addTrack(state), addTrack(state)];
+	first.name = `Tom & "Jerry"`;
+	Object.assign(addClip(state, group, first.id, 0.5), { offset: 0.25, duration: 1, volume: -6, pan: 40, fadeOut: 0.2 });
+	Object.assign(addClip(state, group, second.id, 1), { offset: 0.5, duration: 1.25, reversed: true, volume: 20, fadeIn: 0.1 });
+	Object.assign(second, { volume: -3, pan: -70 });
+	return { state, library, file, buffer, group, first, second };
+}
+
+// The biggest difference between how a session sounds here and a mix of its export
+async function compareExport({ state, library }, mixed) {
+	const context = new OfflineAudioContext(2, 3 * RATE, RATE);
+	scheduleClips(context, state, library, 0, 0);
+	const heard = await context.startRendering();
+	return Math.max(...[0, 1].map((side) => {
+		const expected = heard.getChannelData(side);
+		return mixed[side].reduce((most, value, i) => Math.max(most, Math.abs(value - expected[i])), 0);
+	}));
+}
+
+async function checkAudition() {
+	const { signal } = new AbortController();
+	const exported = createExported();
+	const { state, library, file, buffer, first } = exported;
+	const create = (changes = {}) => buildExport(audition, state, library, { name: "Test", rate: RATE, options: { ...exportDefaults, ...changes }, signal });
+	const session = await create();
+	const difference = await compareExport(exported, mixAudition(session, 3 * RATE));
+	// Fades here are measured between samples, which Audition doesn't do
+	check("Audition sessions sound the same, with volume, pan, fades and reversed clips", difference < 0.002, difference.toFixed(4));
+	const parse = ({ text }) => new DOMParser().parseFromString(text, "text/xml");
+	const read = (made, selector, name) => [...parse(made).querySelectorAll(selector)].map((element) => element.getAttribute(name)).join();
+	check("Names with any letters are safe in Audition sessions", parse(session).querySelector("audioTrack name").textContent === first.name && read(session, "file", "relativePath") === "Test audio/Voice _1_.wav,Test audio/Voice _1_ reversed.wav", read(session, "file", "relativePath"));
+	const plain = await create({ fades: false, mix: false });
+	check("Fades, volume and pan can be left out of Audition sessions", !/<fade/.test(plain.text) && read(plain, "audioClip > component[id=clipPan] > parameter, audioTrack component[id=trackPan] > parameter", "parameterValue") === "0,0,0,0" && parse(plain).querySelector("audioClip parameter[name=volume]").getAttribute("parameterValue") === "1");
+	check("Pan is the same on both sides in Audition", convertPan(0).pan === 0 && Math.abs(convertPan(0).gain - 1) < 1e-12 && convertPan(100).pan > 99.999 && convertPan(-30).pan === -convertPan(30).pan);
+	check("Fade shapes get louder with their middle", findShape(0.5) === 0 && findShape(0) === -100 && findShape(1) === 100 && findShape(0.598) === 8 && findShape(0.25) === -20);
+	// Audition does these itself unless they're baked
+	const [clip, other] = state.clips;
+	Object.assign(clip, { stretch: 2, pitch: 2, fadeOut: 0 });
+	Object.assign(other, { stretch: 0.5 });
+	const places = ["startPoint", "endPoint", "sourceInPoint", "sourceOutPoint"];
+	const describe = (made, i) => places.map((name) => Number(parse(made).querySelectorAll("audioClip")[i].getAttribute(name)) / RATE).join();
+	const native = await create();
+	check("Audition stretches and shifts clips itself", read(native, "clipStretch", "stretchRatio") === "2,0.5" && read(native, "clipStretch", "pitchAdjustment") === "12,0" && native.sounds.every(({ buffer: used }) => used === buffer));
+	// Its source is in stretched time. The second is reversed, so it starts from the end of what it plays, which is 3 seconds
+	check("Stretched clips start at the right sound in Audition", describe(native, 0) === "0.5,1.5,0.5,1.5" && describe(native, 1) === "1,2.25,0,1.25", `${describe(native, 0)} ${describe(native, 1)}`);
+	const unstretched = await create({ stretch: false, pitch: false });
+	check("Without stretching, clips keep their start and never get longer", read(unstretched, "clipStretch", "stretchRatio") === "1,1" && read(unstretched, "clipStretch", "pitchAdjustment") === "0,0" && describe(unstretched, 0) === "0.5,1,0.25,0.75" && describe(unstretched, 1) === "1,2.25,0,1.25", `${describe(unstretched, 0)} ${describe(unstretched, 1)}`);
+	clip.pitch = undefined;
+	clip.notes = [{ start: 0.25, end: 0.6, shift: 2 ** (3 / 12) }, { start: 0.6, end: 0.7, shift: 2 }];
+	const notes = [Number(read(await create(), "clipStretch", "pitchAdjustment").split(",")[0])];
+	clip.notes = clip.notes.slice(1);
+	notes.push(Number(read(await create(), "clipStretch", "pitchAdjustment").split(",")[0]));
+	check("Audition clips use the pitch of their longest note, if most of them was changed", Math.abs(notes[0] - 3) < 1e-9 && notes[1] === 0, notes.join());
+	delete clip.notes;
+	delete clip.pitch;
+	const baked = await create({ bakes: true });
+	const [made] = baked.sounds;
+	check("Baking puts the stretch in the sound instead", read(baked, "clipStretch", "stretchRatio") === "1,1" && baked.sounds.length === 2 && made.buffer !== buffer && Math.abs(made.buffer.length - RATE) < 3 && describe(baked, 0) === "0.5,1.5,0,1" && /baked/.test(made.name), `${describe(baked, 0)} ${made.buffer.length}`);
+	const folder = createFolder();
+	const before = await hasSession(audition, folder, "Te:st");
+	const fileName = await writeSession(audition, folder, "Te:st", await buildExport(audition, state, library, { name: "Te:st", rate: RATE, signal }), { isFloat: false, signal });
+	const text = await folder.files.get(fileName).text();
+	const paths = read({ text }, "file", "relativePath").split(",");
+	check("Audition sessions are written beside their sounds", !before && fileName === "Te_st.sesx" && await hasSession(audition, folder, "Te:st") && paths.length === 2 && paths.every((path) => folder.folders.get(path.split("/")[0]).files.has(path.split("/")[1])), paths.join());
+	file.buffer = null;
+	file.status = "missing";
+	let problem = "";
+	try {
+		getExportFiles(state, library);
+	} catch (error) {
+		problem = error.message;
+	}
+	check("Missing audio is reported before exporting to Audition", problem.includes(file.name));
+}
+
+// Reads a REAPER project, as { values, lines, blocks } for each block
+function readReaper(text) {
+	const root = { values: [], lines: new Map(), blocks: [] };
+	const parents = [root];
+	for (const line of text.trim().split("\n")) {
+		const values = (line.match(/"[^"]*"|'[^']*'|`[^`]*`|\S+/g) || []).map((value) => /^["'`]/.test(value) ? value.slice(1, -1) : value);
+		const parent = parents.at(-1);
+		if (values[0] === ">") {
+			parents.pop();
+		} else if (values[0].startsWith("<")) {
+			const block = { values: [values[0].slice(1), ...values.slice(1)], lines: new Map(), points: [], blocks: [] };
+			parent.blocks.push(block);
+			parents.push(block);
+		} else if (values[0] === "PT") {
+			parent.points.push(values.slice(1).map(Number));
+		} else {
+			parent.lines.set(values[0], values.slice(1));
+		}
+	}
+	return { project: root.blocks[0], isClosed: parents.length === 1 && root.blocks.length === 1 };
+}
+
+// Mixes a project the way REAPER was measured to, for clips which it doesn't stretch or shift. Its fades are up to 1% different from ours, so this uses ours to compare the rest exactly
+function mixReaper({ text, sounds }, length) {
+	const mix = [new Float32Array(length), new Float32Array(length)];
+	const getSides = ([volume, pan]) => [Math.min(1, 1 - pan) * volume, Math.min(1, 1 + Number(pan)) * volume];
+	for (const track of readReaper(text).project.blocks) {
+		const levels = getSides(track.lines.get("VOLPAN"));
+		for (const { lines, blocks: [source] } of track.blocks) {
+			const own = getSides(lines.get("VOLPAN"));
+			const isBackwards = source.values[1] === "SECTION";
+			const [path] = (isBackwards ? source.blocks[0] : source).lines.get("FILE");
+			const recorded = sounds.find((sound) => sound.path === path).buffer.getChannelData(0);
+			const samples = isBackwards ? recorded.slice().reverse() : recorded;
+			const [start, size, offset] = ["POSITION", "LENGTH", "SOFFS"].map((name) => Math.round(Number(lines.get(name)[0]) * RATE));
+			const [fadeIn, fadeOut] = ["FADEIN", "FADEOUT"].map((name) => Number(lines.get(name)[1]) * RATE);
+			const rise = (progress) => 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, progress));
+			for (let i = 0; i < size; i++) {
+				const fade = rise(fadeIn ? i / fadeIn : 1) * rise(fadeOut ? (size - i) / fadeOut : 1);
+				for (const side of [0, 1]) mix[side][start + i] += samples[offset + i] * fade * own[side] * levels[side];
+			}
+		}
+	}
+	return mix;
+}
+
+async function checkReaper() {
+	const { signal } = new AbortController();
+	const exported = createExported();
+	const { state, library, buffer, first } = exported;
+	first.name = `Tom "A" 'B'\nC`;
+	const create = (changes = {}) => buildExport(reaper, state, library, { name: "Test", rate: RATE, options: { ...exportDefaults, ...changes }, signal });
+	const getItems = ({ text }) => readReaper(text).project.blocks.flatMap((track) => track.blocks);
+	const read = (made, name, index = 0) => getItems(made).map(({ lines }) => Number(lines.get(name)[index]));
+	const isNear = (found, expected, most = 1e-6) => found.length === expected.length && found.every((value, i) => Math.abs(value - expected[i]) < most);
+	const session = await create();
+	const difference = await compareExport(exported, mixReaper(session, 3 * RATE));
+	check("REAPER projects sound the same, with volume, pan, fades and reversed clips", difference < 0.002, difference.toFixed(4));
+	const { project, isClosed } = readReaper(session.text);
+	check("Names with quotes and new lines are safe in REAPER projects", isClosed && project.blocks.length === 2 && project.blocks[0].lines.get("NAME")[0] === `Tom "A" 'B' C`);
+	check("REAPER plays recordings backwards by itself", session.sounds.length === 1 && getItems(session)[1].blocks[0].values[1] === "SECTION");
+	check("Pan is the same on both sides in REAPER", convertReaperPan(0) === 0 && Math.abs(convertReaperPan(100) - 1) < 1e-9 && convertReaperPan(-30) === -convertReaperPan(30));
+	check("REAPER fades curve both ways", findCurvature(0.5) === 0 && findCurvature(1) === 1 && findCurvature(0) === -1 && Math.abs(findCurvature(0.5929) - 0.25) < 1e-9 && Math.abs(findCurvature(0.3191) + 0.5) < 1e-9);
+	const plain = await create({ fades: false, mix: false });
+	check("Fades, volume and pan can be left out of REAPER projects", isNear([...read(plain, "FADEIN", 1), ...read(plain, "FADEOUT", 1), ...read(plain, "VOLPAN", 1)], [0, 0, 0, 0, 0, 0]) && isNear(read(plain, "VOLPAN"), [1, 1]));
+	const [clip, other] = state.clips;
+	Object.assign(clip, { stretch: 2, pitch: 2, fadeOut: 0 });
+	Object.assign(other, { stretch: 0.5 });
+	const native = await create();
+	check("REAPER stretches and shifts clips itself", isNear(read(native, "PLAYRATE"), [0.5, 2]) && isNear(read(native, "PLAYRATE", 2), [12, 0]) && native.sounds[0].buffer === buffer);
+	check("Stretched clips start at the right sound in REAPER", isNear([...read(native, "POSITION"), ...read(native, "SOFFS")], [0.5, 1, 0.25, 0], 1 / RATE), read(native, "SOFFS").join());
+	// The notes start halfway through the clip, which is 0.25 seconds into what it plays of the recording
+	clip.notes = [{ start: 0.5, end: 2, shift: 2 }];
+	const [{ blocks }] = getItems(await create());
+	const points = blocks.find(({ values }) => values[0] === "PITCHENV").points;
+	check("Notes become pitch envelopes in REAPER, in the time of the recording", points.length < 8 && points[0][0] === 0 && points[0][1] === 0 && Math.abs(points.find(([, semitones]) => semitones > 6)[0] - 0.25) < 0.005 && Math.abs(points.at(-1)[0] - 0.5) < 1e-4 && Math.abs(points.at(-1)[1] - 12) < 1e-9, points.join(" "));
+	check("Notes are left out with the pitch", getItems(await create({ pitch: false })).every((item) => item.blocks.length === 1));
+	const baked = await create({ bakes: true });
+	check("Baked REAPER clips aren't shifted again", isNear(read(baked, "PLAYRATE"), [1, 1]) && isNear(read(baked, "PLAYRATE", 2), [0, 0]) && baked.sounds.length === 2 && getItems(baked).every((item) => item.blocks.length === 1));
+	check("Only formants need baking for REAPER", !reaper.needsBaking(clip) && reaper.needsBaking({ formants: 1.1 }));
+}
+
+// A folder on the user's computer, in memory
+function createFolder() {
+	const [files, folders] = [new Map(), new Map()];
+	const find = (map, name, options, make) => {
+		if (!map.has(name)) {
+			if (!options || !options.create) throw new DOMException("Not found", "NotFoundError");
+			map.set(name, make());
+		}
+		return map.get(name);
+	};
+	return {
+		files, folders,
+		getDirectoryHandle: async (name, options) => find(folders, name, options, createFolder),
+		getFileHandle: async (name, options) => {
+			find(files, name, options, () => new Blob());
+			const parts = [];
+			return { getFile: async () => files.get(name), createWritable: async () => ({ write: async (part) => parts.push(part), close: async () => files.set(name, new Blob(parts)) }) };
+		}
+	};
 }
 
 // Sounds which are stored in different ways
@@ -1383,5 +1701,5 @@ async function checkRecording() {
 
 export const soundChecks = [
 	checkDetection, checkSpectrogram, checkShifting, checkCrossfades, checkPeaks, checkMeter, checkMeasuring, checkPlayback,
-	checkAudioExport, checkFlac, checkMetronome, checkRecording
+	checkAudioExport, checkSeparateExport, checkAudition, checkReaper, checkFlac, checkMetronome, checkRecording
 ];
