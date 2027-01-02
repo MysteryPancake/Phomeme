@@ -70,7 +70,7 @@ export function prepareMono(channels, offset = null) {
 
 // Decides how far each grain reaches, using the smaller of the original and new spacing.
 // Wider would let in the neighbouring peaks, narrower would leave gaps
-function measureGrains(grains, formants) {
+export function measureGrains(grains, formants) {
 	for (let i = 0; i < grains.length; i++) {
 		const grain = grains[i];
 		const previous = grains[i - 1];
@@ -112,7 +112,7 @@ function canDrift(grain, part) {
 
 // The levels are a Map which remembers the original level around each peak, as neighbouring grains share them.
 // Only samples from "low" up to "high" are changed
-function addPart(result, samples, interpolator, grain, part, shape, levels, low, high) {
+export function addPart(result, samples, interpolator, grain, part, shape, levels, low, high) {
 	const direction = grain.reversed ? -grain.speed : grain.speed;
 	// Leave out the left edge, as the grain which ends there already covers it
 	const first = Math.floor(grain.output - part.left) + 1;

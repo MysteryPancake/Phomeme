@@ -1,14 +1,20 @@
-// Selecting notes on the piano roll, moving them up or down, splitting, joining and deleting them, and changing how far their pitch drifts. Only deleting changes the time. What's stored is described at the end of Notes.js
+// Selecting notes on the piano roll, moving them up or down, splitting, joining and deleting them, and changing how far their pitch drifts. Glides.js changes how long it takes between them, including crossfades. Only deleting notes and changing crossfades can change clips. What's stored is described at the end of Notes.js
 
 import { clipEnd, copyParts, findById, fromRecordingTime, removeParts, toRecordingTime, WIDEST_SHIFT } from "./Clips.js";
 import { formatPitch } from "./MixControls.js";
 import { mouseMatches } from "./MouseBindings.js";
-import { applyChanges, changeEdges, findChange, isSameEdge, planChanges, toNumber, WIDEST_DRIFT } from "./Notes.js";
+import { applyChanges, changeEdges, findChange, findGlide, isSameEdge, planChanges, toNumber, WIDEST_DRIFT } from "./Notes.js";
 import { count } from "./Page.js";
+import { Glides } from "./Glides.js";
 
 const DRAG_START = 3; // Pixels before a click becomes a drag
 const JOIN_REACH = 4; // Pixels from the edge between two notes which join them when double clicked, the same as clips
 const DRIFT_PER_PIXEL = 0.01;
+
+// Whole percentages, so it can be exactly flat
+function limitDrift(drift) {
+	return Math.max(-WIDEST_DRIFT, Math.min(WIDEST_DRIFT, Math.round(drift * 100) / 100));
+}
 const DOUBLE_CLICK_TIME = 500; // Milliseconds. Browsers don't say how long it is, but this is usual
 const MOST_SHAKE = 6; // Pixels the mouse can move during a double click. It was a drag if it went further
 const SCROLL_SPEED = 0.2; // Of how far the mouse is past the top or bottom, each frame
@@ -28,11 +34,15 @@ export class NoteEditing {
 		this.hover = null; // Where the mouse is over the notes
 		this.pressed = []; // What there was before each of the last two presses, for double clicking, as { selection, state, reach }. The reach is how many pixels it was dragged
 		this.held = null; // Tracks whose selected notes can still be changed after pressing one on another track, see "activate"
+		this.glides = new Glides(this);
 		const { pianoNotes } = roll;
 		pianoNotes.addEventListener("pointerdown", (e) => this.press(e));
 		pianoNotes.addEventListener("pointermove", (e) => this.move(e));
 		pianoNotes.addEventListener("pointerup", () => this.release());
-		pianoNotes.addEventListener("pointerleave", () => this.hover = null);
+		pianoNotes.addEventListener("pointerleave", () => {
+			this.hover = null;
+			this.glides.light(null);
+		});
 		pianoNotes.addEventListener("dblclick", (e) => this.doubleClick(e));
 		pianoNotes.addEventListener("pointercancel", () => this.cancel());
 		roll.pianoRoll.addEventListener("scroll", () => this.apply());
@@ -231,7 +241,7 @@ export class NoteEditing {
 	}
 
 	addDrift(state, plan, amount) {
-		this.change(state, plan, ({ drift }) => ({ drift: Math.max(0, Math.min(WIDEST_DRIFT, drift + amount)) }));
+		this.change(state, plan, ({ drift }) => ({ drift: limitDrift(drift + amount) }));
 	}
 
 	// Makes the selected notes flat, or puts them back if they all are already
@@ -248,7 +258,11 @@ export class NoteEditing {
 
 	reset() {
 		const plan = this.plan();
-		this.project.change((state) => this.change(state, plan, () => ({ shift: 1, drift: 1 })));
+		const glides = this.glides.selected.filter(({ crossfade }) => !crossfade); // Those are more than the pitch
+		this.project.change((state) => {
+			this.change(state, plan, () => ({ shift: 1, drift: 1 }));
+			this.glides.apply(state, glides, () => null);
+		});
 	}
 
 	/* Splitting and joining them. Nothing happens to the clip or its transcript */
@@ -404,6 +418,7 @@ export class NoteEditing {
 	}
 
 	joinClips(cuts) {
+		const { selection, range, isRangeActive } = this.roll.view;
 		this.studio.editing.join(new Set(cuts.flatMap(({ ids }) => ids)));
 		this.studio.setArea("notes");
 		const clips = this.studio.selected;
@@ -411,6 +426,10 @@ export class NoteEditing {
 			const middle = toRecordingTime(clip, time);
 			return this.roll.getClipNotes(clip).filter(({ start, end }) => middle >= start && middle < end).map((note) => ({ clip: clip, note: note }));
 		})));
+		// Joining selects them, which would turn the notes of every other clip into ghosts
+		if (isRangeActive) this.studio.selectRange(range);
+		else this.studio.select(new Set(selection.size === 0 ? [] : [...selection, ...clips.map(({ id }) => id)].filter((id) => findById(this.project.state.clips, id))));
+		this.studio.setArea("notes");
 		this.studio.setStatus("Joined the clips");
 	}
 
@@ -439,7 +458,8 @@ export class NoteEditing {
 					return [shift, drift, center].join();
 				};
 				const isTouching = notes.slice(1).every(({ start }, i) => start === notes[i].end); // Or what's between them hasn't been changed yet
-				if (isTouching && notes.every((other) => describe(other) === describe(notes[0]))) continue;
+				const hasGlide = notes.slice(1).some(({ start }) => findGlide(clip.notes, start)); // There's no longer anything to glide between
+				if (isTouching && !hasGlide && notes.every((other) => describe(other) === describe(notes[0]))) continue;
 				const { shift, drift } = notes.reduce((best, other) => other.end - other.start > best.end - best.start ? other : best);
 				const changed = applyChanges(clip.notes, planChanges(all, clip.notes, new Map([[note, { shift, drift }]])));
 				if (changed) clip.notes = changed;
@@ -479,20 +499,33 @@ export class NoteEditing {
 	delete(isRipple = false) {
 		if (!this.canDelete) return;
 		const [parts, total] = [this.selectedParts, this.selected.length];
+		const { view } = this.roll;
+		const before = new Set(this.project.state.clips.map(({ id }) => id));
+		const tracks = new Set(parts.map(({ id }) => findById(this.project.state.clips, id).track));
+		const { selection } = view;
 		this.clear();
 		this.project.change((state) => removeParts(state, parts, isRipple, this.studio.input.ripplesAllTracks));
+		// Whatever is after a deleted note is another clip now, which has to stay selected with the rest or its notes would become ghosts
+		const added = this.project.state.clips.filter(({ id, track }) => !before.has(id) && tracks.has(track));
+		if (!view.isRangeActive && selection.size > 0 && added.length > 0) {
+			this.studio.select(new Set([...view.selection, ...added.map(({ id }) => id)]));
+			this.studio.setArea("notes");
+		}
 		this.studio.setStatus(`Deleted ${count(total, "note")}`);
 	}
 
 	getMenuItems(e) {
 		const { selected } = this;
 		this.hover = this.getPoint(e);
+		const glide = this.glides.find(this.hover);
+		const glides = (glide ? [glide] : this.glides.selected).filter(({ stored }) => stored);
 		const [cut, joinable, cuts] = [this.findCut(this.hover), this.joinable, this.joinableCuts]; // The mouse won't be there once the menu is used
 		return [
 			{ label: "Split note here", disabled: !cut, action: () => this.split(cut) },
 			{ label: "Join notes", disabled: joinable.length + cuts.length === 0, action: () => this.join(joinable, cuts) },
 			{ label: "Snap to keys", disabled: selected.length === 0, action: () => this.snap() },
-			{ label: selected.length > 1 ? `Reset pitch of ${count(selected.length, "note")}` : "Reset pitch of note", disabled: !selected.some(({ note }) => note.shift !== 1 || note.drift !== 1), action: () => this.reset() },
+			{ label: selected.length > 1 ? `Reset pitch of ${count(selected.length, "note")}` : "Reset pitch of note", disabled: !selected.some(({ note }) => note.shift !== 1 || note.drift !== 1) && !this.glides.selected.some(({ stored, crossfade }) => stored && !crossfade), action: () => this.reset() },
+			{ label: glides.length > 1 ? `Reset ${count(glides.length, "pitch glide")}` : "Reset pitch glide", disabled: glides.length === 0, action: () => this.glides.reset(glides) },
 			{ label: "Select all notes", disabled: this.roll.editable.every((track) => this.roll.getAllNotes(track).length === 0), action: () => {
 				this.studio.setArea("notes");
 				this.selectAll();
@@ -542,13 +575,19 @@ export class NoteEditing {
 		const press = { selection: this.selection, state: this.project.state, reach: 0 };
 		this.pressed = [this.pressed.at(-1), press];
 		const drag = { press: press, startX: x, x: x, y: y, time: this.roll.view.toTime(x), number: this.roll.toNumber(y), startY: y, noSnap: mouseMatches("ignoreSnap", e), hasMoved: false };
-		if (found) {
+		const glide = this.glides.find({ x, y });
+		if (glide) {
+			// Only this one, whatever is selected
+			this.drag = { ...drag, type: "glide", glide: glide };
+			this.activate(glide.clip);
+		} else if (found) {
 			const isSelected = this.isSelected(found.clip, found.note);
 			if (!isSelected) this.select([found], isAdding ? this.selection : undefined);
 			else clearTimeout(this.lingerTimer); // This could be the second click, which can be held down
 			// Pressing one of several could be for dragging all of them, so the rest wait until it's let go
-			this.drag = { ...drag, type: "move", isDrifting: this.isDrifting, held: found, onClick: isSelected && (() => isAdding ? this.deselect(found.clip, found.note) : this.narrow(found)) };
+			this.drag = { ...drag, type: "move", tool: this.studio.input.chosenTool, held: found, onClick: isSelected && (() => isAdding ? this.deselect(found.clip, found.note) : this.narrow(found)) };
 			this.activate(found.clip);
+			this.preview();
 		} else {
 			if (!isAdding) this.clear();
 			this.drag = { ...drag, type: "box", before: this.selection, onClick: (drag) => this.clickNothing(drag) };
@@ -561,7 +600,7 @@ export class NoteEditing {
 		this.studio.playback.seek(this.studio.input.snapTime(time, noSnap, [], this.studio.activeRow));
 	}
 
-	// Snaps the note and any others which were selected, like in Melodyne. With the drift tool it makes them flat instead. At the edge between two notes
+	// Snaps the note and any others which were selected, like in Melodyne. With the drift tool it makes them flat instead, and with the glide tool it makes those instant. At the edge between two notes
 	// it joins them, like clips. The first click only left the one which was clicked. If several were selected it's for all of them, so only a dotted line joins,
 	// as nothing shows where other edges are
 	doubleClick(e) {
@@ -569,6 +608,11 @@ export class NoteEditing {
 		if (mouseMatches("addClips", e)) return;
 		if (this.pressed.some((press) => press && press.reach > MOST_SHAKE)) return;
 		this.undoShaking();
+		const glide = this.glides.find({ x, y });
+		if (glide) {
+			this.glides.toggle([glide]);
+			return;
+		}
 		const [first] = this.pressed;
 		const edge = this.findEdge({ x, y });
 		const isCut = edge.some(({ clip, notes: [{ end }] }) => clip.noteEdges && clip.noteEdges.cuts.some((time) => isSameEdge(time, end)));
@@ -587,6 +631,7 @@ export class NoteEditing {
 		this.selection = first ? first.selection : now;
 		if (!this.isSelected(found.clip, found.note)) this.selection = now;
 		if (this.isDrifting) this.toggleDrift();
+		else if (this.glides.isActive) this.glides.toggle(this.glides.selected);
 		else this.snap();
 	}
 
@@ -613,7 +658,9 @@ export class NoteEditing {
 		const point = this.getPoint(e);
 		this.hover = point;
 		if (!this.drag) {
-			this.roll.pianoNotes.style.cursor = this.roll.findNote(point.x, point.y) ? "ns-resize" : "text";
+			const glide = this.glides.find(point);
+			this.glides.light(glide);
+			this.roll.pianoNotes.style.cursor = glide && glide.side ? "ew-resize" : glide || this.roll.findNote(point.x, point.y) ? "ns-resize" : "text";
 			return;
 		}
 		Object.assign(this.drag, point, { noSnap: mouseMatches("ignoreSnap", e) });
@@ -621,15 +668,28 @@ export class NoteEditing {
 	}
 
 	apply() {
-		const { drag, roll } = this;
-		if (!drag) return;
+		if (!this.drag) return;
+		this.applyDrag(this.drag);
+		this.preview();
+	}
+
+	// Plays the note which was pressed, even if others move with it
+	preview() {
+		const { type, held, x } = this.drag;
+		if (type === "move") this.studio.notePreview.update(held.clip.id, held.note, this.roll.view.toTime(x));
+	}
+
+	applyDrag(drag) {
+		const { roll } = this;
 		drag.press.reach = Math.max(drag.press.reach, Math.abs(drag.x - drag.startX), Math.abs(drag.y - drag.startY));
 		if (!drag.hasMoved) {
-			const isFar = Math.abs(drag.y - drag.startY) >= DRAG_START || (drag.type === "box" && Math.abs(drag.x - roll.view.toX(drag.time)) >= DRAG_START);
+			const isSideways = drag.type === "box" || Boolean(drag.glide && drag.glide.side);
+			const isFar = (!(drag.glide && drag.glide.side) && Math.abs(drag.y - drag.startY) >= DRAG_START) || (isSideways && Math.abs(drag.x - roll.view.toX(drag.time)) >= DRAG_START);
 			if (!isFar) return;
 			drag.hasMoved = true;
-			if (drag.type === "move") {
+			if (drag.type !== "box") {
 				drag.plan = this.plan();
+				drag.glides = drag.glide ? [drag.glide] : this.glides.selected;
 				this.project.begin();
 			}
 		}
@@ -637,10 +697,18 @@ export class NoteEditing {
 			this.select(this.findInBox(drag), drag.before);
 			return;
 		}
-		if (drag.isDrifting) {
+		if (drag.glide && drag.glide.side) {
+			this.glides.dragSide(drag.glide, roll.view.toTime(drag.x) - drag.time);
+			return;
+		}
+		if (drag.type === "glide" || drag.tool === "glide") {
+			this.glides.drag(drag.glides, drag.startY - drag.y);
+			return;
+		}
+		if (drag.tool === "drift") {
 			const amount = (drag.startY - drag.y) * DRIFT_PER_PIXEL;
 			this.project.update((state) => this.addDrift(state, drag.plan, amount));
-			this.showDrift(Math.max(0, Math.min(WIDEST_DRIFT, drag.held.note.drift + amount)));
+			this.showDrift(limitDrift(drag.held.note.drift + amount));
 			return;
 		}
 		const number = toNumber(drag.held.note.pitch);
@@ -661,7 +729,8 @@ export class NoteEditing {
 			if (!this.drag) return;
 			const { pianoRoll } = this.roll;
 			const past = Math.min(0, this.drag.y) + Math.max(0, this.drag.y - pianoRoll.clientHeight);
-			if (this.drag.hasMoved && !this.drag.isDrifting && past !== 0) pianoRoll.scrollTop += past * SCROLL_SPEED;
+			const changesPitch = this.drag.type === "box" || (this.drag.type === "move" && !["drift", "glide"].includes(this.drag.tool));
+			if (this.drag.hasMoved && changesPitch && past !== 0) pianoRoll.scrollTop += past * SCROLL_SPEED;
 			this.scrollNearEdges();
 		});
 	}
@@ -670,8 +739,10 @@ export class NoteEditing {
 		const { drag } = this;
 		this.drag = null;
 		if (!drag) return;
-		if (drag.type === "move" && drag.hasMoved) this.project.commit();
-		else if (drag.onClick && !drag.hasMoved) drag.onClick(drag);
+		this.studio.notePreview.stop();
+		const wasListening = drag.type === "move" && drag.press.reach > MOST_SHAKE; // Moving sideways only plays it, so it isn't a click
+		if (drag.type !== "box" && drag.hasMoved) this.project.commit();
+		else if (drag.onClick && !drag.hasMoved && !wasListening) drag.onClick(drag);
 		this.roll.view.queueDraw();
 	}
 
@@ -680,6 +751,7 @@ export class NoteEditing {
 		const { drag } = this;
 		this.drag = null;
 		if (!drag) return false;
+		this.studio.notePreview.stop();
 		this.stopLingering();
 		if (drag.type === "box") {
 			this.selection = drag.before;

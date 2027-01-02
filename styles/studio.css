@@ -92,7 +92,7 @@ header {
 	cursor: default;
 }
 
-#tools, #zoomIn, #time {
+#tools, #driftTool, #zoomIn, #time {
 	margin-left: 12px;
 }
 
@@ -260,6 +260,10 @@ header {
 
 .picture.drift {
 	mask-image: url("../icons/studio/drift.svg");
+}
+
+.picture.glide {
+	mask-image: url("../icons/studio/glide.svg");
 }
 
 .picture.ripple {
@@ -1817,6 +1821,7 @@ dialog::backdrop {
 #pianoKeys {
 	flex: none;
 	height: 100%;
+	touch-action: none;
 	width: var(--header-width);
 }
 

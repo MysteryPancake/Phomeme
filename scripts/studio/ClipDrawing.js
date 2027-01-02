@@ -3,24 +3,26 @@
 
 import { getWordKey } from "../mixing/Corpus.js";
 import { clipEnd, findById, fromRecordingTime, getSourceEnd, getStretch, removeExtension, toRecordingTime, TRACK_COLORS } from "./Clips.js";
-import { getClipSound, getGains, getNaturalMiddle } from "./Crossfades.js";
+import { getClipSound, getGains, getMix, getNaturalMiddle } from "./Crossfades.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
 import { isLabelInside } from "./Labels.js";
 import { getClipFiles, KINDS } from "./Recordings.js";
 import { getScaleLines, toHeight } from "../audio/Spectrum.js";
-import { findReach, LOWEST_PITCH, measurePitch } from "./PitchLines.js";
+import { findFirst, findReach, LOWEST_PITCH, measurePitch } from "./PitchLines.js";
 import { renderDefaults, windows } from "../psola/Psola.js";
 import { findFirstLabel } from "./Transcripts.js";
 
 export const NAME_HEIGHT = 17;
 export const TIER_HEIGHT = 16;
 export const SMALLEST_LABEL = 9; // Pixels before a label gets lines and text
+export const BRACKET_WIDTH = 2;
+export const LONGEST_ARM = 12; // Pixels for the top and bottom of brackets
 export const DOT_SPACING = 3; // Pixels for each dot between clips, and each space
 export const MOST_SAMPLES = 30; // For each pixel, before the dots on peaks would run together
 const MOST_WINDOW_SAMPLES = 20; // The same for PSOLA windows, which overlap
 const WINDOW_STEP = 2; // Pixels between the points of each one
 const LONGEST_PIXEL = 0.05; // Seconds in each pixel, before the pitch line would scribble over itself
-const DOT_SIZE = 3; // Pixels from the middle to the edge
+const DOT_SIZE = 2; // Pixels from the middle to the edge
 const SCALE_GAP = 24; // The least room between lines on the spectrogram
 const LABEL_ROOM = 16; // The height of their labels, above each line
 const UNKNOWN_MATCH = 0.4; // How alike two clips are, before it's known. This sets the shape of their fade, see getGains
@@ -35,6 +37,18 @@ const SAME_PEAK = 0.0002; // Seconds. Rounding can put a peak on both sides of w
 // Everything about a run from findRuns besides which part of the recording it is
 function describeSettings({ start, end, at, ...settings }) {
 	return JSON.stringify(settings);
+}
+
+// The pitch of every peak which doesn't have one yet, as measurePitch gives. The others can be from the recording instead of the sound, so how far apart they are from
+// these means nothing
+function measureUnknown(dots) {
+	const measured = dots.map(() => ({ pitch: null, isStart: true }));
+	for (let i = 0; i < dots.length; i++) {
+		const from = i;
+		while (i < dots.length && dots[i].pitch === undefined) i++;
+		if (i > from) measured.splice(from, i - from, ...measurePitch(dots.slice(from, i).map(({ time }) => time)));
+	}
+	return measured;
 }
 
 // Where one clip takes over from another while they fade, as a time. Everything below their names changes there
@@ -67,6 +81,14 @@ export function setSize(canvas) {
 	context.font = FONT;
 	context.textBaseline = "middle";
 	return { context, width, height };
+}
+
+// A [ or ] with its back at a pixel. The arm is how far it reaches inwards, including the back. None of it overlaps, as it's usually see-through
+export function drawBracket(context, x, top, height, arm, isStart, thickness = BRACKET_WIDTH) {
+	context.fillRect(isStart ? x : x - thickness, top, thickness, height);
+	for (const y of [top, top + height - thickness]) {
+		context.fillRect(isStart ? x + thickness : x - arm, y, arm - thickness, thickness);
+	}
 }
 
 export class ClipDrawing {
@@ -356,7 +378,7 @@ export class ClipDrawing {
 	}
 
 	// The last sound which was finished for a clip, moved and stretched to where the same parts of the recording are now. It's like what
-	// getWave returns, along with the { from, to } it covers in the project, and isSame if it has the same settings, so only which part it covers can be different. Null if there isn't one, or it isn't needed.
+	// getWave returns, along with the run it was made from, the { from, to } it covers in the project, and isSame if it has the same settings, so only which part it covers can be different. Null if there isn't one, or it isn't needed.
 	// While dragging, sounds are finished after the clip has already changed again, so this remembers everything which was asked for since
 	getLastWave(clip) {
 		const { shifter } = this.library;
@@ -379,27 +401,29 @@ export class ClipDrawing {
 		const rate = sound.sampleRate * stretch; // Samples for each second of the recording
 		const [from, to] = [start, end].map((time) => fromRecordingTime(clip, time)).sort((a, b) => a - b);
 		return {
-			buffer: sound, peaks: shifter.getPeaks(sound), rate: rate / getStretch(clip), isBackwards: Boolean(clip.reversed) !== isReversed, marks: shifter.getMarks(sound), reaches: shifter.getReaches(sound), from: from, to: to, isSame: describeSettings(last.run) === describeSettings(run),
+			run: last.run, buffer: sound, peaks: shifter.getPeaks(sound), rate: rate / getStretch(clip), isBackwards: Boolean(clip.reversed) !== isReversed, marks: shifter.getMarks(sound), reaches: shifter.getReaches(sound), from: from, to: to, isSame: describeSettings(last.run) === describeSettings(run),
 			toSample: (time) => (isReversed ? end - toRecordingTime(clip, time) : toRecordingTime(clip, time) - start) * rate,
 			toTime: (sample) => fromRecordingTime(clip, isReversed ? end - sample / rate : start + sample / rate)
 		};
 	}
 
-	// Both sides of a fade, or null if something isn't ready. While dragging, a rough one is made for every frame. That's too slow for long fades, which wait until they're let go of
+	// Both sides of a fade, or null if something isn't ready. While dragging, a rough one is made for every frame. That's too slow for long fades, which wait until they're let go of.
+	// Rough ones are also made while the sound of either clip is, or the fade would change back for a moment after letting go
 	getFade(fade) {
 		const { isChanging, state } = this.project;
 		const { shifter, crossfades } = this.library;
-		if (isChanging && (fade.end - fade.start > LONGEST_DRAGGED || !crossfades.isKnown(state, fade, this.runs))) return null;
 		const clips = [fade.first, fade.second];
+		const isRough = isChanging || clips.some((clip) => clip && this.runs.has(clip.id) && !shifter.find(this.runs.get(clip.id)));
+		if (isRough && (fade.end - fade.start > LONGEST_DRAGGED || !crossfades.isKnown(state, fade, this.runs))) return null;
 		const sounds = clips.map((clip) => {
 			if (!clip) return null;
 			const run = this.runs.get(clip.id);
 			const buffer = run ? shifter.find(run) : this.getAudio(clip).buffer;
-			if (run && !buffer && isChanging) return this.getLastSound(clip, fade);
+			if (run && !buffer) return this.getLastSound(clip, fade);
 			return buffer && getClipSound(clip, run, buffer, buffer.sampleRate);
 		});
 		if (sounds.some((sound, i) => clips[i] && !sound)) return null;
-		return crossfades.make(state, fade, this.runs, sounds, sounds.find(Boolean).buffer.sampleRate, shifter.interpolation, isChanging);
+		return crossfades.make(state, fade, this.runs, sounds, sounds.find(Boolean).buffer.sampleRate, shifter.interpolation, isRough);
 	}
 
 	// The last finished sound of a shifted clip, for a fade which is being dragged. It's like what getClipSound returns, or null if it can't be used.
@@ -467,7 +491,7 @@ export class ClipDrawing {
 	}
 
 	// What to draw for a clip, from getWaves, along with the { volume } of each piece in decibels. Where it's fading into another clip it's both of them together,
-	// with "others" being the pieces of the other clip if they haven't been mixed yet, and "fade" being the fade if they have
+	// with "others" being the pieces of the other clip if they haven't been mixed yet, and "fade" being the fade if they have. "unmixed" is the fade if they haven't
 	getShownWaves(clip, left, right) {
 		const pieces = [];
 		const { before, after } = this.edges.get(clip.id) || {};
@@ -481,7 +505,7 @@ export class ClipDrawing {
 			}
 			const other = fade && (fade.first.id === clip.id ? fade.second : fade.first);
 			const others = other && !this.getAudio(other).isMissing ? this.getWaves(other, from, to).map((piece) => ({ ...piece, volume: other.volume })) : [];
-			pieces.push(...this.getWaves(clip, from, to).map((piece) => ({ ...piece, volume: clip.volume, others: others })));
+			pieces.push(...this.getWaves(clip, from, to).map((piece) => ({ ...piece, volume: clip.volume, others: others, unmixed: other && fade })));
 		};
 		add(left, start, before);
 		add(start, end, null);
@@ -648,35 +672,110 @@ export class ClipDrawing {
 
 	// The pitch of what's heard, as a list of { time, pitch, isStart } in the project, for the line on the piano roll. They're the same peaks as the dots on the waveform, so anything which
 	// moves those changes this too, such as fades. While the sound of a changed note is being made its dots are out of date, so those are worked out
-	// from the recording, where getPitch gets the pitch and time of each one
+	// from the recording, where getPitch gets the pitch and time of each one, and its clip.
+	// Clips which fade into each other have one line, so the peaks just past the fade come from the other clip. Without those, each would have another pitch at its edge
 	getHeardPitch(clip, file, left, right, getPitch) {
 		const reach = BESIDE / this.zoom;
+		const { before, after } = this.edges.get(clip.id) || {};
+		const peaks = this.findHeardPeaks(clip, file, left, right, getPitch).filter(({ time }) => !(before && before.first && time < before.start) && !(after && after.second && time >= after.end));
+		for (const [fade, other, edge] of [[before, before && before.first, before && this.toX(before.start) - reach], [after, after && after.second, after && this.toX(after.end)]]) {
+			if (!other || this.getAudio(other).isMissing || edge > right + reach || edge + reach < left - reach) continue;
+			const [start, end] = [edge, edge + reach].map((x) => this.toTime(x));
+			const found = this.findHeardPeaks(other, this.library.get(this.getFiles(other).audio), edge, edge + reach, getPitch);
+			peaks.push(...found.filter(({ time }) => time >= start && time < end && (time < fade.start || time >= fade.end)));
+		}
+		const found = peaks.sort((a, b) => a.time - b.time);
+		const dots = found.filter(({ time }, i) => i === 0 || time - found[i - 1].time > SAME_PEAK);
+		const measured = measureUnknown(dots);
+		return dots.map(({ time, pitch, period }, i) => {
+			if (pitch === undefined && i > 0 && dots[i - 1].pitch === undefined) return { time: time, ...measured[i] };
+			// Peaks further apart than their pitch have noise or silence between them
+			const periods = [i - 1, i].map((j) => j < 0 ? 0 : dots[j].period ?? (measured[j].pitch ? 1 / measured[j].pitch : 0));
+			return { time: time, pitch: pitch ?? measured[i].pitch, isStart: i === 0 || time - dots[i - 1].time >= LONGEST_PERIOD * Math.max(...periods) };
+		}).filter(({ pitch }) => pitch !== null);
+	}
+
+	// The peaks of one clip, as a list of { time, pitch, period }. The last two are only there if its sound doesn't have its own peaks
+	findHeardPeaks(clip, file, left, right, getPitch) {
+		const reach = BESIDE / this.zoom;
 		const peaks = [];
-		for (const { wave, left: from, right: to, fade } of this.getShownWaves(clip, Math.max(this.toX(clip.start), left - reach), Math.min(this.toX(clipEnd(clip)), right + reach))) {
+		for (const { wave, left: from, right: to, fade, unmixed } of this.getShownWaves(clip, Math.max(this.toX(clip.start), left - reach), Math.min(this.toX(clipEnd(clip)), right + reach))) {
 			const [start, end] = [from, to].map((x) => this.toTime(x));
 			// The line carries on to the edges of the clip, so there's no hole where it was split
-			const earliest = !fade && start - clip.start < SAME_PEAK ? start - BESIDE : start;
-			const latest = !fade && clipEnd(clip) - end < SAME_PEAK ? end + BESIDE : end;
+			const earliest = start - clip.start < SAME_PEAK ? start - BESIDE : start;
+			const latest = clipEnd(clip) - end < SAME_PEAK ? end + BESIDE : end;
 			const add = (time, known) => {
 				if (time >= earliest && time < latest) peaks.push({ time: time, ...known });
 			};
-			if (wave.marks && (fade ? [fade.first, fade.second] : [clip]).every((clip) => this.hasRightPitch(clip))) {
+			const isRight = (fade ? [fade.first, fade.second] : [clip]).every((clip) => this.hasRightPitch(clip));
+			if (unmixed || (fade && !isRight)) {
+				for (const { time, ...known } of this.estimateFade(fade || unmixed, fade ? wave : null, getPitch)) add(time, known);
+				continue;
+			}
+			if (wave.marks && isRight) {
 				for (const mark of wave.marks) add(wave.toTime(mark));
 				continue;
 			}
 			const [first, last] = [start, end].map((time) => toRecordingTime(clip, time)).sort((a, b) => a - b);
 			for (const { times, pitches } of this.library.pitchLines.find(file, first, last)) {
-				times.forEach((time, i) => add(fromRecordingTime(clip, time), { pitch: getPitch(pitches[i], time), period: getStretch(clip) / pitches[i] }));
+				times.forEach((time, i) => add(fromRecordingTime(clip, time), { pitch: getPitch(pitches[i], time, clip), period: getStretch(clip) / pitches[i] }));
 			}
 		}
-		const found = peaks.sort((a, b) => a.time - b.time);
-		const dots = found.filter(({ time }, i) => i === 0 || time - found[i - 1].time > SAME_PEAK);
-		const measured = measurePitch(dots.map(({ time }) => time));
-		return dots.map(({ time, pitch, period }, i) => {
-			// Peaks further apart than their pitch have noise or silence between them
-			const isKnown = period !== undefined && i > 0 && dots[i - 1].period !== undefined;
-			return { time: time, pitch: pitch ?? measured[i].pitch, isStart: isKnown ? time - dots[i - 1].time >= LONGEST_PERIOD * Math.max(period, dots[i - 1].period) : measured[i].isStart };
-		}).filter(({ pitch }) => pitch !== null);
+		return peaks;
+	}
+
+	// The same for a whole fade between two clips whose sound isn't ready. Both clips get the same ones. If there's a rough fade, made from the last finished sounds, its
+	// peaks are used with however much the pitch has changed since. Fitting a whole number of periods bends the pitch, and only those peaks know how.
+	estimateFade(fade, wave, getPitch) {
+		const clips = [fade.first, fade.second];
+		const getNow = this.createGlide(fade, clips, getPitch);
+		if (wave) {
+			const getLast = this.createGlide(fade, clips.map((clip) => {
+				const last = this.getLastWave(clip);
+				return last ? last.run : clip;
+			}), getPitch);
+			const times = wave.marks.map((mark) => wave.toTime(mark));
+			return measurePitch(times).flatMap(({ pitch }, i) => {
+				if (pitch === null) return [];
+				const [now, last] = [getNow(times[i]), getLast(times[i])];
+				return [{ time: times[i], pitch: now && last ? pitch * now / last : pitch, period: 1 / pitch }];
+			});
+		}
+		return clips.flatMap((clip) => this.findRecorded(clip, fade).flatMap(({ times, pitches }) => times.map((time, i) => {
+			const place = fromRecordingTime(clip, time);
+			return { time: place, pitch: getNow(place), period: getStretch(clip) / pitches[i] };
+		}))).filter(({ pitch }) => pitch !== null);
+	}
+
+	// What's known about the pitch of a clip's recording during a fade
+	findRecorded(clip, { start, end }) {
+		const [first, last] = [start, end].map((time) => toRecordingTime(clip, time)).sort((a, b) => a - b);
+		return this.library.pitchLines.find(this.library.get(this.getFiles(clip).audio), first, last);
+	}
+
+	// Returns a function which gives the pitch at a time during a fade, going from one clip to the other like alignVoices does. It's null if neither has a voice there.
+	// The settings are the notes and pitch of each clip, for getPitch
+	createGlide(fade, settings, getPitch) {
+		const [middle, match] = [this.getMiddle(fade), this.getMatch(fade)];
+		const sides = [fade.first, fade.second].map((clip, side) => {
+			const lines = this.findRecorded(clip, fade);
+			return (time) => {
+				const place = toRecordingTime(clip, time);
+				for (const { times, pitches } of lines) {
+					const next = findFirst(times, place);
+					const [before, after] = [next - 1, next].map((i) => i >= 0 && i < times.length && Math.abs(times[i] - place) < LONGEST_PERIOD / pitches[i] ? i : null);
+					if (before === null && after === null) continue;
+					const progress = before === null ? 1 : after === null ? 0 : (place - times[before]) / (times[after] - times[before]);
+					return getPitch(pitches[before ?? after] * (1 - progress) + pitches[after ?? before] * progress, place, settings[side]);
+				}
+				return null;
+			};
+		});
+		return (time) => {
+			const [first, second] = sides.map((getSide) => getSide(time));
+			if (first === null || second === null) return first ?? second;
+			return first + (second - first) * getMix((time - fade.start) / (fade.end - fade.start), middle, match);
+		};
 	}
 
 	// It's on the same scale as the spectrogram, so it follows the lowest harmonic of the voice. The outline makes it stand out from the

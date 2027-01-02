@@ -18,6 +18,7 @@ import { Snippets } from "./Snippets.js";
 const DATA = new URL("../../data/mixing/", import.meta.url);
 const PREVIEW_FADE = 0.004; // Seconds, so listening to part of a recording doesn't click
 const LIMIT = 20; // How many alternatives to list
+const TYPED_LIMIT = 8; // The same for something which isn't a sentence yet
 const LONGEST_SLICE = 10; // Milliseconds of searching before the page can do something else
 const LONGEST_SEARCH = 1000; // Milliseconds of searching before a few alternatives are enough
 const LONGEST_PREVIEW = 12; // Words. Longer sentences only play what was changed
@@ -217,14 +218,19 @@ export class Mixing {
 		this.studio.setStatus(messages.join(". ") || "Ready", isProblem);
 	}
 
-	// Puts a new sentence at the playhead and selects it. The options are for addSentence
-	add(text, options) {
+	// Puts a new sentence at the playhead, or somewhere else, and selects it. The options are for addSentence. Returns whether it could
+	add(text, options, row = this.studio.activeRow, start = this.view.playhead) {
 		const voices = this.getVoices(options.sources);
-		this.insert(this.studio.activeRow, options.sources, (state, trackId) => addSentence(state, text, trackId, this.view.playhead, voices, options));
+		return this.insert(row, options.sources, (state, trackId) => addSentence(state, text, trackId, start, voices, options));
 	}
 
-	// Adds an alternative as a sentence of its own, for dropping it on the timeline. The target is what it's for, from getSelected
+	// Adds an alternative as a sentence of its own, for dropping it on the timeline. The target is what it's for, from getSelected. Without a
+	// sentence, it's for what was typed in the panel
 	placeAlternative({ sentence }, option, row, start) {
+		if (!sentence) {
+			this.panel.placeTyped(option, row, start);
+			return;
+		}
 		const voices = this.getVoices(sentence.sources);
 		this.insert(row, sentence.sources, (state, trackId) => addAlternative(state, sentence, option, trackId, start, voices));
 	}
@@ -241,12 +247,13 @@ export class Mixing {
 		});
 		if (!isPossible) {
 			this.studio.setStatus(this.explain(sources), true);
-			return;
+			return false;
 		}
 		this.studio.activateRow(row);
 		this.select(id);
 		if (isFirst) this.view.keepShowingAll();
 		this.describe(id);
+		return true;
 	}
 
 	// What changeText would replace: everything from the first selected word to the last
@@ -415,8 +422,15 @@ export class Mixing {
 
 	/* Alternatives */
 
-	getTextAlternatives(text, sources, limit) {
-		return getTextAlternatives(text, this.getVoices(sources), limit);
+	// For something which was typed but isn't a sentence yet, as { options, message }. The message is any problem, or which words were guessed
+	getTextAlternatives(text, sources) {
+		if (this.getRecordings(sources).length === 0) return { options: [], message: this.explain(sources) };
+		const { options, unknown, guessed } = getTextAlternatives(text, this.getVoices(sources), TYPED_LIMIT);
+		let message = "";
+		if (unknown.length > 0) message = `Can't guess how to say: ${unknown.join(", ")}. Type phonemes instead, such as JH EH F`;
+		else if (options.length === 0) message = "Nothing in the recordings can say that";
+		else if (guessed.length > 0) message = describeGuesses(guessed);
+		return { options: options, message: message };
 	}
 
 	// What a sentence would sound like with different text, as runs to play. This is done to a copy, so nothing changes. Only the part which

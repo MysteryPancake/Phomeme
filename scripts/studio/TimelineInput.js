@@ -25,7 +25,7 @@ export class TimelineInput {
 		this.ripplesAllTracks = true; // Whether ripple edits move the clips on every track, or only the edited ones
 		this.canSnap = false; // To the grid
 		this.snapsTo = { clips: true, words: true, phonemes: true }; // These work without the grid, but only when they're close
-		this.chosenTool = "select"; // Or "slip", which moves the recording inside clips instead of the clips, or "ripple", where trimming a clip also moves the ones after it, or "drift", which is for the piano roll
+		this.chosenTool = "select"; // Or "slip", which moves the recording inside clips instead of the clips, or "ripple", where trimming a clip also moves the ones after it, or "drift" or "glide", which are for the piano roll
 		this.hover = null; // Where the mouse last was
 		this.drag = null;
 		this.rulerDrag = null;
@@ -46,9 +46,9 @@ export class TimelineInput {
 		return Boolean(this.drag && this.drag.type !== "range");
 	}
 
-	// The others are for clips, so they do nothing to a recording. The drift tool is only for notes, so clips can still be selected
+	// The others are for clips, so they do nothing to a recording. The drift and glide tools are only for notes, so clips can still be selected
 	get tool() {
-		return this.view.isSingle || this.chosenTool === "drift" ? "select" : this.chosenTool;
+		return this.view.isSingle || ["drift", "glide"].includes(this.chosenTool) ? "select" : this.chosenTool;
 	}
 
 	// Whether moving an edge also moves later clips. That's the only difference between the ripple edit tool and the select tool, and the key for changing one

@@ -8,6 +8,7 @@ import { VoiceAudio } from "../../scripts/psola/VoiceAudio.js";
 import { findLikelyPath } from "../../scripts/psola/Pyin.js";
 import { createInterpolator, interpolations } from "../../scripts/audio/Resample.js";
 import { alignVoices, findChains } from "../../scripts/psola/Joins.js";
+import { GrainLoop } from "../../scripts/psola/GrainLoop.js";
 import { Kind } from "../../scripts/psola/PitchMarks.js";
 import { getNeeded, VoiceRegions } from "../../scripts/psola/VoiceRegions.js";
 
@@ -177,6 +178,39 @@ function findFormant(samples, low, high) {
 	return best;
 }
 
+// Repeating one peak of a voice, for hearing notes while they're held
+function checkLoops(check) {
+	const vowel = Float32Array.from(createVowel(1, (x) => 120 + 40 * x));
+	const [peaks] = new Psola([vowel], sampleRate).detection.findChains();
+	const marks = peaks.slice(1, -1).map((peak, i) => ({ source: peak, before: peak - peaks[i], after: peaks[i + 2] - peak }));
+	const play = function(targets, settings = {}, size = 128) {
+		const loop = new GrainLoop(sampleRate, { channels: [vowel], first: 0, marks: marks, formants: 1, window: "hann", interpolation: "sinc16", blend: true, ...settings });
+		const outputs = [0, 1].map(() => new Float32Array(Math.floor(sampleRate * 0.5 / size) * size));
+		for (let start = 0; start < outputs[0].length; start += size) {
+			const { position, pitch } = targets(start / outputs[0].length);
+			loop.moveTo(position, pitch);
+			loop.read(outputs.map((samples) => samples.subarray(start, start + size)));
+		}
+		return outputs;
+	};
+	const pitches = [60, 140, 300].map((pitch) => [pitch, middlePitch(play(() => ({ position: 20000, pitch: pitch }))[0])]);
+	check("A held peak repeats at any pitch", pitches.every(([wanted, found]) => Math.abs(cents(found, wanted)) < 5), pitches.map(([, found]) => `${found.toFixed(1)} Hz`).join());
+	const moved = play((progress) => ({ position: 20000, pitch: progress < 0.5 ? 140 : 210 }))[0];
+	const soon = middlePitch(moved.slice(moved.length / 2 + sampleRate * 0.03).slice(0, 3000));
+	check("A new pitch is reached within 0.03 seconds", Math.abs(cents(soon, 210)) < 10, `${soon.toFixed(1)} Hz`);
+	const formants = [1, 1.3].map((formants) => findFormant(play(() => ({ position: 20000, pitch: 140 }), { formants: formants })[0], 400, 1100));
+	check("Held peaks have their formants shifted", Math.abs(formants[1] / formants[0] - 1.3) < 0.08, formants.join(" and "));
+	const shapes = windowNames.map((window) => play(() => ({ position: 20000, pitch: 200 }), { window: window })[0]);
+	check("Held peaks use the chosen window", shapes.slice(1).every((samples) => largestDifference(samples, shapes[0]) > 1e-3), windowNames.join());
+	const scrub = (progress) => ({ position: 5000 + Math.floor(progress * 8) * 4000, pitch: progress < 0.5 ? 120 : 240 });
+	const getJump = (samples) => samples.reduce((most, value, i) => i === 0 ? 0 : Math.max(most, Math.abs(value - samples[i - 1])), 0);
+	const [left, right] = play(scrub);
+	check("Moving through a voice has no clicks", getJump(left) < getJump(vowel) * 1.5 && largestDifference(left, right) === 0, `${getJump(left).toFixed(3)}, was ${getJump(vowel).toFixed(3)}`);
+	const [short, long] = [128, 441].map((size) => play(() => ({ position: 20000, pitch: 200 }), {}, size)[0].slice(0, 20000));
+	const difference = largestDifference(short, long);
+	check("The size of the blocks doesn't matter", difference < 1e-6, `Largest difference: ${difference.toExponential(1)}`);
+}
+
 // Returns a list of { name, passed, detail }
 // Only searching the parts of a recording which are used
 function checkRegions(check) {
@@ -343,10 +377,24 @@ function checkJoins(check) {
 	const offsets = ["linear", "sinc16"].map((interpolation) => Math.abs(getLevel(alignVoices(voice, high, from, to, { interpolation })[0]) - getLevel(voice)));
 	check("Joining doesn't add a constant offset, even when it's drawn roughly", Math.max(...offsets) < 2e-3, offsets.map((offset) => offset.toExponential(1)).join(", "));
 	const margin = 0.02 * sampleRate;
-	const isSame = (made, original, start, end) => largestDifference(made.channels[0].subarray(start, end), original.channels[0].subarray(start, end)) < 1e-5;
+	// Windows beside the first peak can get slightly narrower, which corrects their level by a tiny amount
+	const isSame = (made, original, start, end) => largestDifference(made.channels[0].subarray(start, end), original.channels[0].subarray(start, end)) < 3e-5;
 	check("The sound outside a join stays the same", isSame(glide[0], voice, 0, from) && isSame(glide[1], high, to, sampleRate) && isSame(glide[1], high, 0, from - margin) && isSame(glide[0], voice, to + margin, sampleRate));
 	const hiss = { channels: [Float32Array.from(createHiss(1))], marks: [] };
 	check("There's nothing to line up without two voices", alignVoices(voice, hiss, from, to) === null && alignVoices(hiss, hiss, from, to) === null && alignVoices(voice, high, from, from + 100) === null);
+	// The second voice stops and starts again, while the first carries on
+	const words = { channels: [high.channels[0].slice()], marks: high.marks.filter((mark) => mark < 0.42 * sampleRate || mark > 0.5 * sampleRate) };
+	words.channels[0].fill(0, 0.425 * sampleRate, 0.495 * sampleRate);
+	const several = alignVoices(voice, words, 0.2 * sampleRate, 0.8 * sampleRate);
+	const countShared = (start, end) => {
+		const inside = several[1].marks.filter((mark) => mark > start * sampleRate && mark < end * sampleRate);
+		return [inside.filter((mark) => several[0].marks.includes(mark)).length, inside.length];
+	};
+	const counts = [countShared(0.21, 0.41), countShared(0.51, 0.79)];
+	check("Every time both have a voice is lined up, not only the longest", counts.every(([shared, all]) => all > 20 && shared === all), counts.map((list) => list.join(" of ")).join(", "));
+	const steps = several[0].marks.filter((mark) => mark > 0.15 * sampleRate && mark < 0.6 * sampleRate);
+	const jumps = steps.slice(2).map((mark, i) => Math.abs(12 * Math.log2((mark - steps[i + 1]) / (steps[i + 1] - steps[i]))));
+	check("The voice which carries on stays in step between them", Math.max(...jumps) < 2, `Largest change ${Math.max(...jumps).toFixed(2)} semitones`);
 	check("Peaks are split where the voice stops", findChains([10, 20, 30, 200, 210, 220, 230, 500]).map((chain) => chain.length).join() === "3,4");
 }
 
@@ -560,6 +608,7 @@ export function runChecks() {
 	check("Stretching never repeats the start of a \"t\"", caught && repeats.length === 0, `${caught ? "Found" : "Missed"} the burst, ${repeats.length} repeat(s)`);
 	checkRegions(check);
 	checkChanges(check);
+	checkLoops(check);
 	checkJoins(check);
 	return results;
 }

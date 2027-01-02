@@ -36,6 +36,7 @@
 					<button id="slipTool" class="icon" title="Slip tool" aria-label="Slip tool" aria-pressed="false"><span class="picture slip"></span></button>
 					<button id="rippleTool" class="icon" title="Ripple edit tool" aria-label="Ripple edit tool" aria-pressed="false"><span class="picture ripple"></span></button>
 					<button id="driftTool" class="icon" title="Pitch drift tool" aria-label="Pitch drift tool" aria-pressed="false"><span class="picture drift"></span></button>
+					<button id="glideTool" class="icon" title="Pitch glide tool" aria-label="Pitch glide tool" aria-pressed="false"><span class="picture glide"></span></button>
 				</div>
 				<button id="zoomIn" class="icon" title="Zoom in" aria-label="Zoom in"><span class="picture zoom-in"></span></button>
 				<button id="zoomOut" class="icon" title="Zoom out" aria-label="Zoom out"><span class="picture zoom-out"></span></button>
@@ -90,15 +91,18 @@
 			</div>
 			<div id="sentencePanel" class="panel">
 				<div id="sentenceSettings" class="settings" hidden>
-					<input type="text" id="sentenceWords" aria-label="Selected words" autocomplete="off">
-					<label class="field" title="How much it matters that the same sounds come before">Before <input type="text" id="sentenceBefore" class="time" autocomplete="off" spellcheck="false"></label>
-					<label class="field" title="How much it matters that the same sounds come after">After <input type="text" id="sentenceAfter" class="time" autocomplete="off" spellcheck="false"></label>
-					<label class="field" title="How much it matters that the length is normal">Duration <input type="text" id="sentenceDuration" class="time" autocomplete="off" spellcheck="false"></label>
-					<label class="field" title="How much to avoid cutting between recordings">Fewer cuts <input type="text" id="sentenceCuts" class="time" autocomplete="off" spellcheck="false"></label>
-					<label class="field" title="How long clips fade into each other for">Fade <input type="text" id="sentenceFade" class="time" autocomplete="off" spellcheck="false"></label>
-					<label class="tick"><input type="checkbox" id="sentenceWholeWords">Whole words</label>
-					<label class="tick"><input type="checkbox" id="sentenceSimilar">Similar phonemes</label>
-					<label class="field">Say as <input type="text" id="sentenceSay" autocomplete="off" spellcheck="false"></label>
+					<div class="field" title="Which recordings it can use">Use <button id="sentencePack" class="dropdown" aria-label="Use" aria-haspopup="menu" aria-expanded="false"><span></span></button></div>
+					<input type="text" id="sentenceWords" placeholder="Type a sentence, word or phoneme" aria-label="Words" autocomplete="off">
+					<div id="sentenceTuning" class="settings">
+						<label class="field" title="How much it matters that the same sounds come before">Before <input type="text" id="sentenceBefore" class="time" autocomplete="off" spellcheck="false"></label>
+						<label class="field" title="How much it matters that the same sounds come after">After <input type="text" id="sentenceAfter" class="time" autocomplete="off" spellcheck="false"></label>
+						<label class="field" title="How much it matters that the length is normal">Duration <input type="text" id="sentenceDuration" class="time" autocomplete="off" spellcheck="false"></label>
+						<label class="field" title="How much to avoid cutting between recordings">Fewer cuts <input type="text" id="sentenceCuts" class="time" autocomplete="off" spellcheck="false"></label>
+						<label class="field" title="How long clips fade into each other for">Fade <input type="text" id="sentenceFade" class="time" autocomplete="off" spellcheck="false"></label>
+						<label class="tick"><input type="checkbox" id="sentenceWholeWords">Whole words</label>
+						<label class="tick"><input type="checkbox" id="sentenceSimilar">Similar phonemes</label>
+						<label class="field">Say as <input type="text" id="sentenceSay" autocomplete="off" spellcheck="false"></label>
+					</div>
 					<div id="sentenceAlternatives" class="alternatives" role="listbox" aria-label="Alternatives" hidden></div>
 					<p class="message" role="status"></p>
 				</div>
@@ -183,9 +187,10 @@
 							<dt>Change the height of every track</dt><dd>Hold Ctrl and scroll over the track list. Drag the bottom edge of a track to only change that one</dd>
 							<dt>Zoom or move sideways</dt><dd>Scroll over the tracks to zoom, or hold Shift to move sideways. The keys can be changed above</dd>
 							<dt>Move up or down the piano roll</dt><dd>Scroll over the piano keys, or hold Ctrl and scroll over the notes</dd>
+							<dt>Hear the pitch of a piano key</dt><dd>Hold it. Drag over the others to play them</dd>
 							<dt>Keep the notes on screen in view</dt><dd>Turn on Auto-Fit beside the piano keys. Moving up or down yourself lasts until you zoom or move sideways</dd>
-							<dt>Show the notes which aren't selected</dt><dd>Ghost notes are the grey ones, which can be turned off beside the piano keys. To change the notes of several tracks, select clips on each of them</dd>
-							<dt>Show only some of the notes</dt><dd>Drag over clips to select a range of time on one or more tracks. Every note it touches is shown. Click an empty part of the piano roll to see all of them again</dd>
+							<dt>Show the notes which aren't selected</dt><dd>Ghost notes are the grey ones, which can be turned off beside the piano keys. To change the notes of several clips, select all of them. With nothing selected, every note of the track can be changed</dd>
+							<dt>Show only some of the notes</dt><dd>Select some clips, or drag over them to select a range of time on one or more tracks. Every note it touches is shown. Click an empty part of the piano roll to see all of them again</dd>
 							<dt>Move the playhead on the piano roll</dt><dd>Click an empty part of it. Dragging selects notes instead</dd>
 							<dt>Select notes</dt><dd>Click one, or drag a box around several. Hold Ctrl or Shift to add or remove them</dd>
 							<dt>Change the pitch of notes</dt><dd>Drag them up or down, or press Up or Down. They move by whole rows unless Alt is held</dd>
@@ -194,7 +199,8 @@
 							<dt>Delete notes</dt><dd>Select them and press Delete, which cuts them out of their clip. Shift+Delete also closes the gap</dd>
 							<dt>Cut, copy and paste notes</dt><dd>Select them and press Ctrl+X or Ctrl+C. Ctrl+V pastes them as clips at the playhead</dd>
 							<dt>Join notes</dt><dd>Put the mouse near the edge of one and press J to join it to the note on that side, or select several and press J. If the mouse isn't over a note, it joins the one at the playhead. Double clicking the edge between two also works, unless several are selected and there's no dotted line. If their clip was split there, this joins the clips</dd>
-							<dt>Make the pitch of notes flatter or wilder</dt><dd>Choose the pitch drift tool and drag them down or up. Double click to make them flat, or to put them back if they already are</dd>
+							<dt>Make the pitch of notes flatter or wilder</dt><dd>Choose the pitch drift tool and drag them down or up. Dragging down past flat turns the pitch upside down. Double click to make them flat, or to put them back if they already are</dd>
+							<dt>Make the pitch change faster or slower between notes</dt><dd>Choose the pitch glide tool and drag where two notes meet down or up, even if they're in different clips, or drag a selected note to change all of them. Drag the left or right side of a glide to only move that side. Double click to make it instant, or to put it back if it already is</dd>
 							<dt>Snap notes to the piano keys</dt><dd>Double click one. If several are selected, all of them snap</dd>
 							<dt>Change the height of the piano keys</dt><dd>Hold Ctrl and scroll over them</dd>
 							<dt>Move a clip</dt><dd>Drag its name, or any word or phoneme’s label</dd>
@@ -222,6 +228,7 @@
 							<dt>Change the text of a word or phoneme</dt><dd>Double click its label in single view. This also updates every clip using the transcript</dd>
 							<dt>Move or select a whole sentence</dt><dd>Drag or click its title. Double click it to change its text or pack</dd>
 							<dt>Change words or phonemes in a clip</dt><dd>Select them, then type others in the Sentence panel, or click an alternative</dd>
+							<dt>Make a sentence in the Sentence panel</dt><dd>With nothing selected, choose what to use and type, then press Enter or click an alternative</dd>
 							<dt>Add an alternative as another sentence</dt><dd>Drag it from the Sentence panel to a track, or below the last one for a new track</dd>
 							<dt>Select the gap between clips</dt><dd>Double click it</dd>
 							<dt>Clear the range</dt><dd>Click a track, or Escape</dd>

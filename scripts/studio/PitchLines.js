@@ -32,7 +32,7 @@ export function measurePitch(times) {
 }
 
 // The first of some sorted times which is at or after another
-function findFirst(times, time) {
+export function findFirst(times, time) {
 	let [low, high] = [0, times.length];
 	while (low < high) {
 		const middle = (low + high) >> 1;

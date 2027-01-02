@@ -8,8 +8,13 @@ const SMALLEST_STEP = 1; // Semitones between two places, or they're the same no
 const SHORTEST_NOTE = 0.03; // Seconds. Anything shorter joins the note it touches
 const SAME_EDGE = 0.014; // Seconds between two times which mean the same edge. Under half of the shortest note, so it's never unclear which
 const FEWEST_PERIODS = 3; // Or it's probably not a voice
-const GLIDE = 0.04; // Seconds to move between two notes which touch, if they were shifted differently
-export const WIDEST_DRIFT = 4; // Times as far as it was recorded
+export const GLIDE = 0.04; // Seconds to move between two notes which touch, if they were shifted differently
+const SMALLEST_GLIDE = 0.5; // Semitones between two notes, or how long it takes to get there can't be measured
+const [SHORTEST_GLIDE, GLIDE_GROWTH, GLIDE_PLACES] = [0.01, 1.3, 24]; // Seconds, how much longer each length to try is, and how many places to try it
+const MOST_PEAKS = 60; // To compare with each of those
+const [FIRST_NUDGE, LAST_NUDGE, NUDGES] = [0.008, 0.0003, 3]; // Seconds, and how many times to try each size
+const GLIDE_REACH = 0.15; // Seconds to look on each side of the edge
+export const WIDEST_DRIFT = 10; // Times as far as it was recorded, either way up
 const SAME = 1e-6; // Seconds or ratio, for rounding errors
 
 export function toNumber(frequency) {
@@ -83,6 +88,16 @@ export function isSameEdge(a, b) {
 	return Math.abs(a - b) < SAME_EDGE;
 }
 
+// If the voice carries on from the peak before, without noise or silence between them
+function hasVoiceBefore(times, pitches, i) {
+	return i > 0 && i < times.length && times[i] - times[i - 1] < LONGEST_PERIOD / Math.min(pitches[i - 1], pitches[i]);
+}
+
+// If there's voice on both sides of a peak. The window around any other peak also has some of the noise beside it, such as an "s"
+export function isInsideVoice(times, pitches, i) {
+	return hasVoiceBefore(times, pitches, i) && hasVoiceBefore(times, pitches, i + 1);
+}
+
 // The closest peak to a time
 function findClosest(times, time, from, last) {
 	let closest = from;
@@ -98,7 +113,7 @@ export function findNotes(times, pitches, boundaries = [], { cuts: wanted = [], 
 	let next = 0; // Boundary
 	for (let from = 0, to; from < times.length; from = to) {
 		to = from + 1;
-		while (to < times.length && times[to] - times[to - 1] < LONGEST_PERIOD / Math.min(pitches[to - 1], pitches[to])) to++;
+		while (hasVoiceBefore(times, pitches, to)) to++;
 		if (to - from < FEWEST_PERIODS) continue;
 		const cuts = new Set(findSteps(times, numbers, from, to));
 		while (next < boundaries.length && boundaries[next] <= times[from]) next++;
@@ -175,7 +190,9 @@ export function areEdges(edges) {
 /* Changes to notes. A clip only stores those which were changed, as a list of { start, end, shift } in order. The shift is a ratio, and the times are in the recording,
 so it doesn't matter if the clip is trimmed, stretched or reversed. Lists are never edited, only replaced, as clips which were split share theirs.
 Notes with another drift also have { drift, center }. The center is the pitch of the note in the recording, and the drift is how far the voice strays from it: 1 is how it
-was recorded, 0 is flat and 2 is twice as far */
+was recorded, 0 is flat and 2 is twice as far. Below 0 is upside down, so -1 falls wherever the recording rises.
+If the pitch takes another time to get there from the note before, they also have a "glide", as { start, end, recordedStart, recordedEnd, from, to }. That's when it happens now, when it does in
+the recording, and the pitch of both notes in the recording. None of it goes past the middle of either note, so two glides never overlap */
 
 // What was changed at a time, or undefined
 export function findChange(changes = [], time) {
@@ -197,6 +214,91 @@ export function getRatio({ shift, drift = 1, center }, pitch) {
 	return drift === 1 ? shift : shift * Math.pow(pitch / center, drift - 1);
 }
 
+// How much of a glide has happened by a time. They can be instant
+function getProgress(time, start, end) {
+	if (time <= start) return 0;
+	if (time >= end) return 1;
+	const progress = (time - start) / (end - start);
+	return progress * progress * (3 - 2 * progress);
+}
+
+// How long the pitch takes to get from one note to the next in the recording, as { start, end, from, to }. This tries many, and returns the closest
+export function measureGlide(times, pitches, first, second) {
+	const [from, to] = [first.pitch, second.pitch];
+	const edge = second.start;
+	const middles = [first, second].map(({ start, end }) => (start + end) / 2);
+	const [earliest, latest] = [Math.max(middles[0], edge - GLIDE_REACH), Math.min(middles[1], edge + GLIDE_REACH)];
+	const fallback = Math.min(GLIDE, edge - earliest, latest - edge) / 2;
+	let best = { start: edge - fallback, end: edge + fallback };
+	const size = toNumber(to) - toNumber(from);
+	if (Math.abs(size) >= SMALLEST_GLIDE) {
+		let peaks = [];
+		for (let i = 0; i < times.length; i++) if (times[i] >= earliest && times[i] <= latest) peaks.push([times[i], (toNumber(pitches[i]) - toNumber(from)) / size]);
+		const step = Math.ceil(peaks.length / MOST_PEAKS);
+		peaks = peaks.filter((peak, i) => i % step === 0);
+		let least = Infinity;
+		const attempt = (start, end) => {
+			if (start < earliest || end > latest || start > end) return;
+			let error = 0;
+			for (const [time, place] of peaks) {
+				const miss = place - getProgress(time, start, end);
+				error += miss * miss;
+			}
+			if (error < least) [least, best] = [error, { start, end }];
+		};
+		for (let length = SHORTEST_GLIDE; length <= latest - earliest; length *= GLIDE_GROWTH) {
+			for (let i = 0; i <= GLIDE_PLACES; i++) {
+				const start = earliest + (latest - earliest - length) * i / GLIDE_PLACES;
+				attempt(start, start + length);
+			}
+		}
+		// Then closer to the best one, as being slightly off would leave a bump in longer glides
+		for (let size = FIRST_NUDGE; size > LAST_NUDGE; size /= 2) {
+			for (let i = 0; i < NUDGES; i++) {
+				const { start, end } = best;
+				for (const [a, b] of [[-1, 0], [1, 0], [0, -1], [0, 1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) attempt(start + a * size, end + b * size);
+			}
+		}
+	}
+	return { ...best, from: from, to: to };
+}
+
+// Makes a glide take another time, from what measureGlide returned. It stays around the same place, until it reaches the middle of either note
+export function resizeGlide({ start: recordedStart, end: recordedEnd, from, to }, length, first, second) {
+	const [earliest, latest] = [first, second].map(({ start, end }) => (start + end) / 2);
+	length = Math.max(0, Math.min(latest - earliest, length));
+	const start = Math.max(earliest, Math.min(latest - length, (recordedStart + recordedEnd - length) / 2));
+	return { start: start, end: start + length, recordedStart, recordedEnd, from, to };
+}
+
+// Moves the start or end of a glide to a time, and returns both. It can't pass the other one or the middle of its note
+export function moveGlideSide({ start, end }, isStart, time, first, second) {
+	const [earliest, latest] = [first, second].map((note) => (note.start + note.end) / 2);
+	return isStart ? { start: Math.max(Math.min(earliest, start), Math.min(end, time)), end: end } : { start: start, end: Math.min(Math.max(latest, end), Math.max(start, time)) };
+}
+
+// Notes can be split after the glide was made, which moves their middles
+function fitGlide(glide, first, second) {
+	const [earliest, latest] = [first, second].map(({ start, end }) => (start + end) / 2);
+	const fit = (time) => Math.max(earliest, Math.min(latest, time));
+	return { ...glide, start: fit(glide.start), end: fit(glide.end), recordedStart: fit(glide.recordedStart), recordedEnd: fit(glide.recordedEnd) };
+}
+
+// The glide into a note which starts at a time, or undefined if it wasn't changed
+export function findGlide(changes = [], start) {
+	const change = changes.find((change) => change.glide && isSameEdge(change.start, start));
+	return change && change.glide;
+}
+
+// Takes away what the recording did between two notes, and does it over another time instead. Anything else the voice does on the way there is kept
+function glideBetween(first, second, time, pitch) {
+	const { start, end, recordedStart, recordedEnd, from, to } = second.glide;
+	const progress = getProgress(time, start, end);
+	const moved = Math.pow(to / from, progress - getProgress(time, recordedStart, recordedEnd));
+	const [before, after] = [first, second].map((change) => getRatio(change, pitch * moved));
+	return moved * before * Math.pow(after / before, progress);
+}
+
 // Returns a function which gives how much to multiply the pitch by, from the time and the pitch in the recording. Notes which touch glide into each other
 // around where they meet
 export function createShift(changes = []) {
@@ -206,6 +308,11 @@ export function createShift(changes = []) {
 		if (!change) return 1;
 		for (const [first, second] of [[changes[index - 1], change], [change, changes[index + 1]]]) {
 			if (!first || !second || second.start - first.end > SAME) continue;
+			if (second.glide) {
+				const { start, end, recordedStart, recordedEnd } = second.glide;
+				if (time >= Math.min(start, recordedStart, second.start) && time <= Math.max(end, recordedEnd, second.start)) return glideBetween(first, second, time, pitch);
+				continue;
+			}
 			const reach = Math.min(GLIDE, first.end - first.start, second.end - second.start) / 2;
 			const progress = (time - second.start + reach) / (reach * 2);
 			if (progress <= 0 || progress >= 1) continue;
@@ -218,7 +325,10 @@ export function createShift(changes = []) {
 
 // Keeps what's between two times
 export function cropChanges(changes = [], start, end) {
-	return changes.map((change) => ({ ...change, start: Math.max(start, change.start), end: Math.min(end, change.end) })).filter((change) => change.end - change.start > SAME);
+	return changes.map(({ glide, ...change }) => {
+		const isWhole = change.start >= start - SAME; // Or it no longer has the edge it's for
+		return { ...change, start: Math.max(start, change.start), end: Math.min(end, change.end), ...(glide && isWhole ? { glide } : {}) };
+	}).filter((change) => change.end - change.start > SAME);
 }
 
 // Puts some changes on top of others. Returns undefined if nothing is different from the recording any more
@@ -228,32 +338,43 @@ export function applyChanges(changes, added) {
 	const joined = [];
 	for (const change of [...result, ...added].sort((a, b) => a.start - b.start)) {
 		const last = joined[joined.length - 1];
-		const isSame = last && change.start - last.end < SAME && Math.abs(change.shift - last.shift) < SAME && change.drift === last.drift && change.center === last.center;
+		const isSame = last && !change.glide && change.start - last.end < SAME && Math.abs(change.shift - last.shift) < SAME && change.drift === last.drift && change.center === last.center;
 		if (isSame) joined[joined.length - 1] = { ...last, end: change.end };
 		else joined.push(change);
 	}
 	// Notes which didn't change are only kept beside those which did, so there's something to glide to
-	const isMoved = (change) => change !== undefined && (Math.abs(change.shift - 1) > SAME || change.drift !== undefined);
+	const isMoved = (change) => change !== undefined && (Math.abs(change.shift - 1) > SAME || change.drift !== undefined || change.glide !== undefined);
 	const isTouching = (a, b) => a !== undefined && b !== undefined && b.start - a.end < SAME;
 	const kept = joined.filter((change, i) => isMoved(change) || (isMoved(joined[i - 1]) && isTouching(joined[i - 1], change)) || (isMoved(joined[i + 1]) && isTouching(change, joined[i + 1])));
 	return kept.length > 0 ? kept : undefined;
 }
 
-// What to apply so some notes have another shift or drift, given as a Map of notes to { shift, drift }. The notes are all of those in the recording, in order
-export function planChanges(notes, changes, wanted) {
+// What to apply so some notes have another shift or drift, given as a Map of notes to { shift, drift }. The notes are all of those in the recording, in order.
+// The glides are a Map too, of the second note to what resizeGlide returned, or null for how it was recorded. The others stay how they are
+export function planChanges(notes, changes, wanted, glides = new Map()) {
+	const isChanged = (note) => wanted.has(note) || glides.has(note);
 	return notes.flatMap((note, i) => {
-		const isBeside = [notes[i - 1], notes[i + 1]].some((other) => wanted.has(other) && (other.end === note.start || other.start === note.end));
-		if (!wanted.has(note) && !isBeside) return [];
-		const place = { start: note.start, end: note.end };
-		if (!wanted.has(note)) return [{ shift: 1, ...findChange(changes, (note.start + note.end) / 2), ...place }];
+		const isBeside = [notes[i - 1], notes[i + 1]].some((other) => other && isChanged(other) && (other.end === note.start || other.start === note.end));
+		if (!isChanged(note) && !isBeside) return [];
+		const before = notes[i - 1];
+		const glide = before && before.end === note.start ? (glides.has(note) ? glides.get(note) : findGlide(changes, note.start)) : null;
+		const place = { start: note.start, end: note.end, ...(glide ? { glide: fitGlide(glide, before, note) } : {}) };
+		if (!wanted.has(note)) {
+			const { glide: last, ...change } = findChange(changes, (note.start + note.end) / 2) || {}; // Which could be for an edge before this one
+			return [{ shift: 1, ...change, ...place }];
+		}
 		const { shift, drift = 1 } = wanted.get(note);
 		return [{ ...place, shift: shift, ...(Math.abs(drift - 1) > SAME ? { drift: drift, center: note.pitch } : {}) }];
 	});
 }
 
+function isGlide({ start, end, recordedStart, recordedEnd, from, to }) {
+	return [start, end, recordedStart, recordedEnd, from, to].every(Number.isFinite) && start >= 0 && end >= start && recordedStart >= 0 && recordedEnd >= recordedStart && from > 0 && to > 0;
+}
+
 // Changes which were loaded from a file
 export function areChanges(changes, highest) {
-	return Array.isArray(changes) && changes.length > 0 && changes.every(({ start, end, shift, drift, center }, i) => [start, end, shift].every(Number.isFinite) && start >= 0 && end > start &&
-		(drift === undefined ? center === undefined : Number.isFinite(drift) && drift >= 0 && drift <= WIDEST_DRIFT && Number.isFinite(center) && center > 0) &&
+	return Array.isArray(changes) && changes.length > 0 && changes.every(({ start, end, shift, drift, center, glide }, i) => [start, end, shift].every(Number.isFinite) && start >= 0 && end > start &&
+		(drift === undefined ? center === undefined : Number.isFinite(drift) && Math.abs(drift) <= WIDEST_DRIFT && Number.isFinite(center) && center > 0) && (glide === undefined || (glide !== null && isGlide(glide))) &&
 		shift >= 1 / highest && shift <= highest && (i === 0 || start >= changes[i - 1].end - SAME));
 }

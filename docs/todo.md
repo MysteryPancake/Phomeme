@@ -43,6 +43,7 @@ Unless it says otherwise, everything is for `index.html`. Remove items when they
 	- Only some detection methods use them, see `trackJumpCost` in `Detection.js`
 - [ ] Listening to moved notes with real voices
 	- The glide between notes which touch is a guess, see `GLIDE` in `Notes.js`
+	- So is how the recorded glides are measured, see `measureGlide`
 - [ ] Moving notes sideways and changing their length on the piano roll
 	- The stretch has to change partway through a clip first. See "Pitch boxes" in `design.md`
 - [ ] Maybe separate tools for slow drift and fast vibrato, like Melodyne

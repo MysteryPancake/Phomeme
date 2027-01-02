@@ -35,7 +35,7 @@ function isTouching(first, second) {
 
 // Clips which touch can only fade by using some of the recording they hide. "lead" is how much earlier than its start the second clip is heard, and
 // "tail" is how much later than its end the first one is. Until the user changes them, clips from isUsuallyFaded have the same amount of each, and others have none.
-// getFade is from readFades in Sentences.js
+// getFade is from readFades in Sentences.js. It has no length if they're cut, and it's null if there's nothing to hide
 function findJoin(state, first, second, getFade) {
 	if (isSameSound(first, second)) return null;
 	const [tailSpare, leadSpare] = [getSpare(state, first, false), getSpare(state, second, true)];
@@ -44,7 +44,7 @@ function findJoin(state, first, second, getFade) {
 	const usual = isUsuallyFaded(first, second) ? Math.min(fade / 2, first.duration / 2, second.duration / 2, tailSpare, leadSpare) : 0;
 	const lead = Math.min(second.lead ?? usual, leadSpare, first.duration);
 	const tail = Math.min(first.tail ?? usual, tailSpare, second.duration);
-	return lead + tail < SHORTEST ? null : { first: first, second: second, start: second.start - lead, end: second.start + tail, isJoin: true };
+	return { first: first, second: second, start: second.start - lead, end: second.start + tail, isJoin: true };
 }
 
 // Clips which fade in or out by themselves, wherever they don't fade into another one
@@ -67,21 +67,21 @@ function findOwnFades(clips, edges) {
 	return fades;
 }
 
-// Every fade, as { first, second, start, end, isJoin }, which are two clips and times in the project. Joins reach past the ends of their clips. Silent clips don't fade others.
-// A clip which is completely inside another one just plays on top of it, as there's nothing to fade to. Only two clips ever fade at once,
-// so if three overlap, the time they share is split between the two fades.
-// A clip can also fade in or out by itself, which only has the second or the first. "middle" is the volume halfway through, if the user chose it.
-// For two clips it's the volume of the second
-export function findFades(state) {
+// Every fade between two clips, and the cuts where others touch. Cuts are like joins which are too short to hear
+function findMeetings(state) {
 	const groups = new Map(state.groups.map((group) => [group.id, group.files.audio]));
 	const clips = state.clips.filter((clip) => groups.get(clip.group) && (!clip.kind || clip.kind === "audio") && clip.volume > SILENT);
 	const getFade = readFades(state);
 	const last = new Map(); // By track, as { clip, fade }. The fade is how that clip began
-	const fades = [];
+	const [fades, cuts] = [[], []];
 	for (const clip of clips.sort((a, b) => a.start - b.start || b.duration - a.duration)) {
 		const before = last.get(clip.track);
 		if (before && clipEnd(clip) <= clipEnd(before.clip)) continue;
-		const fade = before && isTouching(before.clip, clip) ? findJoin(state, before.clip, clip, getFade) : before && clip.start < clipEnd(before.clip) ? { first: before.clip, second: clip, start: clip.start, end: clipEnd(before.clip) } : null;
+		let fade = before && isTouching(before.clip, clip) ? findJoin(state, before.clip, clip, getFade) : before && clip.start < clipEnd(before.clip) ? { first: before.clip, second: clip, start: clip.start, end: clipEnd(before.clip) } : null;
+		if (fade && fade.isJoin && fade.end - fade.start < SHORTEST) {
+			cuts.push(fade);
+			fade = null;
+		}
 		if (fade) {
 			const { fade: earlier } = before;
 			if (earlier && earlier.end > fade.start) earlier.end = fade.start = (earlier.end + fade.start) / 2;
@@ -90,6 +90,16 @@ export function findFades(state) {
 		}
 		last.set(clip.track, { clip: clip, fade: fade });
 	}
+	return { clips, fades, cuts };
+}
+
+// Every fade, as { first, second, start, end, isJoin }, which are two clips and times in the project. Joins reach past the ends of their clips. Silent clips don't fade others.
+// A clip which is completely inside another one just plays on top of it, as there's nothing to fade to. Only two clips ever fade at once,
+// so if three overlap, the time they share is split between the two fades.
+// A clip can also fade in or out by itself, which only has the second or the first. "middle" is the volume halfway through, if the user chose it.
+// For two clips it's the volume of the second
+export function findFades(state) {
+	const { clips, fades } = findMeetings(state);
 	return [...fades, ...findOwnFades(clips, findEdges(fades))];
 }
 
@@ -180,7 +190,7 @@ export function getGains(progress, middle, match = null) {
 }
 
 // How much of the mix is the second clip, from 0 to 1. The pitch of two voices follows this, see createFade
-function getMix(progress, middle, match) {
+export function getMix(progress, middle, match) {
 	return getFall(1 - Math.max(0, Math.min(1, progress)), getShare(middle, match));
 }
 
@@ -265,6 +275,79 @@ export function moveFades(state, corners, isStart, seconds) {
 	for (const [id, time] of corners) {
 		if (state.clips.some((clip) => clip.id === id)) moveFade(state, id, isStart, time + seconds);
 	}
+}
+
+/* Changing how long two clips fade into each other for, without choosing a corner */
+
+// Everywhere two clips fade into each other or could, as fades which also have how far they can reach, as { earliest, latest }. Those which are cut have no length.
+// They can't reach into the fades on the other sides of their clips
+export function findCrossfades(state) {
+	const { fades, cuts } = findMeetings(state);
+	const edges = findEdges(fades);
+	return [...fades, ...cuts].map((fade) => {
+		const { first, second, start, end, isJoin } = fade;
+		const { before } = edges.get(first.id) || {};
+		const { after } = edges.get(second.id) || {};
+		const shortest = isJoin ? 0 : MIN_DURATION; // Trimming has to leave something of each clip
+		const earliest = Math.max(first.start + shortest, second.start - getSpare(state, second, true), before ? before.end : 0);
+		const latest = Math.min(clipEnd(second) - shortest, clipEnd(first) + getSpare(state, first, false), after ? after.start : Infinity);
+		return { ...fade, earliest: Math.min(start, earliest), latest: Math.max(end, latest) };
+	}).filter(({ earliest, latest }) => latest - earliest >= SHORTEST);
+}
+
+// The closest length a crossfade can have. Anything too short to hear is a cut
+export function limitCrossfade({ earliest, latest }, length) {
+	return length < SHORTEST ? 0 : Math.min(latest - earliest, length);
+}
+
+// It stays around the same place until either side can't go further. Clips which overlap are trimmed, and if they stop overlapping they meet in the middle. Those which
+// touch stay where they are, and use more or less of what they hide, like in moveFade. The crossfade is from findCrossfades, and can be from an earlier state
+export function resizeCrossfade(state, { first: { id }, second: { id: nextId } }, length) {
+	const fade = findCrossfades(state).find(({ first, second }) => first.id === id && second.id === nextId);
+	if (!fade) return;
+	const { first, second, earliest, latest, isJoin } = fade;
+	length = limitCrossfade(fade, length);
+	let start = Math.max(earliest, Math.min(latest - length, (fade.start + fade.end - length) / 2));
+	if (isJoin) start = Math.max(second.start - length, Math.min(second.start, start)); // Joins always have the edge inside them
+	placeCrossfade(state, fade, start, start + length);
+}
+
+// Where a crossfade goes if its start or end is moved to a time and the other stays, as { start, end }
+export function limitCrossfadeSide({ second, start, end, earliest, latest, isJoin }, isStart, time) {
+	if (isStart) {
+		const last = isJoin ? second.start : end;
+		const moved = Math.max(earliest, Math.min(last, time));
+		return { start: end - moved < SHORTEST ? last : moved, end: end };
+	}
+	const first = isJoin ? second.start : start;
+	const moved = Math.min(latest, Math.max(first, time));
+	return { start: start, end: moved - start < SHORTEST ? first : moved };
+}
+
+// Makes a crossfade start and end at times within its limits. Clips which overlap are trimmed to there
+export function placeCrossfade(state, { first: { id }, second: { id: nextId }, isJoin }, start, end) {
+	const [first, second] = [id, nextId].map((id) => state.clips.find((clip) => clip.id === id));
+	if (!first || !second) return;
+	if (!isJoin) {
+		trimLinked(state, first, end, false);
+		trimLinked(state, second, start, true);
+		if (end > start) return;
+	}
+	const isUsual = isUsuallyFaded(first, second);
+	setLength(first, "tail", isJoin ? end - second.start : 0, isUsual);
+	setLength(second, "lead", isJoin ? second.start - start : 0, isUsual);
+}
+
+// Clips which touch go back to how they usually meet. There's nothing to go back to where they overlap
+export function resetCrossfade(state, { first, second }) {
+	const [before, after] = [first, second].map(({ id }) => state.clips.find((clip) => clip.id === id));
+	if (before) delete before.tail;
+	if (after) delete after.lead;
+}
+
+// How long clips which were cut should fade for, or null if they go back to how they usually meet
+export function getUsualLength({ first, second }) {
+	return isUsuallyFaded(first, second) ? null : USUAL_SETTINGS.fade;
 }
 
 // Moves the middle of several fades by the same amount. The middles are where they were, by the IDs of clips

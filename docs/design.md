@@ -62,7 +62,9 @@ Sentences aren't a special kind of clip. The author thinks of a clip itself as a
 If a swap is longer or shorter, what comes after it moves along.
 
 ### Changing the result
-The Sentence panel lists alternatives for the selected region below its settings, and the list follows the settings as they change. They're for all of it together, not for each word or phoneme in it. Hovering over one plays it, clicking one swaps it in, and dragging one to the timeline adds it as another sentence.
+The Sentence panel works by itself too: with nothing selected, choose a voice and type to make a sentence, like the window. With something selected, it changes that.
+
+It lists alternatives for the selected region below its settings, and the list follows the settings as they change. They're for all of it together, not for each word or phoneme in it. Hovering over one plays it, clicking one swaps it in, and dragging one to the timeline adds it as another sentence.
 
 ### Merging at a boundary
 Mixes are never merged automatically. Scoring may happen to pick neighbours from the same recording, but merging is always the user's choice, one boundary at a time.
@@ -115,7 +117,7 @@ Preferences from later feedback, mostly comparing it to Audition and the old edi
 - Don't fill empty panels with instructions such as "Import some audio to begin"
 - Don't explain what people already expect, such as "Undo brings everything back". Tooltips only name the thing, and messages only say what happened
 - Shortcuts should work while things are being dragged, such as splitting repeatedly while moving a clip or the playhead, unless that would break something
-- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Z, X, C and V for the select, slip, ripple edit and pitch drift tools, in the same order as their buttons. They were Q, W, E and D before. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K.
+- Keyboard shortcuts are configurable, in a preferences window instead of a panel of text. The author asked for Z, X, C, V and B for the select, slip, ripple edit, pitch drift and pitch glide tools, in the same order as their buttons. They were Q, W, E and D before. They asked for Premiere Pro's keys for snapping, ripple delete and fit to window, but wants splitting to stay on K instead of Ctrl+K.
 - Enter confirms and Escape cancels or closes, everywhere that makes sense, so the editor can be used more from the keyboard. For example, in the Add preset window Enter adds what's ticked and Escape closes it. New windows, menus and text boxes should do the same
 - Right clicking matters. Everything which can be selected should have its own menu, and the browser's menu shouldn't appear
 - Anything the user changes should have a way to reset it, which puts back everything about it. The author asked for this after Reset only put back the timing of a word, and not its text
@@ -254,8 +256,9 @@ This mainly belongs in the multitrack view, since it is for sequencing. It can b
 
 The author agreed to this plan for changing them:
 - Notes are separate from clips. Each belongs to one clip, which can have many. Changes are stored in the clip, at times in the recording, so they survive trimming, splitting and stretching. Nothing is stored until something is changed
-- Click or box select notes, and drag them up or down. Ghost notes can't be changed, but those of every selected track can. They move by whole rows and keep their offset from them, unless that's turned off. Double clicking snaps them to rows, like Melodyne. The Pitch knob moves the whole clip on top of this
-- A drift tool, beside the others, changes how far the pitch strays from the middle of a note. 100% is the original, 0% is flat, and more exaggerates it
+- Click or box select notes, and drag them up or down. Ghost notes can't be changed, but those of every selected clip can. They move by whole rows and keep their offset from them, unless that's turned off. Double clicking snaps them to rows, like Melodyne. The Pitch knob moves the whole clip on top of this
+- A drift tool, beside the others, changes how far the pitch strays from the middle of a note. 100% is the original, 0% is flat, more exaggerates it, and negative turns it upside down. It goes up to 1000% either way
+- A pitch glide tool, like Melodyne's, changes how long the pitch takes between notes. It works on one glide or those of every selected note. Between clips it changes how long the crossfade is. The author renamed it from pitch transition
 - Notes can be split and joined, without splitting the clip or changing the transcript
 - Deleting notes should feel like deleting clips, including ripple delete. It cuts them out of the clip. Cut and copy work on them too, and pasting makes clips
 - Only the pitch at first. Moving notes sideways needs the stretch to change partway through a clip

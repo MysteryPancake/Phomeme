@@ -65,6 +65,8 @@ export class ClipEditing {
 		getElement("rippleTool").setAttribute("aria-pressed", tool === "ripple");
 		getElement("slipTool").setAttribute("aria-pressed", tool === "slip");
 		getElement("driftTool").setAttribute("aria-pressed", tool === "drift");
+		getElement("glideTool").setAttribute("aria-pressed", tool === "glide");
+		this.view.queueDraw(); // The piano roll shows glides
 	}
 
 	// What the split command would do, as { time, clips }. If the mouse is over a clip that's where it splits, along with everything else which is selected if

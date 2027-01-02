@@ -3,9 +3,7 @@
 
 import { AlternativeList, getSoundKey, LISTEN_DELAY } from "./AlternativeList.js";
 import { addCloseButton, getElement } from "./Page.js";
-import { describeGuesses } from "./Sentences.js";
 
-const LIMIT = 8; // How many ways to list
 const TYPING_DELAY = 150; // Milliseconds after typing before it searches
 const PLAY_DELAY = 200; // Milliseconds after searching before it plays, so it waits for a pause in the typing
 const PREVIEW_KEY = "phomeme-sentence-preview"; // Where the browser remembers whether typing plays the result
@@ -130,19 +128,13 @@ export class SentenceWindow {
 		clearTimeout(this.timer);
 		if (!this.mixing.data || !this.dialog.open) return;
 		const text = this.input.value;
-		const ready = this.mixing.getRecordings(this.sources).length > 0;
 		if (this.editing !== null || !text.trim()) {
-			this.showOptions([], !ready ? this.mixing.explain(this.sources) : "");
+			this.showOptions([], this.mixing.getRecordings(this.sources).length > 0 ? "" : this.mixing.explain(this.sources));
 			this.playResult(text.trim() && this.isChanged ? this.mixing.previewText(this.editing, text, this.newSources) : []);
 			return;
 		}
-		const { options, unknown, guessed } = this.mixing.getTextAlternatives(text, this.sources, LIMIT);
-		const messages = [];
-		if (!ready) messages.push(this.mixing.explain(this.sources));
-		else if (unknown.length > 0) messages.push(`Can't guess how to say: ${unknown.join(", ")}. Type phonemes instead, such as JH EH F`);
-		else if (options.length === 0) messages.push("Nothing in the recordings can say that");
-		else if (guessed.length > 0) messages.push(describeGuesses(guessed));
-		this.showOptions(options, messages.join(""));
+		const { options, message } = this.mixing.getTextAlternatives(text, this.sources);
+		this.showOptions(options, message);
 		this.searched = this.key;
 		this.playResult(options.length > 0 ? options[0].runs : []);
 	}

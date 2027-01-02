@@ -21,6 +21,7 @@ import { Meter, MeterGroup } from "./Meter.js";
 import { Metronome } from "./Metronome.js";
 import { Mixing } from "./Mixing.js";
 import { MissingSearch } from "./MissingSearch.js";
+import { NotePreview } from "./NotePreview.js";
 import { addCloseButton, getElement, isTyping } from "./Page.js";
 import { PlaybackSettings } from "./PlaybackSettings.js";
 import { PianoRoll } from "./PianoRoll.js";
@@ -122,6 +123,7 @@ class Studio {
 		this.trackList = new TrackList(this);
 		this.spectrogramSplit = new SpectrogramSplit(this);
 		this.pianoRoll = new PianoRoll(this);
+		this.notePreview = new NotePreview(this);
 		this.playback = new Playback(this);
 		this.recording = new Recording(this);
 		this.editing = new ClipEditing(this);
@@ -174,7 +176,7 @@ class Studio {
 			// The microphone isn't played, so it only counts on its own track
 			if (this.recording.isOn) levels.set(this.view.recording.clip.track, this.recording.recorder.takeLevels());
 			return levels;
-		}, () => Boolean(this.engine.playing) || this.recording.isOn || this.metronome.isPreviewing);
+		}, () => Boolean(this.engine.playing) || this.recording.isOn || this.metronome.isPreviewing || this.notePreview.isPlaying || this.pianoRoll.keys.isPlaying);
 	}
 
 	createInput() {

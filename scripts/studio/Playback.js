@@ -36,6 +36,7 @@ export class Playback {
 	play() {
 		if (this.studio.recording.isOn) return;
 		this.studio.mixing.stopListening();
+		this.studio.notePreview.stop();
 		if (!this.engine.playing) this.studio.meters.reset();
 		// Like other editors, silence can be played too. It stops at the end of the timeline, not the last clip
 		this.cursor = this.engine.play(this.cursor < this.view.length ? this.cursor : 0);

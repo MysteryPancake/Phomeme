@@ -1,7 +1,7 @@
 // Draws the ruler and tracks, with their clips from ClipDrawing.js, and converts between the screen and the project.
 // There's one canvas the size of what's visible, and only the clips in view are drawn, so long projects stay fast
 
-import { ClipDrawing, FADE_POINTS, getSeam, NAME_HEIGHT, setSize, SMALLEST_LABEL, TIER_HEIGHT } from "./ClipDrawing.js";
+import { BRACKET_WIDTH, ClipDrawing, drawBracket, FADE_POINTS, getSeam, LONGEST_ARM, NAME_HEIGHT, setSize, SMALLEST_LABEL, TIER_HEIGHT } from "./ClipDrawing.js";
 import { clipEnd, findById, fromRecordingTime, getEnd, getHeight, getSourceEnd, rowToY, toRecordingTime, TRACK_COLORS, yToRow } from "./Clips.js";
 import { findEdges, findFades, getGains, getReach } from "./Crossfades.js";
 import { gainFromDecibels, isSilenced } from "./Engine.js";
@@ -19,7 +19,6 @@ const SMALLEST_BOX = 70; // Pixels, for typing in a label
 const BOUNDARY_REACH = 5;
 const TRIM_COLOR = "rgba(255, 255, 255, 0.6)"; // The brackets on an edge
 const RIPPLE_COLOR = "rgba(255, 154, 60, 0.65)";
-const TRIM_WIDTH = 2;
 const TRIM_GAP = 3; // Pixels around them
 const EDGE_REACH = 7; // How close to an edge counts as grabbing it
 const GLIDE_TIME = 40; // Milliseconds to cover most of the distance
@@ -644,14 +643,10 @@ export class TimelineView extends ClipDrawing {
 			const gap = width > 20 ? TRIM_GAP : 0;
 			const top = lane.y + this.nameHeight + TRIM_GAP;
 			const height = lane.height - this.nameHeight - TRIM_GAP * 2;
-			const arm = Math.max(TRIM_WIDTH, Math.min(12, Math.floor(width / 2)));
+			const arm = Math.max(BRACKET_WIDTH, Math.min(LONGEST_ARM, Math.floor(width / 2)));
 			const x = Math.round(this.toX(isStart ? clip.start + gap * this.zoom : clipEnd(clip) - gap * this.zoom));
 			context.fillStyle = moving.isRipple ? RIPPLE_COLOR : TRIM_COLOR;
-			// The parts can't overlap, as they're see-through
-			context.fillRect(isStart ? x : x - TRIM_WIDTH, top, TRIM_WIDTH, height);
-			for (const y of [top, top + height - TRIM_WIDTH]) {
-				context.fillRect(isStart ? x + TRIM_WIDTH : x - arm, y, arm - TRIM_WIDTH, TRIM_WIDTH);
-			}
+			drawBracket(context, x, top, height, arm, isStart);
 		}
 	}
 

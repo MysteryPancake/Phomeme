@@ -49,6 +49,7 @@ export const COMMANDS = [
 	{ id: "slipTool", group: "Tools", label: "Slip tool", keys: ["X"], hasButton: true, run: (studio) => studio.editing.setTool("slip") },
 	{ id: "rippleTool", group: "Tools", label: "Ripple edit tool", keys: ["C"], hasButton: true, run: (studio) => studio.editing.setTool("ripple") },
 	{ id: "driftTool", group: "Tools", label: "Pitch drift tool", keys: ["V"], hasButton: true, run: (studio) => studio.editing.setTool("drift") },
+	{ id: "glideTool", group: "Tools", label: "Pitch glide tool", keys: ["B"], hasButton: true, run: (studio) => studio.editing.setTool("glide") },
 
 	{ id: "split", group: "Clips", label: "Split at the mouse or playhead", name: "Split at playhead", keys: ["K"], dragging: "edit", run: (studio) => studio.editing.split(), canRun: (studio) => studio.editing.canSplit },
 	{ id: "join", group: "Clips", label: "Join", keys: ["J"], once: true, dragging: "edit", run: (studio) => studio.editing.join(), canRun: (studio) => studio.editing.canJoin },

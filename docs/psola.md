@@ -28,6 +28,7 @@ Both can also have `detection`, a list of parts like the one above, and each com
 |---|---|
 | `Psola.js` | The class above. Sizes the windows and adds the grains together |
 | `VoiceRegions.js` | The same for only parts of a recording |
+| `GrainLoop.js` | Repeats the peak at one position for as long as it's needed, a block at a time. For hearing notes while they're held |
 | `Joins.js` | Lines up the peaks of two voices, for fading between them |
 | `Detection.js` | The list of methods, and which part of the recording uses which. Joins the voice where two methods meet |
 | `VoiceAudio.js` | Prepares a recording for detection, shared by every method |
@@ -81,9 +82,9 @@ Things tried which didn't work, so they aren't tried again:
 ## Joining voices
 `alignVoices` in `Joins.js` takes two voices which are already in place, and moves their peaks so both have them at the same times. Whatever uses it does the fading:
 
-1. The peaks it was given are split wherever the voice stops, and the longest time when both have a voice is used
-2. The shared peaks begin on one from the first voice and end on one from the second, so neither moves where it's the loudest
-3. The pitch glides from one voice to the other in between, following `getMix`, which is how much of the second voice is heard at each moment. This way the louder voice always changes the least. Without it the pitch glides evenly. A whole number of periods has to fit, so the pitch changes by slightly more or less than it would have. That change is largest for short joins
+1. The peaks it was given are split wherever the voice stops, and every time when both have a voice is lined up, one after another. Only the longest used to be, so a fade over several words had two voices at different pitches in the rest
+2. Each time begins and ends on a peak which doesn't move. At the edges of the fade that's the louder voice's, so the first's and then the second's. Where one voice starts or stops on the way, it's from the one which carries on, so that stays in step with the rest of itself, unless it's less than `QUIETEST` of the mix. The pitch there is that voice's too, and takes `RAMP` periods to leave or reach it
+3. The pitch glides from one voice to the other in between, following `getMix`, which is how much of the second voice is heard at each moment. This way the louder voice always changes the least. Without it the pitch glides evenly. A whole number of periods has to fit, so the pitch changes by slightly more or less than it would have. That change is largest for short joins. It's the most in the middle and nothing at both ends. It used to be spread evenly, which made the pitch jump as the join began and finished, and go past the notes on both sides
 4. Each voice is rebuilt with its own sound at the shared peaks, and left alone outside them
 
 It returns null if they don't share at least half a period. A voice joined to itself doesn't change at all.

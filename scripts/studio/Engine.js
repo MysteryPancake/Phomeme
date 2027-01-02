@@ -26,13 +26,13 @@ function getTrackGain(state, track) {
 
 // Panning turns down the opposite side, so it never gets louder than the original.
 // The browser's own panner makes mono recordings quieter even in the middle, which would change unedited audio
-function setPanner(nodes, gain, pan) {
+export function setPanner(nodes, gain, pan) {
 	const quieter = pan === 0 ? 1 : Math.cos(Math.abs(pan) / 100 * Math.PI / 2);
 	nodes.left.gain.value = gain * (pan > 0 ? quieter : 1);
 	nodes.right.gain.value = gain * (pan < 0 ? quieter : 1);
 }
 
-function createPanner(context) {
+export function createPanner(context) {
 	const input = context.createGain();
 	// Always stereo, so mono recordings reach both sides
 	input.channelCount = 2;
@@ -46,7 +46,7 @@ function createPanner(context) {
 	return nodes;
 }
 
-function setTrack(nodes, state, track) {
+export function setTrack(nodes, state, track) {
 	setPanner(nodes, getTrackGain(state, track), track.pan);
 }
 

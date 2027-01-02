@@ -9,7 +9,8 @@ import { PlaybackSettings } from "../../scripts/studio/PlaybackSettings.js";
 import { drawSpectrum, Fourier, getScaleLines, LOWEST, HIGHEST, toFrequency, toHeight } from "../../scripts/audio/Spectrum.js";
 import { getMoments } from "../../scripts/studio/Spectrogram.js";
 import { NoteEditing } from "../../scripts/studio/NoteEditing.js";
-import { applyChanges, areEdges, changeEdges, createShift, findNotes, findUnpitched, planChanges, toFrequency as toNoteFrequency, toNumber } from "../../scripts/studio/Notes.js";
+import { applyChanges, areEdges, changeEdges, createShift, cropChanges, findNotes, findUnpitched, measureGlide, planChanges, resizeGlide, toFrequency as toNoteFrequency, toNumber } from "../../scripts/studio/Notes.js";
+import { createVoice, findPeaks, findPlace } from "../../scripts/studio/NotePreview.js";
 import { PianoRoll } from "../../scripts/studio/PianoRoll.js";
 import { getNoteName, isBlackKey, isSameScale, isTuning, parseScala, Rows, simplify, STANDARD, TUNINGS } from "../../scripts/studio/Tunings.js";
 import { findReach, PitchLines } from "../../scripts/studio/PitchLines.js";
@@ -370,6 +371,15 @@ function checkPianoRoll() {
 	check("Keys have the same names as the spectrogram", getNoteName(60) === "C4" && getNoteName(69) === "A4" && getScaleLines("cents", 0.05).every(({ frequency, label }) => getNoteName(Math.round(toNumber(frequency))) === label));
 	check("There are 5 black keys in each octave", Array.from({ length: 12 }, (_, i) => 60 + i).filter(isBlackKey).map(getNoteName).join() === "C#4,D#4,F#4,G#4,A#4");
 
+	// Pressing the keys beside them
+	const keyboard = Object.assign(Object.create(PianoRoll.prototype), { view: { project: { state: {} } }, rowHeight: 16, pianoRoll: { scrollTop: 1200, clientHeight: 300 }, pianoKeys: { clientWidth: 200 } });
+	const findKey = (x, number) => {
+		const key = keyboard.findKey(x, keyboard.toY(number));
+		return key ? getNoteName(key.number) : "none";
+	};
+	const keys = [findKey(100, 60), findKey(100, 61), findKey(190, 60.8), findKey(190, 61.2), findKey(190, 64), findKey(50, 60)].join();
+	check("Piano keys are pressed where they're drawn, including beside the black ones", keys === "C4,C#4,C4,D4,E4,none", keys);
+
 	// Every clip has its own pitch, and can be trimmed, stretched or reversed
 	const project = { state: { tracks: [{ id: 1 }, { id: 2 }], clips: [] } };
 	const view = Object.assign(Object.create(TimelineView.prototype), {
@@ -417,6 +427,17 @@ function checkPianoRoll() {
 	};
 	const early = { top: 0, bottom: 0, start: 1.1, end: 1.3 };
 	const layered = [layer(early, true), layer(early, false), layer(null, true)].join(" | ");
+	project.state.clips.push({ id: 3, track: 1, start: 2, offset: 0, duration: 1 });
+	const choose = (selected, range = null) => {
+		Object.assign(view, { activeTrack: 1, selection: new Set(selected), range: range, isRangeSelected: range !== null });
+		return roll.getLayers().map(({ track, items, isGhost }) => `${isGhost ? "ghost " : ""}${track.id}: ${items.flatMap(({ notes }) => notes.map(({ from, to }) => `${Math.round(from / 10)}-${Math.round(to / 10)}`)).join()}`).join("; ");
+	};
+	roll.showsGhosts = true;
+	const chosen = [choose([1]), choose([3, 2]), choose([3], early)].join(" | ");
+	check("Notes of clips which aren't selected are ghosts, unless a range is", chosen === "1: 10-15,15-20; ghost 1: 20-25,25-30; ghost 2: 10-15,15-20 | 1: 20-25,25-30; 2: 10-15,15-20; ghost 1: 10-15,15-20; ghost 2:  | 1: 10-15; ghost 1: 15-20,20-25,25-30; ghost 2: 10-15,15-20", chosen);
+	choose([1]);
+	check("Only notes of selected clips can be changed", roll.getAllNotes(project.state.tracks[0]).every(({ clip }) => clip.id === 1) && roll.findNote(220, roll.toY(50)) === null && roll.findNote(120, roll.toY(50)) !== null);
+	project.state.clips.pop();
 	check("Notes outside a range are ghosts, unless those are turned off", layered === "1: 10-15; ghost 1: 15-20; ghost 2: 10-15,15-20 | 1: 10-15 | 1: 10-15,15-20; ghost 2: 10-15,15-20", layered);
 	project.state.clips[0].offset = 0.3;
 	project.state.clips[0].duration = 0.5;
@@ -461,6 +482,33 @@ function checkPianoRoll() {
 	check("Heights on the piano roll convert both ways", [12, 60.5, 143].every((number) => isClose(roll.toNumber(roll.toY(number)), number)));
 	const rows = roll.getRows();
 	check("Rows have no gaps between them", rows.length > 18 && rows.every(({ y, height }, i) => i === 0 || y === rows[i - 1].y + rows[i - 1].height));
+}
+
+function checkNotePreview() {
+	const times = Array.from({ length: 51 }, (_, i) => 0.2 + i / 100);
+	const pieces = [{ times: times, pitches: times.map(() => 100) }];
+	const note = { start: 0, end: 0.7 };
+	const clip = { start: 0, duration: 1, offset: 0, pitch: 2, notes: [{ ...note, shift: 1.5 }] };
+	const peaks = findPeaks(clip, note, pieces);
+	const place = findPlace(clip, note, peaks, 0.453);
+	check("Held notes have every change to their pitch", isClose(place.pitch, 300) && isClose(place.time, 0.453));
+	const [first, second] = [{ start: 0.2, end: 0.4 }, { start: 0.4, end: 0.7 }];
+	const beside = { ...clip, pitch: 1, notes: [{ ...first, shift: 2 }, { ...second, shift: 1 }] };
+	const places = [0.3, 0.4, 0.6].map((time) => findPlace(beside, first, findPeaks(beside, first, pieces), time));
+	check("Past the end of a held note, it's still that note at its full pitch", places.every(({ pitch, time }) => isClose(pitch, 200) && time < 0.395), places.map(({ pitch, time }) => `${pitch.toFixed(0)} Hz at ${time.toFixed(2)}`).join());
+	check("Only peaks with voice on both sides are heard", peaks.length === 49 && isClose(findPlace(clip, note, peaks, 0.05).time, 0.21) && findPeaks(clip, note, []).length === 0);
+	const gap = [{ times: times.filter((time) => time < 0.395 || time > 0.495), pitches: Array(41).fill(100) }];
+	check("In the noise inside a joined note it stays on the closest peak", isClose(findPlace(clip, note, findPeaks(clip, note, gap), 0.42).time, 0.38));
+	check("Peaks which were trimmed off aren't heard", isClose(findPeaks({ ...clip, duration: 0.255 }, note, pieces).at(-1).time, 0.25) && findPeaks({ ...clip, offset: 0.75 }, note, pieces).length === 0);
+	const buffer = new AudioBuffer({ length: 48000, sampleRate: 48000 });
+	buffer.getChannelData(0).forEach((_, i, samples) => samples[i] = i);
+	const areRight = [false, true].map((reversed) => {
+		const { channels: [samples], first, marks } = createVoice({ ...clip, reversed }, peaks, buffer, "linear");
+		const expected = peaks.map(({ time }) => time * 48000);
+		if (reversed) expected.reverse();
+		return marks.every(({ source, before, after }, i) => Math.abs(samples[Math.round(source)] - expected[i]) < 1 && Math.abs(Math.abs(first + source) - expected[i]) < 1e-6 && Math.abs(before - 480) < 1 && Math.abs(after - 480) < 1);
+	});
+	check("Peaks are sent along with their sound, backwards if the clip is", areRight.join() === "true,true", areRight.join());
 }
 
 async function checkTunings() {
@@ -510,6 +558,42 @@ async function checkTunings() {
 	check("Sessions keep their tuning", JSON.stringify(await read(scala)) === JSON.stringify(scala) && await read(undefined) === undefined && await read({ ...scala, steps: [0, 5, 3] }) === "damaged" && await read({ ...scala, a4: 0 }) === "damaged");
 }
 
+function checkGlides() {
+	// Slides up from 50 to 55 between 0.96 and 1.04, with some vibrato
+	const ease = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+	const wobble = (time) => 0.2 * Math.sin(time * 35);
+	const line = createLine(2, (time) => 50 + 5 * ease((time - 0.96) / 0.08) + wobble(time));
+	const [first, second] = [{ start: 0, end: 1, pitch: toNoteFrequency(50) }, { start: 1, end: 2, pitch: toNoteFrequency(55) }];
+	const recorded = measureGlide(line.times, line.pitches, first, second);
+	check("How long the pitch takes between two notes is measured", Math.abs(recorded.start - 0.96) < 0.015 && Math.abs(recorded.end - 1.04) < 0.015, `${recorded.start.toFixed(3)}-${recorded.end.toFixed(3)}`);
+	const hear = (length, wanted = new Map()) => {
+		const glides = new Map(length === null ? [] : [[second, resizeGlide(recorded, length, first, second)]]);
+		const changes = applyChanges(undefined, planChanges([first, second], undefined, wanted, glides));
+		const getShift = createShift(changes);
+		return { changes, numbers: line.times.map((time, i) => toNumber(line.pitches[i] * getShift(time, line.pitches[i])) - wobble(time)) };
+	};
+	const original = hear(null).numbers;
+	const same = hear(recorded.end - recorded.start).numbers;
+	check("A glide as long as it was recorded sounds the same", same.every((number, i) => Math.abs(number - original[i]) < 1e-6));
+	const countBetween = (numbers) => numbers.filter((number) => number > 51 && number < 54).length;
+	const instant = hear(0).numbers;
+	check("Instant glides leave almost nothing between the notes", countBetween(instant) <= 1 && countBetween(original) >= 4, `${countBetween(original)} to ${countBetween(instant)}`);
+	const long = hear(0.6).numbers;
+	const getNumber = (numbers, time) => numbers[line.times.findIndex((other) => other >= time)];
+	check("Long glides are gradual, and leave the rest of the notes alone", Math.abs(getNumber(long, 0.85) - 50.8) < 0.4 && Math.abs(getNumber(long, 1.15) - 54.2) < 0.4 && isClose(getNumber(long, 0.6), 50) && isClose(getNumber(long, 1.4), 55), `${getNumber(long, 0.85).toFixed(2)}, ${getNumber(long, 1.15).toFixed(2)}`);
+	const jumps = long.slice(1).map((number, i) => Math.abs(number - long[i]));
+	check("They have no sudden jumps", Math.max(...jumps) < 0.5, Math.max(...jumps).toFixed(2));
+	const moved = hear(0.6, new Map([[second, { shift: 2 }]])).numbers;
+	check("Notes which were moved use the same glide", Math.abs(getNumber(moved, 1) - 58.5) < 0.6 && isClose(getNumber(moved, 1.4), 67), getNumber(moved, 1).toFixed(2));
+	const most = resizeGlide(recorded, 99, first, second);
+	check("They stop at the middle of each note", isClose(most.start, 0.5) && isClose(most.end, 1.5));
+	const { changes } = hear(0.3);
+	const later = applyChanges(changes, planChanges([first, second], changes, new Map([[first, { shift: 2 }]])));
+	check("Moving a note keeps its glides", changes.length === 2 && later.length === 2 && later[1].glide.end === changes[1].glide.end);
+	check("Trimming away the edge between notes takes its glide too", cropChanges(changes, 0, 1.5)[1].glide && !cropChanges(changes, 1.2, 2)[0].glide);
+	check("Resetting a glide leaves nothing to save", applyChanges(changes, planChanges([first, second], changes, new Map(), new Map([[second, null]]))) === undefined);
+}
+
 function checkMovingNotes() {
 	const show = (changes) => (changes || []).map(({ start, end, shift }) => `${start}-${end} ${shift}`).join();
 	const notes = [[0, 1], [1, 2], [2.5, 3], [3, 4]].map(([start, end]) => ({ start, end }));
@@ -531,6 +615,10 @@ function checkMovingNotes() {
 
 	const flat = createShift([{ start: 0, end: 1, shift: 2, drift: 0, center: 100 }, { start: 1, end: 2, shift: 1, drift: 2, center: 200 }]);
 	check("Drift goes from flat to exaggerated, around the middle of each note", [90, 100, 130].every((pitch) => isClose(pitch * flat(0.5, pitch), 200)) && isClose(220 * flat(1.5, 220), 242) && isClose(200 * flat(1.5, 200), 200));
+	const inverted = createShift([{ start: 0, end: 1, shift: 1, drift: -1, center: 200 }]);
+	check("Negative drift turns the pitch upside down", isClose(400 * inverted(0.5, 400), 100) && isClose(100 * inverted(0.5, 100), 400) && isClose(200 * inverted(0.5, 200), 200));
+
+	checkGlides();
 
 	// Dragging them with the mouse
 	const state = createState();
@@ -540,7 +628,8 @@ function checkMovingNotes() {
 	project.open(state);
 	const view = Object.assign(Object.create(TimelineView.prototype), { project, scroll: 0, zoom: 0.01, lanes: { clientWidth: 400 }, activeTrack: state.tracks[0].id, blankRow: null, selection: new Set(), range: null, isRangeSelected: false, gap: null, getFiles: () => ({ audio: "a" }), isClipMissing: () => false, queueDraw() {} });
 	const pieces = [{ start: 0, end: 1, ...createLine(1, (time) => time < 0.5 ? 50.3 : 54) }];
-	const studio = { project, view, tabs: { current: 1 }, input: { snapTime: (time) => time }, activeRow: 0, playback: { seek(time) { studio.sought = time; } }, area: "clips", setArea(area) { this.area = area; }, activateTrack() {}, setStatus() {}, clearRange() { this.cleared = (this.cleared || 0) + 1; }, library: { get: () => ({}), pitchLines: { getLine: () => ({ pieces }) } } };
+	const notePreview = { calls: [], update(id, note, time) { this.calls.push([id, note.start.toFixed(1), time.toFixed(2)].join(" ")); }, stop() { this.calls.push("stop"); } };
+	const studio = { project, view, notePreview, tabs: { current: 1 }, input: { snapTime: (time) => time }, activeRow: 0, playback: { seek(time) { studio.sought = time; } }, area: "clips", setArea(area) { this.area = area; }, activateTrack() {}, setStatus() {}, select(ids) { view.selection = ids; }, clearRange() { this.cleared = (this.cleared || 0) + 1; }, library: { get: () => ({}), pitchLines: { getLine: () => ({ pieces }) } } };
 	const pianoNotes = Object.assign(document.createElement("canvas"), { setPointerCapture() {} });
 	const pianoRoll = Object.assign(document.createElement("div"), {});
 	const roll = Object.assign(Object.create(PianoRoll.prototype), { studio, view, showsGhosts: true, known: new WeakMap(), rowHeight: 16, pianoRoll, pianoNotes });
@@ -555,7 +644,9 @@ function checkMovingNotes() {
 	const pitches = () => roll.getAllNotes(state.tracks[0]).map(({ note }) => toNumber(note.pitch).toFixed(1)).join();
 	drag([120, 50.3], [120, 52.4]);
 	check("Dragging a note moves it by whole semitones", pitches() === "52.3,54.0" && project.isChanging, pitches());
+	const held = notePreview.calls.splice(0);
 	editing.cancel();
+	check("A note is heard while it's held", held.join() === [1.2, 1.2].map((time) => `${clip.id} 0.0 ${time.toFixed(2)}`).join() && notePreview.calls.join() === "stop", held.join());
 	check("Cancelling puts notes back", pitches() === "50.3,54.0" && project.undoStack.length === 0 && !project.state.clips[0].notes);
 	drag([120, 50.3], [120, 52.4], { altKey: true });
 	editing.release();
@@ -568,6 +659,9 @@ function checkMovingNotes() {
 	drag([120, 50.3], [120, 51.9]);
 	editing.release();
 	check("Notes selected with a box move together, and stay as far apart", boxed === 2 && pitches() === "52.3,56.0", `${boxed}: ${pitches()}`);
+	drag([120, 52.3], [170, 52.3]);
+	editing.release();
+	check("Moving sideways listens to the note which was pressed without changing anything", notePreview.calls.at(-2) === `${clip.id} 0.0 1.70` && notePreview.calls.at(-1) === "stop" && editing.selected.length === 2 && pitches() === "52.3,56.0", pitches());
 	const doubleClick = (x, number) => {
 		for (let i = 0; i < 2; i++) {
 			editing.press(at(x, number));
@@ -732,6 +826,12 @@ function checkMovingNotes() {
 	editing.split();
 	editing.hover = null;
 	const uncut = JSON.stringify(project.state);
+	view.selection = idsOf(state.clips);
+	editing.select([roll.getAllNotes(state.tracks[0])[1]]);
+	editing.delete();
+	check("Both sides of a deleted note stay selected, so neither becomes a ghost", project.state.clips.length === 2 && roll.getAllNotes(state.tracks[0]).length === 2, roll.getAllNotes(state.tracks[0]).length);
+	project.undo();
+	view.selection = new Set();
 	studio.area = "notes";
 	studio.editing = Object.assign(Object.create(ClipEditing.prototype), { studio, copied: null });
 	studio.pianoRoll = roll;
@@ -783,7 +883,14 @@ function checkMovingNotes() {
 	drag([170, height], [170, height - 2.5]); // 40 pixels
 	check("The drift tool changes the drift of a note, not its pitch", isClose(last().drift, 0.6) && isClose(number(), height) && last().shift !== 1, last().drift);
 	editing.move(at(170, height - 20));
-	check("Notes can't be flatter than flat", last().drift === 0);
+	check("Dragging past flat turns the drift upside down", isClose(last().drift, -2.2) && isClose(number(), height), last().drift);
+	const furthest = [-200, 200].map((rows) => {
+		editing.move(at(170, height + rows));
+		return last().drift;
+	}).join();
+	check("Drift goes up to 1000% either way", furthest === "-10,10", furthest);
+	editing.move(at(170, height - 6.25)); // 100 pixels
+	check("Notes can be dragged to exactly flat", last().drift === 0, last().drift);
 	editing.release();
 	studio.input.chosenTool = "select";
 	editing.step(1);
@@ -831,16 +938,17 @@ function checkMovingNotes() {
 	const joinedThere = clickTwice(between - 1, low, [0, 0]);
 	check("With only one selected it still joins them", joinedThere === "1.00", joinedThere);
 	project.undo();
-	// The first track is only shown because it's in front, until a note on the second is pressed
+	// Clips on both tracks are selected, and pressing a note brings its track to the front
 	project.change((state) => { state.clips.push({ ...structuredClone(state.clips[0]), id: 1000, track: addTrack(state).id, start: 2.5 }); });
 	const activate = studio.activateTrack;
 	studio.activateTrack = (id) => { view.activeTrack = id; };
-	view.selection = new Set([1000]);
+	view.selection = idsOf(project.state.clips);
 	editing.selectAll();
 	const onBoth = [clickTwice(270, low, [0, 0]), clickTwice(270, low, [0, 0])].join(" | ");
 	check("Notes on several tracks all change, whichever is double clicked", onBoth === "0.00,0.00,0.00,0.00 | 1.00,1.00,1.00,1.00" && view.activeTrack === project.state.tracks[1].id, onBoth);
 	editing.press(at(270, low));
 	editing.release();
+	view.selection = new Set(); // Selected notes keep their tracks without the clips
 	const whileWaiting = roll.editable.length;
 	editing.stopLingering();
 	check("After a single click only its track can be changed", whileWaiting === 2 && roll.editable.length === 1);
@@ -852,9 +960,166 @@ function checkMovingNotes() {
 	editing.selectAll();
 	editing.reset();
 	check("Resetting a note also resets its drift", last().drift === 1 && last().shift === 1);
+	// The glide tool
+	studio.input.chosenTool = "glide";
+	const { glides } = editing;
+	const getLength = () => Math.round(glides.shown[0].length * 1000);
+	const untouched = JSON.stringify(project.state);
+	const getEdge = () => {
+		const { left, right, top, bottom } = glides.shown[0];
+		return { button: 0, pointerId: 1, clientX: (left + right) / 2, clientY: (top + bottom) / 2 };
+	};
+	const edgePoint = getEdge();
+	const shortest = getLength();
+	editing.clear();
+	editing.move(edgePoint);
+	check("Glides light up under the mouse", glides.lit !== null && glides.shown.length === 1, glides.shown.length);
+	editing.press(edgePoint);
+	editing.move({ ...edgePoint, clientY: edgePoint.clientY - 50 });
+	const longer = getLength();
+	editing.release();
+	check("Dragging a glide up makes it longer", Math.abs(longer - shortest - 100) <= 1 && editing.selected.length === 0, `${shortest} to ${longer}`);
+	editing.press(edgePoint);
+	editing.move({ ...edgePoint, clientY: edgePoint.clientY + 500 });
+	check("Dragging it down makes it instant, but never shorter", getLength() === 0);
+	editing.cancel();
+	check("Cancelling puts a glide back", getLength() === longer, getLength());
+	project.undo();
+	check("Changing a glide is one undo", JSON.stringify(project.state) === untouched);
+	const press = () => {
+		for (let i = 0; i < 2; i++) {
+			editing.press(edgePoint);
+			editing.release();
+		}
+		editing.doubleClick(edgePoint);
+		return getLength();
+	};
+	const pressedTwice = [press(), press()].join();
+	check("Double clicking a glide makes it instant, or puts it back", pressedTwice === `0,${shortest}` && JSON.stringify(project.state) === untouched && roll.getAllNotes(state.tracks[0]).length === 2, pressedTwice);
+	editing.selectAll();
+	drag([120, toNumber(roll.getAllNotes(state.tracks[0])[0].note.pitch)], [120, toNumber(roll.getAllNotes(state.tracks[0])[0].note.pitch) + 2.5]); // 40 pixels
+	editing.release();
+	check("Dragging selected notes changes the glides between them, not their pitch", Math.abs(getLength() - shortest - 80) <= 1 && editing.selected.every(({ note }) => note.shift === 1 && note.drift === 1), getLength());
+	editing.reset();
+	check("Resetting notes also resets their glides", JSON.stringify(project.state) === untouched);
+	editing.stopLingering();
+	// Splitting one gives another glide
+	editing.hover = { x: 125, y: roll.toY(toNumber(roll.getAllNotes(state.tracks[0])[0].note.pitch)) };
 	studio.input.chosenTool = "select";
+	editing.split();
+	studio.input.chosenTool = "glide";
+	editing.selectAll();
+	const getLengths = () => glides.selected.map(({ length }) => length * 1000);
+	const beforeBoth = getLengths();
+	const firstNumber = toNumber(roll.getAllNotes(state.tracks[0])[0].note.pitch);
+	drag([110, firstNumber], [110, firstNumber + 1.25]); // 20 pixels
+	editing.release();
+	const added = getLengths().map((length, i) => Math.round(length - beforeBoth[i]));
+	check("Every selected glide gets longer by the same time", added.join() === "40,40", added.join());
+	project.undo();
+	project.undo();
+	check("A clip without words remembers its notes", roll.getClipNotes(project.state.clips[0]) === roll.getClipNotes(project.state.clips[0]));
+	studio.input.chosenTool = "select";
+	editing.move(edgePoint);
+	check("Other tools ignore glides", glides.find({ x: edgePoint.clientX, y: edgePoint.clientY }) === null);
 	editing.clear();
 	check("Deselecting leaves nothing to move", !editing.canStep && clip.notes === undefined);
+	// Between two clips it's how long they fade into each other for. The first is from the second note, and the other way around
+	studio.input.chosenTool = "glide";
+	const place = (start, edit = () => {}) => {
+		const state = createState();
+		addTrack(state);
+		const group = addGroup(state, "Voice", { audio: "a" }, 1);
+		Object.assign(addClip(state, group, state.tracks[0].id, 1), { offset: 0.6, duration: 0.3 });
+		Object.assign(addClip(state, group, state.tracks[0].id, start), { offset: 0.1, duration: 0.3 });
+		edit(state.clips);
+		project.open(state);
+		view.activeTrack = state.tracks[0].id;
+		editing.checkTab();
+		editing.clear();
+	};
+	const getSpan = () => glides.shown.map(({ start, end }) => `${start.toFixed(3)}-${end.toFixed(3)}`).join();
+	const dragEdge = (pixels) => {
+		const point = getEdge();
+		editing.press(point);
+		editing.move({ ...point, clientY: point.clientY - pixels });
+		editing.release();
+		return getSpan();
+	};
+	const getClips = () => project.state.clips.map((clip) => `${clip.start.toFixed(3)}-${clipEnd(clip).toFixed(3)}`).join();
+	place(1.2);
+	const overlapped = [getSpan(), dragEdge(20), getClips(), dragEdge(-45), getClips()].join(" ");
+	check("The glide tool changes how long overlapping clips fade for", overlapped === "1.200-1.300 1.180-1.320 1.000-1.320,1.180-1.500 1.225-1.275 1.000-1.275,1.225-1.500", overlapped);
+	const meeting = [dragEdge(-500), getClips(), dragEdge(20), getClips()].join(" ");
+	check("Clips which stop overlapping meet in the middle, and can fade again", meeting === "1.250-1.250 1.000-1.250,1.250-1.500 1.230-1.270 1.000-1.250,1.250-1.500" && findFades(project.state).length === 1, meeting);
+	project.undo();
+	project.undo();
+	check("Each drag of a crossfade is one undo", getSpan() === "1.225-1.275", getSpan());
+	place(1.2);
+	const most = dragEdge(5000);
+	check("Crossfades stop when a clip has no more to use", most === "1.100-1.400", most);
+	place(1.3, (clips) => clips.forEach((clip) => { clip.sentence = 9; }));
+	const pressBetween = () => {
+		const point = getEdge();
+		editing.pressed = [];
+		editing.doubleClick(point);
+		return getSpan();
+	};
+	const usual = project.state;
+	const joined = [getSpan(), pressBetween(), findFades(project.state).length, pressBetween(), JSON.stringify(project.state) === JSON.stringify(usual)].join(" ");
+	check("Double clicking a crossfade in a sentence turns it off, or puts it back", joined === "1.285-1.315 1.300-1.300 0 1.285-1.315 true", joined);
+	place(1.3);
+	const unfaded = [getSpan(), pressBetween(), pressBetween()].join(" ");
+	check("Clips which don't usually fade can be too", unfaded === "1.300-1.300 1.285-1.315 1.300-1.300", unfaded);
+	pressBetween();
+	editing.selectAll();
+	editing.reset();
+	const keptFade = getSpan();
+	glides.reset(glides.selected);
+	check("Only resetting glides removes crossfades, not resetting the pitch of notes", keptFade === "1.285-1.315" && getSpan() === "1.300-1.300", keptFade);
+	editing.selectAll();
+	const [{ x: noteX, number: noteNumber }] = roll.getAllNotes(project.state.tracks[0]).map(({ note }) => ({ x: 110, number: toNumber(note.pitch) }));
+	drag([noteX, noteNumber], [noteX, noteNumber + 1.25]); // 20 pixels
+	editing.release();
+	check("Dragging selected notes changes crossfades beside them", getSpan() === "1.280-1.320", getSpan());
+	// Dragging either side
+	const dragSide = (side, pixels) => {
+		const { left, right, top, bottom } = glides.shown[0];
+		const point = { button: 0, pointerId: 1, clientX: side === "left" ? left : right, clientY: (top + bottom) / 2 };
+		editing.press(point);
+		editing.move({ ...point, clientX: point.clientX + pixels });
+		editing.release();
+		return getSpan();
+	};
+	place(1.2);
+	const sides = [dragSide("left", 4), dragSide("left", -500), dragSide("right", -3), getClips(), dragSide("right", 500), dragSide("left", 500), getClips()].join(" ");
+	check("Dragging a side of a crossfade only moves that one", sides === "1.240-1.300 1.100-1.300 1.100-1.270 1.000-1.270,1.100-1.500 1.100-1.400 1.400-1.400 1.000-1.400,1.400-1.500", sides);
+	place(1.3);
+	const joinSides = [dragEdge(30), dragSide("left", -3), dragSide("right", -500), dragSide("left", 500), getClips()].join(" ");
+	check("Sides of crossfades between clips which touch stop where they meet", joinSides === "1.270-1.330 1.240-1.330 1.240-1.300 1.300-1.300 1.000-1.300,1.300-1.600", joinSides);
+	for (const reversed of [false, true]) {
+		place(1.2, (clips) => {
+			clips.pop();
+			Object.assign(clips[0], { offset: 0, duration: 1, reversed: reversed });
+		});
+		const getSides = () => [glides.shown[0].left, glides.shown[0].right];
+		dragEdge(30); // Wide enough to have sides
+		const old = getSides();
+		dragSide("left", -5);
+		const wider = getSides();
+		dragSide("right", 5);
+		const widest = getSides();
+		const differences = [wider[0] - old[0], wider[1] - old[1], widest[0] - wider[0], widest[1] - wider[1]].map((value) => Math.round(value)).join();
+		check(`Dragging a side of a glide only moves that one${reversed ? ", even if it's reversed" : ""}`, differences === "-5,0,0,5", differences);
+		dragEdge(-5);
+		const centred = getSides();
+		check("Its length then changes around where it is", isClose(centred[0] + centred[1], widest[0] + widest[1]), centred.join());
+	}
+	// All of a long crossfade can be pressed, even if the notes in it are short
+	const wide = glides.place({ first: { pitch: 100 }, second: { pitch: 120 } }, [1, 2], 150, [3, 3]);
+	check("Long glides beside short notes can be pressed anywhere", wide.from <= wide.left && wide.to >= wide.right && [wide.left, 150, wide.right].map((x) => glides.findSide(wide, x)).join() === "left,,right");
+	place(1.3, ([first, second]) => Object.assign(second, { offset: first.offset + first.duration, duration: 0.1 }));
+	check("Clips which were only split have no glide between them", glides.shown.length === 0, getSpan());
 }
 
 function checkDetection() {
@@ -1097,7 +1362,7 @@ async function checkCrossfades() {
 		const times = wave.marks ? wave.marks.map(wave.toTime) : library.pitchLines.find(file, toRecordingTime(clip, left / 1000), toRecordingTime(clip, right / 1000)).flatMap(({ times }) => times).map((time) => fromRecordingTime(clip, time));
 		return times.filter((time) => time >= left / 1000 && time < right / 1000);
 	}))];
-	const getLine = (clip) => view.getHeardPitch(clip, file, 0, 3000, (pitch) => pitch * (clip.pitch ?? 1));
+	const getLine = (clip) => view.getHeardPitch(clip, file, 0, 3000, (pitch, time, { pitch: knob = 1 }) => pitch * knob);
 	const findLines = async () => {
 		library.pitchLines.begin();
 		view.project.state.clips.forEach(getLine);
@@ -1135,6 +1400,35 @@ async function checkCrossfades() {
 	await library.shifter.prepare(higher, signal);
 	const finished = getEarly();
 	check("The line already has its new pitch while the sound is being made", isMissing && waiting.length > 20 && finished.length > waiting.length && [...waiting, ...finished].every((pitch) => Math.abs(pitch / 156 - 1) < 0.02) && followsDots(higher.clips[0]), `${Math.min(...waiting, ...finished).toFixed(1)} to ${Math.max(...waiting, ...finished).toFixed(1)} Hz`);
+	// The line goes from one clip to the other during a fade, even before either sound is ready
+	const readLine = (clip) => getLine(clip).filter(({ time }) => time > 0.6 && time < 1.1);
+	const getWorst = (a, b) => Math.max(...a.map(({ time, pitch }) => {
+		const i = b.findIndex((other) => other.time >= time);
+		if (i < 1) return 0;
+		const [before, after] = [b[i - 1], b[i]];
+		return Math.abs(12 * Math.log2(pitch / (before.pitch + (after.pitch - before.pitch) * (time - before.time) / (after.time - before.time))));
+	}));
+	const settledLine = readLine(higher.clips[0]);
+	const raise = (pitch) => change(joined, (state, [first]) => shiftPitch(state, idsOf([first]), pitch));
+	const nearly = raise(1.31);
+	showClips(nearly);
+	const isWaiting = !library.shifter.isReady(nearly);
+	const midLines = nearly.clips.map(readLine);
+	await library.shifter.prepare(nearly, signal);
+	const madeLine = readLine(nearly.clips[0]);
+	const offBy = midLines.map((line) => getWorst(line, madeLine));
+	check("The line keeps gliding through a fade while the sound is being made", isWaiting && settledLine.length > 20 && midLines.every((line) => line.length > 20) && offBy.every((worst) => worst < 1), `off by ${offBy.map((worst) => worst.toFixed(2)).join()} semitones`);
+	const unmade = raise(1.6);
+	showClips(unmade);
+	view.lastSounds.clear();
+	const guessed = unmade.clips.map(readLine);
+	await library.shifter.prepare(unmade, signal);
+	const offByAlone = guessed.map((line) => getWorst(line, readLine(unmade.clips[0])));
+	check("It does without an earlier sound too", guessed.every((line) => line.length > 20) && offByAlone.every((worst) => worst < 1.5), `off by ${offByAlone.map((worst) => worst.toFixed(2)).join()} semitones`);
+	// Peaks from a sound can be right beside those from the recording, which are in other places
+	const spliced = Object.assign(Object.create(Object.getPrototypeOf(view)), { zoom: 0.001, edges: new Map(), findHeardPeaks: () => [0, 0.01, 0.02, 0.0209, 0.0309, 0.0409].map((time, i) => ({ time: time, ...(i < 3 ? { pitch: 100, period: 0.01 } : {}) })) });
+	const splicedLine = spliced.getHeardPitch({ id: 1 }, file, 0, 100);
+	check("Peaks from the recording don't change the pitch of those from a sound", splicedLine.length === 6 && splicedLine.every(({ pitch }) => isClose(pitch, 100)) && splicedLine.filter(({ isStart }) => isStart).length === 1, splicedLine.map(({ pitch }) => pitch.toFixed(0)).join());
 	showClips(joined);
 	const turnedDown = change(joined, (state, [first, second]) => { first.volume = -6; second.volume = -6; });
 	const quietMix = view.getMixedWave(findFades(turnedDown)[0]);
@@ -1197,6 +1491,25 @@ async function checkCrossfades() {
 	check("Until they can be mixed, both are still drawn together", unmixed.length === 1 && unmixed[0].others.length === 1 && unmixed[0].others[0].getVolume(1) === 1);
 	delete view.getFade;
 	check("They still fade if the peaks aren't ready", held && isClose(held.getVolume(0.7), 1) && isClose(held.getVolume(1), 0) && held.wave.buffer === file.buffer);
+
+	// Two copies of a flat note, with the second moved down. This is from a session where the line forked as the fade began, and jumped at both ends
+	const flat = async (overlapped, shift) => {
+		const state = overlap([0.2, 0.2], [0, 0.73 - overlapped], 0.73);
+		state.clips.forEach((clip, i) => { clip.notes = [{ start: 0, end: 1.4, shift: i === 0 ? 1 : shift, drift: 0, center: 120 }]; });
+		showClips(state);
+		view.project.isChanging = false;
+		await play(state);
+		const lines = state.clips.map(getLine);
+		const { start, end } = findFades(state)[0];
+		const inside = lines.map((line) => line.filter(({ time }) => time >= start && time < end));
+		const isSame = inside[0].length > 5 && inside[0].length === inside[1].length && inside[0].every(({ time, pitch }, i) => isClose(time, inside[1][i].time) && isClose(pitch, inside[1][i].pitch));
+		const numbers = lines[0].filter(({ time }) => time > start - 0.05 && time < end + 0.05).map(({ pitch }) => toNumber(pitch));
+		return { isSame: isSame, jump: Math.max(...numbers.slice(1).map((number, i) => Math.abs(number - numbers[i]))), past: Math.max(Math.max(...numbers) - toNumber(120), toNumber(120 * shift) - Math.min(...numbers)) };
+	};
+	const flats = [];
+	for (const overlapped of [0.17, 0.174, 0.178, 0.181, 0.185]) flats.push(await flat(overlapped, 0.7937005259840997));
+	check("Both clips of a fade have exactly the same pitch line", flats.every(({ isSame }) => isSame));
+	check("The pitch never jumps or goes past either note in a fade", flats.every(({ jump, past }) => jump < 0.7 && past < 0.1), flats.map(({ jump, past }) => `${jump.toFixed(2)} and ${past.toFixed(2)} semitones`).join(", "));
 
 	// From 120 to 165 Hz
 	const glide = async (middle) => {
@@ -1317,12 +1630,21 @@ async function checkShifting() {
 	};
 	const spreads = [await spread(), await spread([{ start: 0, end: 3, shift: 1, drift: 0, center: 150 }]), await spread([{ start: 0, end: 3, shift: 1, drift: 2, center: 150 }])];
 	check("Flat notes sound flat, and more drift spreads the pitch further", spreads[0] > 5.5 && spreads[1] < 0.3 && Math.abs(spreads[2] / spreads[0] - 2) < 0.1, spreads.map((value) => `${value.toFixed(2)} st`).join());
+	const upsideDown = await spread([{ start: 0, end: 3, shift: 1, drift: -1, center: 150 }]);
+	check("Upside down notes spread as far as the recording", Math.abs(upsideDown / spreads[0] - 1) < 0.1, `${upsideDown.toFixed(2)} st`);
+	const extremes = [await spread([{ start: 0, end: 3, shift: 1, drift: 10, center: 150 }]), await spread([{ start: 0, end: 3, shift: 1, drift: -10, center: 150 }])];
+	check("The most drift either way still makes a sound", extremes.every((value) => Number.isFinite(value) && value > spreads[2]), extremes.map((value) => `${value.toFixed(2)} st`).join());
 	const saved = async (notes) => {
 		const changed = structuredClone(tuned);
 		changed.clips[0].notes = notes;
 		return readProjectFile(new Blob([JSON.stringify({ format: "phomeme", state: changed, files: { audio1: { kind: "audio", path: "Voice.wav", duration: 3 } } })])).then(({ state }) => state.clips[0].notes.length, () => 0);
 	};
 	check("Sessions keep moved notes, and damaged ones aren't opened", await saved(tuned.clips[0].notes) === 2 && await saved([]) === 0 && await saved([{ start: 2, end: 1, shift: 1 }]) === 0 && await saved([{ start: 0, end: 1, shift: 99 }]) === 0 && await saved([{ start: 0, end: 1, shift: 1, drift: 0, center: 150 }]) === 1 && await saved([{ start: 0, end: 1, shift: 1, drift: 0 }]) === 0);
+	const glide = { start: 0.9, end: 1.2, recordedStart: 0.95, recordedEnd: 1.05, from: 100, to: 150 };
+	const savedGlides = [await saved([{ start: 0, end: 1, shift: 1 }, { start: 1, end: 2, shift: 1, glide }]), await saved([{ start: 0, end: 1, shift: 1, glide: { ...glide, end: 0.1 } }]), await saved([{ start: 0, end: 1, shift: 1, glide: null }])].join();
+	check("Sessions keep glides, unless they're damaged", savedGlides === "2,0,0", savedGlides);
+	const savedDrifts = [await saved([{ start: 0, end: 1, shift: 1, drift: -10, center: 150 }]), await saved([{ start: 0, end: 1, shift: 1, drift: -11, center: 150 }])].join();
+	check("Sessions keep negative drift, up to the limit", savedDrifts === "1,0", savedDrifts);
 	// Sounds are made during a drag, each after the clip has already changed again
 	const dragged = structuredClone(state);
 	const [track] = dragged.tracks;
@@ -4622,6 +4944,7 @@ checkDetection();
 checkSpectrogram();
 checkPianoRoll();
 checkMovingNotes();
+checkNotePreview();
 await checkTunings();
 await checkShifting();
 await checkCrossfades();

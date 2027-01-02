@@ -9,6 +9,7 @@ import { carriesOn } from "./Neighbours.js";
 import { PADDING } from "../psola/VoiceRegions.js";
 import { createShift, findChange, findNotes, findUnpitched, getMedian, getRatio, isSameEdge, toNumber } from "./Notes.js";
 import { getElement } from "./Page.js";
+import { PianoKeys } from "./PianoKeys.js";
 import { Spinners } from "./Spinners.js";
 import { DOT_SPACING, setSize } from "./ClipDrawing.js";
 import { findFirstLabel } from "./Transcripts.js";
@@ -27,6 +28,7 @@ const USUAL_MIDDLE = 54; // F#3, around where voices are. It starts here, until 
 const WIDEST_KEYS = 104; // Pixels. The name of the track is beside them if there's more room
 const BLACK_LENGTH = 0.63; // Of a white key
 const KEYS_MARGIN = 3; // Semitones past the screen, so white keys know about the black ones beside them
+const HELD_COLOR = "#ff9a3c"; // The same as --accent in theme.css
 const SMALLEST_NAME = 12; // Pixels in a key for its name to fit
 const MARGIN = 1; // Seconds to search on each side of the screen, as notes can change until all of them is known
 const LOUDNESS_WINDOW = 0.016; // Seconds, or the outlines of notes would follow every wave
@@ -39,6 +41,7 @@ const LONGEST_PIXEL = 0.015; // Seconds in each pixel, before the pitch line wou
 const LINE_THICKNESS = 1.25;
 const SELECTED_LIGHTNESS = 0.35; // How much white is mixed into selected notes. Much more would hide the pitch line
 const MOST_KNOWN = 50; // Ways of dividing the same recording to remember, as clips can split and join notes differently
+const NO_LABELS = []; // Always the same one, as getNotes only remembers notes for the same labels
 const TEXT_GAP = 8; // Pixels from a note to the middle of its text
 
 const GHOST_COLOR = "#9aa5ad";
@@ -62,7 +65,7 @@ export class PianoRoll {
 		this.isShown = true; // What the user chose. Recordings never have one
 		this.share = USUAL_SHARE; // How much of the height below the ruler it takes up
 		this.rowHeight = USUAL_ROW;
-		this.showsGhosts = true; // The notes of other tracks and those outside the selected range, which can only be looked at
+		this.showsGhosts = true; // The notes of other tracks and those which aren't in the selected clips or range, which can only be looked at
 		this.known = new WeakMap(); // Notes by the pieces of a pitch line they're from, which are replaced whenever they change
 		this.place = null; // The tab and track which it last scrolled to
 		this.hasScrolled = false;
@@ -96,6 +99,7 @@ export class PianoRoll {
 		getElement("autoFit").addEventListener("click", () => this.setFitting(!this.fitsNotes));
 		this.showButtons();
 		this.editing = new NoteEditing(this);
+		this.keys = new PianoKeys(this);
 		new ResizeObserver(() => this.layOut()).observe(this.timeline);
 		this.layOut();
 	}
@@ -165,14 +169,25 @@ export class PianoRoll {
 		return this.view.isRangeActive ? this.view.range : null;
 	}
 
+	// What decides which notes are ghosts, or null if none are. That's { range } for a selected range of time, or else { clips } with the IDs of the selected clips.
+	// Clips without any sound don't count, or selecting a video would leave nothing
+	get focus() {
+		const { range, view: { selection, project } } = this;
+		if (range) return { range: range };
+		const hasSound = selection.size > 0 && project.state.clips.some((clip) => selection.has(clip.id) && this.getFile(clip));
+		return hasSound ? { clips: selection } : null;
+	}
+
 	// If any of a note is inside its clip
 	isHeard(clip, { start, end }) {
 		return end > clip.offset + LEAST_HEARD && start < getSourceEnd(clip) - LEAST_HEARD;
 	}
 
-	// If a range covers any of a note which can be heard. The rest of that note is shown too
-	isCovered(clip, { start, end }, range) {
-		if (!range) return true;
+	// If a note isn't a ghost. A range has to cover any of it which can be heard, and then the rest of that note is shown too
+	isCovered(clip, { start, end }, focus) {
+		if (!focus) return true;
+		const { range, clips } = focus;
+		if (clips) return clips.has(clip.id);
 		const [from, to] = [start, end].map((time) => fromRecordingTime(clip, time)).sort((a, b) => a - b);
 		const [first, last] = [Math.max(from, clip.start), Math.min(to, clipEnd(clip))];
 		const covered = Math.min(last, range.end) - Math.max(first, range.start);
@@ -371,7 +386,7 @@ export class PianoRoll {
 	getLabels(clip) {
 		const { transcript } = this.view.getFiles(clip);
 		const file = transcript && this.studio.library.get(transcript);
-		return file && file.tiers && file.tiers.length > 0 ? file.tiers[0].labels : [];
+		return file && file.tiers && file.tiers.length > 0 ? file.tiers[0].labels : NO_LABELS;
 	}
 
 	// Everything known so far about a recording, as { notes, unpitched } in its own time
@@ -414,12 +429,16 @@ export class PianoRoll {
 		});
 	}
 
-	// Every note of a track which can be heard and isn't outside the range, even off screen, as a list of { clip, note }
+	// The notes of a clip which can be heard and aren't ghosts
+	getHeardNotes(clip) {
+		const { focus } = this;
+		if (!this.getFile(clip)) return [];
+		return this.addShifts(clip, this.getClipNotes(clip)).filter((note) => this.isHeard(clip, note) && this.isCovered(clip, note, focus));
+	}
+
+	// Every note of a track which can be heard and isn't a ghost, even off screen, as a list of { clip, note }
 	getAllNotes(track) {
-		const { range } = this;
-		return this.view.project.state.clips.filter((clip) => clip.track === track.id && this.getFile(clip)).flatMap((clip) => {
-			return this.addShifts(clip, this.getClipNotes(clip)).filter((note) => this.isHeard(clip, note) && this.isCovered(clip, note, range)).map((note) => ({ clip: clip, note: note }));
-		});
+		return this.view.project.state.clips.filter((clip) => clip.track === track.id).flatMap((clip) => this.getHeardNotes(clip).map((note) => ({ clip: clip, note: note })));
 	}
 
 	// For scrolling to. Ghosts don't matter, and the others only do if the selected track has nothing here
@@ -429,9 +448,9 @@ export class PianoRoll {
 		return get(isEmpty ? this.editable : [this.track]);
 	}
 
-	// What's on screen from a track, as a list of { clip, file, labels, left, right, notes, outside, unpitched }. The notes outside the range are separate. Each note also has { from, to } in pixels, which can be outside of
+	// What's on screen from a track, as a list of { clip, file, labels, left, right, notes, outside, unpitched }. The notes outside the focus are separate. Each note also has { from, to } in pixels, which can be outside of
 	// its clip if it was trimmed, and what addShifts gives it
-	getShown(track = this.track, range = this.range) {
+	getShown(track = this.track, focus = this.focus) {
 		const { view } = this;
 		if (!track) return [];
 		const shown = [];
@@ -446,7 +465,7 @@ export class PianoRoll {
 				const [from, to] = [note.start, note.end].map((time) => view.toX(fromRecordingTime(clip, time))).sort((a, b) => a - b);
 				return { ...note, from: from, to: to };
 			}).filter((note) => note.to > left && note.from < right && this.isHeard(clip, note));
-			const isInside = (note) => this.isCovered(clip, note, range);
+			const isInside = (note) => this.isCovered(clip, note, focus);
 			const placed = place(notes);
 			shown.push({ clip, file, labels, left, right, notes: placed.filter(isInside), outside: placed.filter((note) => !isInside(note)), unpitched: place(unpitched).filter(isInside) });
 		}
@@ -456,8 +475,8 @@ export class PianoRoll {
 	// Everything to draw, as a list of { track, items, isGhost } from front to back. The items are from getShown
 	getLayers() {
 		const tracks = this.editable.map((track) => ({ track: track, items: this.getShown(track), isGhost: false }));
-		const outside = this.showsGhosts && this.range ? tracks.map(({ track, items }) => ({ track: track, items: items.map((item) => ({ ...item, notes: item.outside })), isGhost: true })) : [];
-		// A range has nothing to do with the other tracks
+		const outside = this.showsGhosts && this.focus ? tracks.map(({ track, items }) => ({ track: track, items: items.map((item) => ({ ...item, notes: item.outside })), isGhost: true })) : [];
+		// What's selected has nothing to do with the other tracks
 		return [...tracks, ...outside, ...this.ghosts.map((track) => ({ track: track, items: this.getShown(track, null), isGhost: true }))];
 	}
 
@@ -508,6 +527,7 @@ export class PianoRoll {
 			if (!isGhost) for (const { x, notes } of this.findClipCuts(items)) this.drawCut(context, x, notes.map(({ note }) => note));
 		}
 		context.globalAlpha = 1;
+		this.editing.glides.draw(context);
 		this.editing.drawBox(context);
 	}
 
@@ -551,11 +571,28 @@ export class PianoRoll {
 		return lines;
 	}
 
+	// Where the keys are across their canvas, which also has the name of the track. The black ones are shorter
+	getKeyArea(width) {
+		const length = Math.min(WIDEST_KEYS, width);
+		return { left: width - length, length: length, blackLength: Math.round(length * BLACK_LENGTH) };
+	}
+
+	// The row of the key at a point, or null if it's beside them. White keys reach behind the black ones, so they can be taller than their row
+	findKey(x, y) {
+		const { left, length, blackLength } = this.getKeyArea(this.pianoKeys.clientWidth);
+		if (x < left || x >= left + length) return null;
+		const rows = this.getRows(KEYS_MARGIN);
+		const black = x < left + blackLength && rows.find((row) => row.isBlack && y >= row.y && y < row.y + row.height);
+		if (black) return black;
+		const above = this.getKeyLines(rows).filter((line) => y >= line + 1).length;
+		return rows.filter(({ isBlack }) => !isBlack)[above] ?? null;
+	}
+
 	// Flat boxes like FL Studio's. White keys meet halfway behind the black ones, and every C is darker and has its name
 	drawKeys(track) {
 		const { context, width, height } = setSize(this.pianoKeys);
-		const length = Math.min(WIDEST_KEYS, width);
-		const left = width - length;
+		const { left, length, blackLength } = this.getKeyArea(width);
+		const { held } = this.keys;
 		context.fillStyle = "#14181d";
 		context.fillRect(0, 0, width, height);
 		this.pianoButtons.hidden = left < BUTTONS_ROOM;
@@ -576,12 +613,17 @@ export class PianoRoll {
 		});
 		context.fillStyle = "#bfc7cd";
 		for (const { top, bottom } of names) context.fillRect(left, top, length, bottom - top);
+		const heldWhite = rows.filter(({ isBlack }) => !isBlack).findIndex(({ index }) => index === held);
+		if (heldWhite !== -1) {
+			const top = heldWhite === 0 ? 0 : lines[heldWhite - 1] + 1;
+			context.fillStyle = HELD_COLOR;
+			context.fillRect(left, top, length, (lines[heldWhite] ?? height) - top);
+		}
 		context.fillStyle = "#c9d0d5";
 		for (const y of lines) context.fillRect(left, y, length, 1);
-		const blackLength = Math.round(length * BLACK_LENGTH);
-		rows.forEach(({ isBlack, y, height }, i) => {
+		rows.forEach(({ index, isBlack, y, height }, i) => {
 			if (!isBlack) return;
-			context.fillStyle = "#242a30";
+			context.fillStyle = index === held ? HELD_COLOR : "#242a30";
 			context.fillRect(left, y, blackLength, height);
 			// Other tunings can have several black keys in a row
 			if (!(rows[i + 1] && rows[i + 1].isBlack) || height < THINNEST_LINES) return;
@@ -625,9 +667,9 @@ export class PianoRoll {
 		const tops = notes.map((note) => this.drawBlob(context, note, left, right, getLoudness, true, !isGhost && this.editing.looksSelected(clip, note)));
 		if (!isGhost && view.zoom <= LONGEST_PIXEL) {
 			context.save();
-			// The line is for the whole clip, but a range can hide some of its notes
+			// The line is for the whole clip, but some of its notes can be ghosts
 			context.beginPath();
-			for (const { from, to } of this.range ? notes : [{ from: left, to: right }]) context.rect(from, 0, to - from, this.pianoRoll.clientHeight);
+			for (const { from, to } of this.focus ? notes : [{ from: left, to: right }]) context.rect(from, 0, to - from, this.pianoRoll.clientHeight);
 			context.clip();
 			this.drawPitch(context, clip, file, left, right);
 			context.restore();
@@ -663,8 +705,7 @@ export class PianoRoll {
 
 	// The line goes through the dots on the clip's waveform. It has no outline, as the author asked
 	drawPitch(context, clip, file, left, right) {
-		const getShift = createShift(clip.notes);
-		const getPitch = (pitch, time) => pitch * (clip.pitch ?? 1) * getShift(time, pitch);
+		const getPitch = (pitch, time, { notes, pitch: knob = 1 }) => pitch * knob * createShift(notes)(time, pitch);
 		context.beginPath();
 		this.view.getHeardPitch(clip, file, left, right, getPitch).forEach(({ time, pitch, isStart }, i) => {
 			context[i === 0 || isStart ? "moveTo" : "lineTo"](this.view.toX(time), this.toY(toNumber(pitch)));

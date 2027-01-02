@@ -7,7 +7,7 @@ import { createState, isUnsaved, Project } from "./Project.js";
 import { ProjectTabs } from "./ProjectTabs.js";
 import { createFileTab, createNewProject, createTab, DEFAULT_NAME } from "./Tab.js";
 
-const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "selectTool", "slipTool", "rippleTool", "driftTool"]; // Disabled for recordings
+const SESSION_CONTROLS = ["record", "tempo", "beats", "beatUnit", "metronome", "selectTool", "slipTool", "rippleTool", "driftTool", "glideTool"]; // Disabled for recordings
 
 export class Tabs {
 	constructor(studio, first) {
